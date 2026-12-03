@@ -2,37 +2,57 @@
 
 Preset: `research-data/x01-live-working-preset.json`. Launch: `node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json`.
 
-## Forced minimums and limits
+## Settings in effect (saved in the runtime database)
 
-| Check | Value | Status |
+| Setting | Value | Note |
 | --- | --- | --- |
-| Exchange minimum notional, all mainnet contracts (public data) | 2 USDT | Verified against the contract list |
-| Entry = baseNotional × volumeFactor ÷ 5 | 100 × 0.5 ÷ 5 = 10 USDT | Above the 2 USDT minimum, at the 10 USDT cap |
-| Block add = entry × 0.2 | 2.0 USDT | At the minimum. Adds below 2 USDT are rejected |
-| Order cap (`maxOrderNotional`) | 10 USDT (launcher maximum) | Enforced in the executor; 38/38 executor tests pass |
-| Volume factor, previous | 0.15 (entry 3 USDT, block add 0.6 USDT) | Adds below minimum, so stacking was blocked |
+| Symbols | 80 | Control record. 120 not yet started. |
+| Warm-up per symbol | 20160 candles (14 days) | Default doubled; maximum 28 days. |
+| Indication types | Signals, Inverse | |
+| Ranges | Micro, Low-Range | |
+| TP steps / SL ratios / exit | 2, 3, 5 / 0.6, 1 / fixed | 144 configurations after validation. |
+| Stage Last-N | base 20, main 8, real 8 | Unchanged. |
+| Exec windows | base long 10, short 4, last 1; main, real, exec short 4, last 1 | Unchanged. |
+| Min PF per stage | 1.1 | Unchanged. |
+| Volume factor | 0.5 (x3.3 of 0.15) | Entry = 100 × 0.5 ÷ 5 = 10 USDT. |
+| Order cap | 10 USDT | Launcher maximum. |
+| Block add ratio | 0.3 (was 0.2) | Adds 3 USDT. See the forced-minimum table. |
+| Gate mode | exec-branches | Same as the simulation. |
+| Live entry mode | independent | The simulation ran real-mirror. Diff, see below. |
+
+## Forced minimums (982 mainnet contracts, public data, current prices)
+
+| Check | Result |
+| --- | --- |
+| Entry of 10 USDT meets the contract minimum | 958 of 982. 24 are blocked by the 10 USDT cap (FX-type contracts, ETH-USDT at 15.14 USDT). |
+| Block add at ratio 0.2 (2 USDT) meets the minimum | 170 of 982. Adds are blocked for BTC, ETH, SOL, XRP and others. |
+| Block add at ratio 0.3 (3 USDT) meets the minimum | 940 of 982. |
+| Ratio 0.3 also keeps block entries placeable | 940 of 982. |
+
+The executor enforces both minimums, so blocked orders are rejected and never sent. The simulation did not model exchange minimums, which is why its stacking results did not show this.
 
 ## Ownership and tracking
 
-- [x] Only orders tagged with the `gx01` client-order prefix belong to this system. Untagged orders and positions are not handled.
-- [ ] The runtime's own ledger reports zero positions and owned lots while the exchange holds its orders. Fix before scaling.
+- [x] This build tags orders with a `ctsc_` client-order ID. Orders tagged `gx01` come from an older build or another instance, so they are not ours.
+- [x] Ownership = a `ctsc_` client-order ID with a matching row in the runtime's `intents` table. The table had 0 rows, so the runtime had not yet sent any order.
+- [ ] The runtime's observation reports zero owned lots even when it holds positions. Fix before scaling.
+
+## Diffs against the validated simulation
+
+- [x] Live entry mode: `independent` (live) vs `real-mirror` (simulation). Decide before the first live entries are judged.
+- [x] Exchange minimums: simulated as 0 (not modelled) vs enforced live. This explains the stacking gap.
+- [x] Real and Exec: starved of samples at start (Real 30 of 1,970 sets with enough samples). Warm-up now feeds the samples: base 836 of 8,076 sets eligible, Real 38 of 4,378, Exec 0 of 324 at 12:27.
 
 ## Run
 
-- [x] Warm-up default doubled to 14 days (code, tests, settings default); maximum raised to 28 days. Full suite 372/372.
-- [x] Live preset: volume factor 0.5, cap 10 USDT, 80 symbols, validated to 144 configurations.
-- [ ] Restart the x01 runtime with the new preset (the session restart stopped it).
-- [ ] Confirm the first entry is about 10 USDT, within the cap, and tagged `gx01`.
-- [ ] Confirm a block add of about 2 USDT is placed, not rejected.
-- [ ] Protection (stop and take-profit) exists for every position, with no gaps.
-- [ ] Dispatch cycle p95 stays under 1 ms.
-
-## Stage diagnosis (Real vs Exec)
-
-- [x] Real and Exec are starved of samples: 30 of 1,970 Real sets have enough samples, and 1,848 are blocked by their parent. The validated PF figures rest on 5 to 430 samples, so the drop is largely selection bias.
-- [x] Last-N values are unchanged. Raising them would starve Real further. The 14-day warm-up supplies the extra samples.
-- [ ] Recheck Real and Exec sample coverage once warm-up completes.
+- [x] Preset validated: 144 configurations, volume factor 0.5, cap 10, block add ratio 0.3.
+- [x] Runtime restarted 12:27 UTC with the block ratio saved as 0.3. Warm-up restarted from zero (warmed list resets on restart).
+- [ ] First entry on the exchange: about 10 USDT, `ctsc_` tagged, recorded in `intents`.
+- [ ] First block add: about 3 USDT, placed, not rejected.
+- [ ] Protection (stop and take-profit) present for every position.
+- [ ] Dispatch cycle p95 under 1 ms (currently about 0.3 ms).
+- [ ] Memory and CPU stable at 80 symbols, then 120.
 
 ## Merge
 
-- [ ] Commit, push, open a PR, and merge once CI passes.
+- [ ] Commit, push, open a PR, merge when CI passes.
