@@ -27,8 +27,15 @@ const TRADE_SLICE_MS = 15
 const HISTORY_QUOTE_WAIT_MS = 2_000
 const HISTORY_REQUESTS = 16
 const HISTORY_QUEUE_LIMIT = 32
-function historyBatchSize(processed:number,ms:number) {
-  return Math.max(1,Math.min(8,processed*2,Math.floor(10*processed/Math.max(1,ms))))
+/** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
+const envInt=(name:string,fallback:number,min:number,max:number)=>{const raw=process.env[name];if(raw===undefined||raw==='')return fallback;const value=Number(raw);return Number.isInteger(value)&&value>=min&&value<=max?value:fallback}
+const HISTORY_SLICE_MS=envInt('CTS_HISTORY_SLICE_MS',100,20,1000)
+const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',8,1,256)
+const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',10,1,200)
+/** Opt-in: finish one cold symbol before starting the next, and serve live catch-up first. Off keeps the round-robin default. */
+const HISTORY_SEQUENTIAL=process.env.CTS_HISTORY_SEQUENTIAL==='1'
+export function historyBatchSize(processed:number,ms:number,max=HISTORY_BATCH_MAX,targetMs=HISTORY_BATCH_TARGET_MS) {
+  return Math.max(1,Math.min(max,processed*2,Math.floor(targetMs*processed/Math.max(1,ms))))
 }
 function retainEvents(target:EngineEvent[],source:readonly EngineEvent[],limit=5000){
   if(source.length>=limit)target.length=0
@@ -376,10 +383,12 @@ export class TerminalRuntime {
         if (!job.data) return false
         job.readyAt ??= now
         return !job.live || now-job.readyAt>=HISTORY_QUOTE_WAIT_MS || this.verifiedQuote(symbol,job.plan?.cutoff)
-      }).slice(0,overlapOnly?3:8)
+      }).sort((a,b)=>HISTORY_SEQUENTIAL?Number(b[1].live===true)-Number(a[1].live===true):0).slice(0,overlapOnly?3:8)
       const batchBegan=performance.now()
+      // The longer slice applies only while no exchange lot is open; with exposure the slice stays at the 100 ms default.
+      const slice=HISTORY_SLICE_MS>100&&this.executor.lots().some(lot=>lot.quantity>1e-10)?100:HISTORY_SLICE_MS
       for(const [symbol,job] of warmed){
-        if(performance.now()-batchBegan>=100)break
+        if(performance.now()-batchBegan>=slice)break
         this.ensureLease()
         try {
           if(job.error)throw new Error(job.error)
@@ -396,8 +405,8 @@ export class TerminalRuntime {
               job.offset=0;job.validated=true
             }
             if(this.engine.lastProcessedAt(symbol)!==job.cursor)throw new Error('History cursor changed during a partial recovery')
-            const end=Math.min(job.data.length,(job.offset??0)+128)
-            while((job.offset??0)<end&&performance.now()-batchBegan<100){
+            const end=Math.min(job.data.length,(job.offset??0)+(HISTORY_SEQUENTIAL?1_000_000:128))
+            while((job.offset??0)<end&&performance.now()-batchBegan<slice){
               this.ensureLease()
               const offset=job.offset??0, chunk=job.data.slice(offset,Math.min(end,offset+(job.batchSize??1)))
               const fresh=job.live===true&&job.data.length===1&&job.plan?.cutoff===Math.floor(Date.now()/60000)*60000&&this.verifiedQuote(symbol,job.plan.cutoff)
@@ -409,7 +418,7 @@ export class TerminalRuntime {
             if((job.offset??0)>=job.data.length){
               this.warmJobs.delete(symbol)
               if((!job.plan||job.plan.cutoff>=Math.floor(Date.now()/60_000)*60_000)&&!this.control.warmed.includes(symbol))this.control.warmed.push(symbol)
-            }else{this.warmJobs.delete(symbol);this.warmJobs.set(symbol,job)}
+            }else if(!HISTORY_SEQUENTIAL){this.warmJobs.delete(symbol);this.warmJobs.set(symbol,job)}
           }
         } catch(error) {this.warmJobs.delete(symbol);this.control.lastError=`${symbol}: ${error instanceof Error?error.message:'History unavailable'}`;this.warmRetryAt.set(symbol,Date.now()+30000)}
       }

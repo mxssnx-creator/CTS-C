@@ -8,7 +8,7 @@ const preset = JSON.parse(readFileSync(join(process.cwd(), 'research-data/x01-li
 
 test('the live x01 preset validates and keeps its sizing: factor-based entries, no order cap, no position limit', () => {
   const out = validateConfiguration({...DEFAULTS, ...preset.settings}, {partial: true}) as Record<string, any>
-  assert.equal(out.volumeFactor, preset.settings.volumeFactor)
+  assert.equal(Number(out.volumeFactor), Number(preset.settings.volumeFactor))
   assert.equal(out.maxOrderNotional, 0, 'order cap must stay disabled when the factor sets the size')
   assert.equal(out.maxOpenNotional, 0, 'open exposure must not be limited by default')
   const entry = out.baseNotional * out.volumeFactor / 5

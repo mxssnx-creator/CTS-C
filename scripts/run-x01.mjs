@@ -58,7 +58,9 @@ export async function runX01() {
   const origin = `http://127.0.0.1:${port}`
   const logPath = join(dataDir, 'runtime-server-x01.log'), log = openSync(logPath, 'a', 0o600)
   chmodSync(logPath, 0o600)
-  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
+  // --warm-fast: larger history slices and batches, one cold symbol at a time. Explicit CTS_HISTORY_* variables still win.
+  const pacing = process.argv.includes('--warm-fast') ? { CTS_HISTORY_SLICE_MS: process.env.CTS_HISTORY_SLICE_MS ?? '300', CTS_HISTORY_BATCH_MAX: process.env.CTS_HISTORY_BATCH_MAX ?? '64', CTS_HISTORY_BATCH_TARGET_MS: process.env.CTS_HISTORY_BATCH_TARGET_MS ?? '40', CTS_HISTORY_SEQUENTIAL: process.env.CTS_HISTORY_SEQUENTIAL ?? '1' } : {}
+  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, ...pacing, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
   const completion = childCompletion(child)
   closeSync(log)
   let stopping = false, lastReported = ''
