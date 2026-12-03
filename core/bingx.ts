@@ -66,6 +66,8 @@ export type ClientOptions = {
   sleep?: (ms: number) => Promise<void>
   minRequestIntervalMs?: number
   pacePublicMarket?: boolean
+  /** Spacing of kline reads; defaults to the ticker spacing. Never below the general request interval. */
+  klineIntervalMs?: number
   timeoutMs?: number
 }
 
@@ -207,7 +209,7 @@ export class BingxClient {
       // Both endpoints document one request per second. A queued backfill must
       // leave the ticker and the executor's authenticated traffic available.
       const marketInterval=Math.max(interval,PUBLIC_MARKET_INTERVAL_MS)
-      this.publicMarketSchedules=new Map([PRICE_TICKER_PATH,KLINE_PATH].map(path=>[path,requestSchedule(marketInterval)]))
+      this.publicMarketSchedules=new Map([[PRICE_TICKER_PATH,requestSchedule(marketInterval)],[KLINE_PATH,requestSchedule(Math.max(interval,options.klineIntervalMs??marketInterval))]])
     }
     this.timeout = options.timeoutMs ?? 15_000
     if (interval < 0 || this.timeout <= 0) throw new Error("Invalid transport timing configuration")

@@ -22,7 +22,10 @@ interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:
 const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
-const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true}
+// Kline reads default to the documented one-per-second pace. CTS_KLINE_INTERVAL_MS (>= 250) tightens it for mainnet, where
+// 80+ symbols need one closed-minute read each per minute: at 1.05 s only about 57 symbols per minute can stay current.
+const KLINE_INTERVAL_MS = Number.isFinite(Number(process.env.CTS_KLINE_INTERVAL_MS)) && Number(process.env.CTS_KLINE_INTERVAL_MS) >= 250 ? Number(process.env.CTS_KLINE_INTERVAL_MS) : undefined
+const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true,...(KLINE_INTERVAL_MS?{klineIntervalMs:KLINE_INTERVAL_MS}:{})}
 const TRADE_SLICE_MS = 15
 const HISTORY_QUOTE_WAIT_MS = 2_000
 const HISTORY_REQUESTS = 16
@@ -68,6 +71,7 @@ export class TerminalRuntime {
   private executionTask?:Promise<void>
   private readonly executionRetryAt=new Map<string,number>()
   private quoteTask?:Promise<void>
+  private freshDiag:Record<string,number>={};private freshDiagAt=0
   private quoteResult?:Awaited<ReturnType<BingxClient["quotes"]>>
   private quoteError:Error|null=null
   private quoteGeneration=0
@@ -409,7 +413,12 @@ export class TerminalRuntime {
             while((job.offset??0)<end&&performance.now()-batchBegan<slice){
               this.ensureLease()
               const offset=job.offset??0, chunk=job.data.slice(offset,Math.min(end,offset+(job.batchSize??1)))
-              const fresh=job.live===true&&job.data.length===1&&job.plan?.cutoff===Math.floor(Date.now()/60000)*60000&&this.verifiedQuote(symbol,job.plan.cutoff)
+              const fresh:boolean=job.live===true&&job.data.length===1&&job.plan?.cutoff===Math.floor(Date.now()/60000)*60000&&this.verifiedQuote(symbol,job.plan.cutoff)
+              if(job.live!==undefined&&process.env.CTS_DIAG_FRESH){
+                const why=fresh?'fresh':job.live!==true?'notLive':job.data.length!==1?'multi':job.plan?.cutoff!==Math.floor(Date.now()/60000)*60000?'cutoffStale':'noQuote'
+                this.freshDiag[why]=(this.freshDiag[why]??0)+1
+                if(Date.now()-this.freshDiagAt>60000){this.freshDiagAt=Date.now();process.stderr.write(JSON.stringify({freshDiag:this.freshDiag,at:new Date().toISOString()})+'\n')}
+              }
               const began=performance.now()
               retainEvents(events,this.engine.processCandles(symbol,chunk,{allowExecution:fresh&&this.control.exchangeExecution,eventLimit:fresh?5000:0}))
               job.batchSize=historyBatchSize(chunk.length,performance.now()-began)
