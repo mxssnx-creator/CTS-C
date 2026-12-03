@@ -10,6 +10,8 @@ import { STARTUP_REQUEST_TIMEOUT, createRequester, waitForReady, saveInitialSett
 const CONNECTION = 'bingx-x01'
 const flag = (name, fallback) => { const i = process.argv.indexOf(name); return i < 0 ? fallback : Number(process.argv[i + 1]) }
 const word = name => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
+// Comma lists for the restricted live configuration, e.g. --types Signals,Inverse --ranges Micro,Low-Range --tp-steps 2,3,5 --sl-ratios 0.6,1 --exit-modes fixed.
+const list = (name, convert = v => v) => { const value = word(name); return value === undefined ? undefined : value.split(',').map(v => convert(v.trim())) }
 function writeObservation(directory, status) {
   const target = join(directory, 'x01-runtime-observation.json'), temporary = `${target}.${process.pid}.tmp`
   try { writeFileSync(temporary, JSON.stringify(status, null, 2), { mode: 0o600, flag: 'wx' }); renameSync(temporary, target) }
@@ -36,6 +38,13 @@ export async function runX01() {
     ...(process.argv.includes('--relate-ratio') && { relateRatio: flag('--relate-ratio') }),
     ...(process.argv.includes('--relate-max-multiplier') && { relateMaxMultiplier: flag('--relate-max-multiplier') }),
   }
+  const restriction = {
+    ...(list('--types') && { strategyIndicationTypes: list('--types') }),
+    ...(list('--ranges') && { strategyEnabledRanges: list('--ranges') }),
+    ...(list('--tp-steps', Number) && { strategyTpSteps: list('--tp-steps', Number) }),
+    ...(list('--sl-ratios', Number) && { strategySlRatios: list('--sl-ratios', Number) }),
+    ...(list('--exit-modes') && { strategyExitModes: list('--exit-modes') }),
+  }
   const dataDir = resolve(process.env.CTS_DATA_DIR || '.data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 }); chmodSync(dataDir, 0o700)
   const port = Number(process.env.PORT || '3001')
@@ -60,7 +69,7 @@ export async function runX01() {
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
     // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate }, { sleep, canContinue })
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {
