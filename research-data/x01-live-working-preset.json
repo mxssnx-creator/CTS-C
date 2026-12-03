@@ -1,5 +1,5 @@
 {
-  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1 | volumeFactor 0.5, cap 10 USDT",
+  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1 | volumeFactor 0.5, cap 10 USDT, block add ratio 0.3",
   "evidence": "research-data/five-day-results-4h-20261127.txt.gz (exec and live stage groups from the 5-day exec-branches run; in-sample)",
   "settings": {
     "symbolCount": 80,
@@ -70,6 +70,7 @@
           1
         ]
       }
-    }
+    },
+    "blockVolumeRatio": 0.3
   }
 }
