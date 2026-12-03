@@ -1,10 +1,10 @@
 {
-  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1 | volumeFactor 0.5, cap 10 USDT, block add ratio 0.3",
+  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1 | volumeFactor 0.35, no order cap, max leverage, block add ratio 0.3",
   "evidence": "research-data/five-day-results-4h-20261127.txt.gz (exec and live stage groups from the 5-day exec-branches run; in-sample)",
   "settings": {
     "symbolCount": 80,
-    "volumeFactor": 0.5,
-    "maxOrderNotional": 10,
+    "volumeFactor": 0.35,
+    "maxOrderNotional": 0,
     "strategyIndicationTypes": [
       "Signals",
       "Inverse"

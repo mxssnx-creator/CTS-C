@@ -42,6 +42,8 @@ export interface EngineSettings {
   connectionId: string; symbols: string[]; initialEquity: number; baseNotional: number; volumeFactor: number
   volumeRatios?:Partial<Record<Coordination,number>>
   maxOrderNotional?:number
+  /** Ceiling in USDT on the notional of all open owned lots, entries and adds together. 0 disables. */
+  maxOpenNotional?:number
   symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>
   stageLastN: { base: number; main: number; real: number }
   stageMinPF: { base: number; main: number; real: number }
@@ -170,6 +172,7 @@ export interface ExecutionIntent {
   source: "real-qualified" | "exec-qualified"; status: "pending" | "acknowledged" | "rejected"
   exchangeOrderId?: string; error?: string
   maxOrderNotional?:number
+  maxOpenNotional?:number
   qualificationId?:string
   minimumAddRatio?:number
   entryAllocationRatio?:number

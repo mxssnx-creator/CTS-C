@@ -146,6 +146,25 @@ test('notional cap includes exchange minimums and rejects additions before cance
  assert.equal(status(await executor.process([close]),close.id),'acknowledged');assert.equal(executor.lots()[0].quantity,0)
 })
 
+test('open exposure ceiling counts every owned lot, rejects entries and adds above it, and never blocks closes',async t=>{
+ const store=new StateStore(':memory:');t.after(()=>store.close())
+ const venue=new Venue(),executor=new DemoExecutor(store,venue)
+ // Each entry is 2 units at 100 USDT, a 200 USDT notional.
+ const first=intent({id:'entry-a',positionId:'position-a',maxOpenNotional:250})
+ assert.equal(status(await executor.process([first]),first.id),'acknowledged')
+ const second=intent({id:'entry-b',positionId:'position-b',maxOpenNotional:250})
+ assert.equal(status(await executor.process([second]),second.id),'rejected')
+ assert.equal(executor.lots().length,1,'a rejected entry must not open a lot')
+ const add=intent({id:'add-a',kind:'add',positionId:'position-a',requestedQuantity:.5,maxOpenNotional:250})
+ assert.equal(status(await executor.process([add]),add.id),'acknowledged')
+ const overAdd=intent({id:'add-b',kind:'add',positionId:'position-a',requestedQuantity:.1,maxOpenNotional:250})
+ assert.equal(status(await executor.process([overAdd]),overAdd.id),'rejected')
+ assert.equal(executor.lots()[0].quantity,2.5)
+ const close=intent({id:'close-a',kind:'close',positionId:'position-a',maxOpenNotional:250})
+ assert.equal(status(await executor.process([close]),close.id),'acknowledged')
+ assert.equal(executor.lots()[0].quantity,0)
+})
+
 test('Block round allocation multiplies the normalized base quantity and still observes the cap',async t=>{
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
