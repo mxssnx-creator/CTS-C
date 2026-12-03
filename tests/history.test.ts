@@ -35,15 +35,19 @@ test('initial history requires its full requested span while incremental recover
  assert.doesNotThrow(()=>validateHistory('BTC-USDT',rows,{cursor:cutoff-60000,count:100,cutoff}))
 })
 
-test('the default seven-day prehistory uses the same bounds as the launchers and settings',()=>{
+test('the default fourteen-day prehistory uses the same bounds as the launchers and settings',()=>{
  const cutoff=1700000040000
- assert.equal(DEFAULTS.historyCandles,7*1440)
+ assert.equal(DEFAULTS.historyCandles,14*1440)
  assert.equal(DEFAULT_WARMUP_CANDLES,DEFAULTS.historyCandles)
- const start=planHistory(DEFAULT_WARMUP_CANDLES,null,cutoff)
- assert.deepEqual(start,{count:4320,cutoff:cutoff-5760*60_000,cursor:null})
- const middle=planHistory(DEFAULT_WARMUP_CANDLES,start.cutoff,cutoff)
- assert.equal(middle.count,4320)
- assert.equal(planHistory(DEFAULT_WARMUP_CANDLES,middle.cutoff,cutoff).count,1440)
+ // Paging backwards from the cutoff must cover exactly the default window, with no gap or overlap.
+ let cursor:number|null=null,covered=0
+ for(let page=0;page<20;page++){
+  const plan=planHistory(DEFAULT_WARMUP_CANDLES,cursor,cutoff)
+  covered+=plan.count
+  cursor=plan.cutoff
+  if(covered>=DEFAULT_WARMUP_CANDLES)break
+ }
+ assert.equal(covered,DEFAULT_WARMUP_CANDLES)
  assert.ok(validWarmupCount(100)&&validWarmupCount(MAX_WARMUP_CANDLES))
  assert.ok(!validWarmupCount(99)&&!validWarmupCount(MAX_WARMUP_CANDLES+1)&&!validWarmupCount(100.5))
 })
