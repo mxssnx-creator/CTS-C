@@ -6,7 +6,7 @@ export const DEFAULT_EXEC_SINGLE_ENTRY = true
 
 const signed = {short:[4],last:[1],shortOutcomes:["positive","negative"],lastOutcomes:["positive","negative"]}
 const recoveryWindows = checkExecWindows({base:{...signed,long:[10,20]},main:{...signed,long:["none"]},
-  real:{...signed,long:["none"]},exec:{...signed,long:["none"],short:[4,8,12]}})
+  real:{...signed,long:["none"]},exec:{...signed,long:["none"]}})
 const referenceWindows = checkExecWindows(preset.strategyExecWindows)
 
 export const EXEC_PROFILES = [

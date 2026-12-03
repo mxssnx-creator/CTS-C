@@ -67,7 +67,7 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     const negative=roots.find(config=>config.branch!.windows!.base!.shortPolarity==="negative")!
     const main=plan.variants(negative,"dca","main"),real=plan.variants(main[0],"dca","real")
     const exec=plan.variants(real[0],"dca","exec")
-    assert.equal(exec.length,12)
+    assert.equal(exec.length,4)
     assert.ok(exec.every(branch=>plan.restore(branch,geometries[0],coordination=>coordination==="dca")===branch))
     const sibling=generateEngineCatalog(settings).find(config=>config.execProfile===trend.id)!
     assert.ok(exec.every(branch=>plan.restore(branch,sibling,()=>true)===undefined))
