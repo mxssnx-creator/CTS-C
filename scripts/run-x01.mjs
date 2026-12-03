@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
 import { STARTUP_REQUEST_TIMEOUT, createRequester, waitForReady, saveInitialSettings, childIsRunning, childCompletion, stopChild, assertPortAvailable, observeRuntime } from './run-x02.mjs'
@@ -45,6 +46,10 @@ export async function runX01() {
     ...(list('--sl-ratios', Number) && { strategySlRatios: list('--sl-ratios', Number) }),
     ...(list('--exit-modes') && { strategyExitModes: list('--exit-modes') }),
   }
+  // --preset <file>: a saved settings preset (research-data/*.json, field settings). Its values take precedence over the flags above.
+  const presetFile = word('--preset')
+  const preset = presetFile === undefined ? {} : JSON.parse(readFileSync(resolve(presetFile), 'utf8')).settings
+  if (presetFile !== undefined && (!preset || typeof preset !== 'object')) throw new Error('--preset must contain a settings object')
   const dataDir = resolve(process.env.CTS_DATA_DIR || '.data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 }); chmodSync(dataDir, 0o700)
   const port = Number(process.env.PORT || '3001')
@@ -69,7 +74,7 @@ export async function runX01() {
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
     // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction }, { sleep, canContinue })
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...preset }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {

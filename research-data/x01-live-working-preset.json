@@ -1,0 +1,14 @@
+{
+  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1",
+  "evidence": "research-data/five-day-results-4h-20261127.txt.gz (exec and live stage groups from the 5-day exec-branches run; in-sample)",
+  "settings": {
+    "symbolCount": 80,
+    "volumeFactor": 0.15,
+    "maxOrderNotional": 5,
+    "strategyIndicationTypes": ["Signals", "Inverse"],
+    "strategyEnabledRanges": ["Micro", "Low-Range"],
+    "strategyTpSteps": [2, 3, 5],
+    "strategySlRatios": [0.6, 1],
+    "strategyExitModes": ["fixed"]
+  }
+}
