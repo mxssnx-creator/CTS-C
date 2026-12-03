@@ -21,10 +21,12 @@ export async function runX01() {
   for (const file of ['.env.local', '.env']) if (existsSync(file)) loadEnvFile(file)
   if (!process.env.CTS_ADMIN_PASSWORD || process.env.CTS_ADMIN_PASSWORD.length < 12) throw new Error('CTS_ADMIN_PASSWORD of at least 12 characters is required')
   if (!(process.env.BINGX_X01_KEY && process.env.BINGX_X01_SECRET)) throw new Error('BINGX_X01_KEY and BINGX_X01_SECRET are required; x01 never reuses other credentials')
-  const symbolCount = flag('--symbols', 60), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), maxOrderNotional = flag('--max-order-notional', 2)
+  const symbolCount = flag('--symbols', 60), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), maxOrderNotional = flag('--max-order-notional', 5), volumeFactor = flag('--volume-factor', .15)
   if (!Number.isInteger(symbolCount) || symbolCount < 1 || symbolCount > 500) throw new Error('--symbols must be 1..500')
   if (!validWarmupCount(historyCandles)) throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
   if (!(maxOrderNotional > 0 && maxOrderNotional <= 10)) throw new Error('--max-order-notional must be above 0 and at most 10 USDT')
+  // Requested entry = baseNotional x volumeFactor / 5. Mainnet contracts require at least 2 USDT, so a smaller factor is lifted to the minimum on every entry.
+  if (!(volumeFactor > 0 && volumeFactor <= 100)) throw new Error('--volume-factor must be above 0 and at most 100')
   // Relate stays off unless asked: --relate loss|wins [--relate-steps N] [--relate-ratio X] [--relate-max-multiplier M]. The server validates the values.
   const relateMode = word('--relate')
   if (relateMode !== undefined && relateMode !== 'loss' && relateMode !== 'wins') throw new Error('--relate must be loss or wins')
@@ -57,8 +59,8 @@ export async function runX01() {
     if (!canContinue()) return
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
-    // Minimum volume factor and a small per-order cap; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor: .01, maxOrderNotional, ...relate }, { sleep, canContinue })
+    // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {
