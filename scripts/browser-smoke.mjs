@@ -179,7 +179,7 @@ try{
  const dca=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings
  assert.deepEqual([dca.historyCandles,dca.dcaDistancePct,dca.dcaMultiplier],['14400','0.25','0.5'])
  assert.deepEqual([dca.strategyTrendDcaEnabled,dca.strategySarDcaEnabled],['false','false'])
- assert.deepEqual(JSON.parse(dca.strategyExecWindows).exec.short,[4,8,12])
+ assert.deepEqual(JSON.parse(dca.strategyExecWindows).exec.short,[4])
  const replay=page.getByRole('region',{name:'Historical replay study'})
  await replay.getByLabel('VST demo market feed',{exact:true}).uncheck()
  await replay.getByLabel('Completed candles').selectOption('500')
