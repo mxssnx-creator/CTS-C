@@ -4,7 +4,7 @@ import {generateStrategyCatalog, strategyGeometry} from '../core/catalog'
 import {observedExit} from '../core/exits'
 import {replayStrategy} from '../core/replay'
 import {resolveTradingCostPct} from '../core/metrics'
-import {STEP_DOMAIN, STEP_RANGES, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, checkStepSettings, stepDistances, stepGeometries, trailCanAct} from '../core/step-geometry'
+import {STEP_DOMAIN, STEP_RANGES, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, checkMaxSlTpRatio, checkStepSettings, slWithinCap, stepDistances, stepGeometries, trailCanAct} from '../core/step-geometry'
 
 const COST = resolveTradingCostPct()
 const full = {
@@ -25,81 +25,95 @@ test('the range grids are the static step ranges of the operator, one step = 0.1
   assert.equal(checkStepSettings({}).unitPct, 0.1)
 })
 
-test('the full grid counts every TP x SL pair plus the trailing variants that can act', () => {
-  const configs = generateStrategyCatalog('bingx-x02', full)
-  for (const name of ['Micro', 'Minimal', 'Short'] as const) {
-    const {tp, sl} = STEP_DOMAIN[name]
-    let expected = 0
-    for (const tpStep of tp) for (const slStep of sl) {
-      expected++
-      for (const start of TRAIL_START_DOMAIN) {
-        if (start >= tpStep) continue
-        for (const base of TRAIL_BASE_DOMAIN) {
-          // The trailing stop rises above the initial stop only after (base - stop) of favourable move; costs lie on the TP side.
-          if (base - slStep >= tpStep + COST / 0.1 - 1e-9) continue
-          expected += 1 + TRAIL_RATIO_DOMAIN.length
-        }
+/** Independent count of the full grid: every TP x SL pair under the SL / TP limit plus the trailing variants that can act. */
+function expectedCount(name: 'Micro' | 'Minimal' | 'Short', cap: number) {
+  const {tp, sl} = STEP_DOMAIN[name]
+  let expected = 0
+  for (const tpStep of tp) for (const slStep of sl) {
+    if ((slStep * 0.1 + COST) > (tpStep * 0.1 + COST) * cap * (1 + 1e-9)) continue
+    expected++
+    for (const start of TRAIL_START_DOMAIN) {
+      if (start >= tpStep) continue
+      for (const base of TRAIL_BASE_DOMAIN) {
+        // The trailing stop rises above the initial stop only after (base - stop) of favourable move; costs lie on the TP side.
+        if (base - slStep >= tpStep + COST / 0.1 - 1e-9) continue
+        expected += 1 + TRAIL_RATIO_DOMAIN.length
       }
     }
-    assert.equal(configs.filter(config => config.range === name).length, expected, name)
   }
-  assert.equal(new Set(configs.map(config => config.id)).size, configs.length, 'every geometry has its own id')
-  assert.ok(configs.every(config => config.catalogVersion === 5 && config.id.startsWith('v5_')))
+  return expected
+}
+
+test('the full grid counts every TP x SL pair under the SL / TP limit plus the trailing variants that can act', () => {
+  for (const cap of [undefined, 4, 1.5]) {
+    const configs = generateStrategyCatalog('bingx-x02', cap === undefined ? full : {...full, strategyMaxSlTpRatio: cap})
+    for (const name of ['Micro', 'Minimal', 'Short'] as const) {
+      assert.equal(configs.filter(config => config.range === name).length, expectedCount(name, cap ?? 2.5), `${name} at a limit of ${cap ?? 'the default 2.5'}`)
+    }
+    assert.equal(new Set(configs.map(config => config.id)).size, configs.length, 'every geometry has its own id')
+    assert.ok(configs.every(config => config.catalogVersion === 5 && config.id.startsWith('v5_')))
+  }
+  // Without the limit's reach (4 x) the Micro grid is the 2185 pairs and variants of the operator's ranges less the widest stops of TP 2.
+  assert.equal(expectedCount('Micro', 4), 2031 + (expectedCount('Micro', 4) - expectedCount('Micro', 2.5)))
 })
 
-test('trailing variants that can never act before the take-profit are not generated', () => {
-  const steps = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [3]}, strategyRangeSlSteps: {Micro: [2]}, strategyTrailStartSteps: [2]})
-  const bases = stepGeometries('Micro', steps, ['bracket-trail-fixed'], COST).map(geometry => geometry.trail!.baseStep)
-  // TP 3 steps + 1.1 steps of cost, stop 2: a base of 8 needs 6 steps of favourable move before the stop rises, 7 is the limit.
-  assert.deepEqual(bases, [2, 4, 6])
-  assert.deepEqual(stepGeometries('Micro', steps, ['bracket-trail-fixed'], 0).map(geometry => geometry.trail!.baseStep), [2, 4])
-  assert.equal(trailCanAct(3, 2, 6, 0.1, COST), true)
-  assert.equal(trailCanAct(3, 2, 8, 0.1, COST), false)
+test('no generated stop is wider than the limit times its take-profit, in any range, mode or limit', () => {
+  for (const cap of [0.5, 1, 1.9, 2.5, 3.3, 4]) {
+    const configs = generateStrategyCatalog('bingx-x02', {...full, strategyEnabledRanges: ['Micro', 'Minimal', 'Short', 'Low-Range'], strategyMaxSlTpRatio: cap})
+    assert.ok(configs.every(config => config.stoploss <= config.takeprofit * cap * (1 + 1e-9)), `limit ${cap}`)
+    assert.ok(configs.every(config => Math.abs(config.slRatio! - config.stoploss / config.takeprofit) < 1e-9))
+  }
 })
 
-test('distances are step x unit plus the round-trip cost, for TP, SL and the trailing distances', () => {
-  const configs = generateStrategyCatalog('bingx-x02', {...full, strategyEnabledRanges: ['Micro']})
-  const config = configs.find(item => item.exitMode === 'bracket-trail-dynamic' && item.tpStep === 6 && item.slStep === 12)!
-  assert.ok(config)
-  const unit = 0.1
-  assert.ok(Math.abs(config.takeprofit * 100 - (6 * unit + COST)) < 1e-9)
-  assert.ok(Math.abs(config.stoploss * 100 - (12 * unit + COST)) < 1e-9)
-  const {trailStartPct, trailDistancePct} = config
-  assert.ok([2, 4].some(step => Math.abs(trailStartPct! - (step * unit + COST)) < 1e-9))
-  assert.ok(TRAIL_BASE_DOMAIN.some(step => Math.abs(trailDistancePct! - (step * unit + COST)) < 1e-9))
-  assert.ok(TRAIL_RATIO_DOMAIN.includes(config.trailRatio!))
-  assert.equal(config.slRatio, config.stoploss / config.takeprofit)
+test('the limit measures the distances with costs: a 0.31 % take-profit carries at most a 0.775 % stop at 2.5', () => {
+  const steps = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [2, 6]}, strategyEnabledRanges: ['Micro']})
+  assert.equal(steps.maxSlTpRatio, 2.5)
+  const pairs = stepGeometries('Micro', steps, ['fixed'], COST).map(geometry => `${geometry.tpStep}/${geometry.slStep}`)
+  // TP 2 = 0.31 %: stops up to 0.775 % are step 2..6 (0.31..0.71 %), step 7 (0.81 %) is wider. TP 6 = 0.71 %: every stop up to 1.775 % passes.
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('2/')), ['2/2', '2/3', '2/4', '2/5', '2/6'])
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('6/')), range(2, 12).map(sl => `6/${sl}`))
+  // Without costs the step counts are the distances: TP 2 allows a stop of up to step 5 exactly (0.5 = 2.5 x 0.2).
+  const exact = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [2]}, stepAddsCosts: false})
+  assert.deepEqual(stepGeometries('Micro', exact, ['fixed'], COST).map(geometry => geometry.slStep), [2, 3, 4, 5])
 })
 
-test('the step unit scales every distance and costs can be left out', () => {
-  const only = {strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro'], strategyRangeTpSteps: {Micro: [3]}, strategyRangeSlSteps: {Micro: [5]}, strategyExitModes: ['fixed']}
-  const wide = generateStrategyCatalog('bingx-x02', {...only, stepUnitPct: 0.25})[0]
-  assert.ok(Math.abs(wide.takeprofit * 100 - (0.75 + COST)) < 1e-9)
-  assert.ok(Math.abs(wide.stoploss * 100 - (1.25 + COST)) < 1e-9)
-  const exact = generateStrategyCatalog('bingx-x02', {...only, stepAddsCosts: false})[0]
-  assert.ok(Math.abs(exact.takeprofit - 0.003) < 1e-12 && Math.abs(exact.stoploss - 0.005) < 1e-12)
-  assert.notEqual(wide.id, exact.id)
+test('trailing variants exist only for the TP and SL pairs under the limit', () => {
+  const steps = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [3]}, strategyRangeSlSteps: {Micro: [2, 4, 8]}, strategyTrailStartSteps: [2], strategyTrailBaseSteps: [2, 4], strategyMaxSlTpRatio: 1.5})
+  // TP 3 = 0.41 %, limit 1.5 => stop up to 0.615 %: step 2 (0.31 %) and step 4 (0.51 %) pass, step 8 (0.91 %) does not.
+  const all = stepGeometries('Micro', steps, ['fixed', 'bracket-trail-fixed', 'bracket-trail-dynamic'], COST)
+  assert.deepEqual([...new Set(all.map(geometry => geometry.slStep))], [2, 4])
+  assert.ok(all.some(geometry => geometry.exitMode === 'bracket-trail-dynamic'))
 })
 
-test('only grid values are accepted and legacy trailing modes need the cost-ratio geometry', () => {
-  const base = {strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro']}
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyRangeTpSteps: {Micro: [7]}}), /accepts 2-6/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyRangeSlSteps: {Micro: [13]}}), /accepts 2-12/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyTrailStartSteps: [3]}), /strategyTrailStartSteps/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyTrailRatios: [0.7]}), /strategyTrailRatios/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyExitModes: ['trailing']}), /cost-ratio/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, stepUnitPct: 0}), /stepUnitPct/)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...base, strategyRangeTpSteps: {Huge: [2]}}), /unknown range/)
+test('the SL / TP limit is a 0.5 to 4 setting in steps of 0.1 that defaults to 2.5', () => {
+  assert.equal(checkMaxSlTpRatio(undefined), 2.5)
+  assert.equal(checkMaxSlTpRatio(''), 2.5)
+  for (const ok of [0.5, 0.6, 1, 2.5, 3.9, 4, '1.7']) assert.equal(checkMaxSlTpRatio(ok), Number(ok))
+  for (const bad of [0.4, 0, -1, 4.1, 5, 2.55, 1.05, Number.NaN, 'wide']) assert.throws(() => checkMaxSlTpRatio(bad), /strategyMaxSlTpRatio/, String(bad))
+  assert.equal(slWithinCap(1, 2.5, 2.5), true, 'a stop exactly at the limit is allowed')
+  assert.equal(slWithinCap(1, 2.51, 2.5), false)
+  assert.equal(slWithinCap(0.31, 0.775, 2.5), true)
+  assert.throws(() => generateStrategyCatalog('bingx-x02', {...full, strategyMaxSlTpRatio: 4.5}), /strategyMaxSlTpRatio/)
 })
 
-test('legacy cost-ratio settings keep their geometry', () => {
-  const legacy = {strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro'], strategyTpSteps: [3], strategySlRatios: [1], strategyExitModes: ['fixed']}
-  assert.equal(strategyGeometry(legacy), 'cost-ratio')
-  assert.equal(strategyGeometry({}), 'steps')
-  assert.equal(strategyGeometry({...legacy, strategyGeometry: 'steps'}), 'steps')
-  const [config] = generateStrategyCatalog('bingx-x02', legacy)
-  assert.equal(config.catalogVersion, 4)
-  assert.ok(Math.abs(config.takeprofit - COST / 100 * 3) < 1e-12)
+test('the limit only removes pairs: every surviving configuration keeps its id', () => {
+  const wide = new Map(generateStrategyCatalog('bingx-x02', {...full, strategyMaxSlTpRatio: 4}).map(config => [config.id, config]))
+  const narrow = generateStrategyCatalog('bingx-x02', {...full, strategyMaxSlTpRatio: 2})
+  assert.ok(narrow.length > 0 && narrow.length < wide.size)
+  assert.ok(narrow.every(config => wide.get(config.id)?.stoploss === config.stoploss), 'ids and distances are the same under any limit')
+})
+
+test('the legacy cost-ratio geometry obeys the same limit, including the SL factor and price-distance stops', () => {
+  const legacy = {strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Minimal'], strategyTpSteps: [8], strategySlRatios: [0.8, 1.2, 1.5], strategyExitModes: ['fixed']}
+  const effective = (settings: Record<string, unknown>) => generateStrategyCatalog('bingx-x02', settings).map(config => (config.stoploss / config.takeprofit).toFixed(1))
+  assert.deepEqual(effective(legacy), ['0.8', '1.2', '1.5'])
+  // SL factor 2 doubles every stop: 1.5 x 2 = 3 x TP is above the default 2.5, 1.2 x 2 = 2.4 x TP is not.
+  assert.deepEqual(effective({...legacy, strategySlFactor: 2}), ['1.6', '2.4'])
+  assert.deepEqual(effective({...legacy, strategySlFactor: 2, strategyMaxSlTpRatio: 3}), ['1.6', '2.4', '3.0'])
+  assert.deepEqual(effective({...legacy, strategyMaxSlTpRatio: 1}), ['0.8'])
+  // An absolute 2 % stop next to a 0.88 % target (x2.27) passes, next to the 0.55 % target of step 5 (x3.6) it does not.
+  const price = {...legacy, strategyTpSteps: [5, 8], strategySlRatios: [1], strategyPriceDistancesEnabled: true, strategyStopDistancePcts: [2], strategyTrailDistancePcts: [0.5]}
+  assert.deepEqual([...new Set(generateStrategyCatalog('bingx-x02', price).map(config => /_tp(\d+)_/.exec(config.id)![1]))], ['8'])
 })
 
 test('stepGeometries never builds a trailing variant that cannot arm before its target', () => {

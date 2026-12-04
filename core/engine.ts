@@ -7,7 +7,8 @@ import { dcaStepVerdict, observeDcaStep, settleDcaSteps, validateDcaAuto } from 
 import {normalizedVolumeFactor,relationalVolumeSettings,SYSTEM_VOLUME_DIVISOR,VOLUME_BUCKETS} from "../shared/cts-volume/ratios";
 import { strategyProcessing, strategyTrailing } from "./strategy-processing"
 import { createHash } from "node:crypto"
-import { generateEngineCatalog } from "./catalog"
+import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
+import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
 import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
@@ -93,7 +94,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps" }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -133,6 +134,15 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     checkExecWindows(settings.catalog.strategyExecWindows, settings.maxSamples)
     finite(settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec PF", 1.01, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1.01, 999)
+  }
+  if (settings.rangeMinPF !== undefined) {
+    const map = settings.rangeMinPF as unknown
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Range PF must map ranges to numbers")
+    for (const [range, value] of Object.entries(map)) {
+      if (!(STRATEGY_RANGES as readonly string[]).includes(range)) throw new Error(`Unknown range ${range} for the range PF`)
+      finite(value as number, `${range} PF`, settings.stageGateMode === "exec-branches" ? 1.01 : 0, 999)
+    }
+    settings.rangeMinPF = {...settings.rangeMinPF}
   }
   for(const coordination of COORDINATIONS)finite(settings.volumeRatios![coordination]!,`${coordination} volume ratio`,.001,100)
   finite(settings.maxOrderNotional??0,'maximum order notional',0,1e9)
@@ -624,7 +634,7 @@ export class TradingEngine {
     }
     if (this.branches?.exec && config && symbol && stage === "base") {
       return hashId(JSON.stringify(["base-observations",this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
-        coordination === "axis" ? this.state.settings.stageMinPF.base : null]))
+        coordination === "axis" ? this.stageWindowPolicy(config,"base").minPF : null]))
     }
     let identity=this.processedSets&&stage!=='base'?this.processedCoordinationIds[coordination]:this.coordinationIds[coordination]
     if(stage==='live'&&!this.processedSets&&this.realMirror)identity+=':real-mirror-v1'
@@ -701,13 +711,18 @@ export class TradingEngine {
     if (Object.isFrozen(lane.samples)) Object.freeze(samples)
     return {config: lane.config, samples, closedCount: lane.closedCount, timedSampleCount: Math.max(0, (times?.length ?? 0) - start)}
   }
+  /** The PF floor of the range of this configuration, when the range has its own. It replaces the stage minimum. */
+  private rangeFloor(config: StrategyConfig | undefined): number | undefined {
+    return config?.range ? this.state.settings.rangeMinPF?.[config.range] : undefined
+  }
   private stageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage) {
     const settings = this.state.settings
+    const rangeMin = this.rangeFloor(config)
     const ownBlocks = config?.branch?.windows?.[source]
-    if (ownBlocks) return { required: blockRequired(ownBlocks), minPF: source === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[source], blocks: ownBlocks }
-    if (source === "exec") return { required: 1, minPF: settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, blocks: undefined }
+    if (ownBlocks) return { required: blockRequired(ownBlocks), minPF: rangeMin ?? (source === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[source]), blocks: ownBlocks }
+    if (source === "exec") return { required: 1, minPF: rangeMin ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, blocks: undefined }
     const own = config?.stageLastN?.[source]
-    return { required: own ?? settings.stageLastN[source], minPF: settings.stageMinPF[source],
+    return { required: own ?? settings.stageLastN[source], minPF: rangeMin ?? settings.stageMinPF[source],
       blocks: own === undefined ? settings.stageBlocks?.[source] : undefined }
   }
   private stageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
@@ -1136,7 +1151,7 @@ export class TradingEngine {
     }
     const baseSampleCounts = plan.baseSampleCounts(geometry)
     const windows = plan.baseWindows(geometry)
-    const minPF = s.stageMinPF.base
+    const minPF = this.rangeFloor(geometry) ?? s.stageMinPF.base
     const baseChoices = plan.baseChoices(geometry)
     const resumeBase = (coordination: Coordination, afterCount = 0) => {
       // A restored or busy probe cannot stall a Base Set with its own history.

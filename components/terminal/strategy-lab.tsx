@@ -20,7 +20,7 @@ import { ReplayStudy } from "./replay-study"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
 import { MultiChoice } from "./multi-choice"
-import { StepGeometryControls } from "./step-geometry-controls"
+import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
 import { STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
@@ -280,6 +280,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD] : NUMERIC_FIELDS).map(numberField)}</div>
+            <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <div className="mt-4 space-y-1 text-xs">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={draft.strategyExecSingleEntry === true} onChange={event=>change("strategyExecSingleEntry",event.target.checked)}/>

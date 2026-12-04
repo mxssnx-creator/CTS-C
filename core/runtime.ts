@@ -1,6 +1,6 @@
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
-import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateEngineSettings,validateObservedCandles } from './engine'
+import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
 import { connectionClient, connectionCredentials,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
 import { planExecutionIntents } from './runtime-policy'
@@ -8,13 +8,10 @@ import { closedHistory, planHistory, validateHistory, type HistoryPlan } from '.
 import { DEFAULT_WARMUP_CANDLES } from './history-policy.mjs'
 import { DemoExecutor } from './executor'
 import { getStore,type StateStore } from './store'
-import { DEFAULT_EXIT_MODES, type Candle, type EngineSettings, type EngineEvent, type ExitMode } from './types'
-import { STEP_EXIT_MODES } from './step-geometry'
-import {flatEngineSettings,validateConfiguration} from './settings-schema'
-import { DEFAULT_STEP_AUTO } from './step-evidence'
-import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from './relate'
-import { AUTO_PF_DEFAULTS } from './auto-pf'
-import { EXEC_PROFILES, withDefaultExecProfile } from './exec-profile'
+import { type Candle, type EngineSettings, type EngineEvent } from './types'
+import { flatEngineSettings } from './settings-schema'
+import { applyFlatSettings } from './flat-settings'
+import { withDefaultExecProfile } from './exec-profile'
 
 interface Control { running: boolean; exchangeExecution: boolean; warmed: string[]; symbolCount: number; historyCandles:number; lastTick: number | null; lastError: string | null;feeReadFailures:string[];feeCheckedAt:number|null }
 interface Bar { bucket: number; candle: Candle; lastObservation: number }
@@ -487,95 +484,9 @@ export class TerminalRuntime {
   }
   saveFlatSettings(input:Record<string,unknown>) {
     this.ensureLease()
-    input=validateConfiguration(input,{partial:true})
-    const flat=flatEngineSettings(this.engine.settings,this.control)
-    if(input.strategyGeometry!==undefined&&input.strategyGeometry!==flat.strategyGeometry&&input.strategyExitModes===undefined){
-      // A geometry change keeps the exit modes both geometries know and otherwise falls back to that geometry's defaults.
-      const steps=input.strategyGeometry==='steps',kept=(flat.strategyExitModes as ExitMode[]).filter(mode=>steps===(STEP_EXIT_MODES as readonly string[]).includes(mode)||mode==='fixed')
-      input={...input,strategyExitModes:kept.length?kept:steps?[...STEP_EXIT_MODES]:[...DEFAULT_EXIT_MODES]}
-    }
-    validateConfiguration({...flat,...input})
-    const current=this.engine.settings, next=structuredClone(current)
-    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyGeometry','stepUnitPct','stepAddsCosts','strategyRangeTpSteps','strategyRangeSlSteps','strategyTrailBaseSteps','strategyTrailStartSteps','strategyTrailRatios','strategyIndicationTypes','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','makerFeePct','takerFeePct','slippagePctOfFees']
-    const gateMap:Record<string,['stageLastN'|'stageMinPF','base'|'main'|'real']>={prevPosWindow:['stageLastN','base'],mainEvalPosCount:['stageLastN','main'],realEvalPosCount:['stageLastN','real'],baseProfitFactor:['stageMinPF','base'],mainProfitFactor:['stageMinPF','main'],realProfitFactor:['stageMinPF','real']}
-    const autoFields = {
-      blockAutoEnabled: ["block", "enabled"], blockAutoLastN: ["block", "lastN"],
-      blockAutoMinSamples: ["block", "minSamples"], blockAutoMinPF: ["block", "minPF"],
-      dcaAutoEnabled: ["dca", "enabled"], dcaAutoLastN: ["dca", "lastN"],
-      dcaAutoMinSamples: ["dca", "minSamples"], dcaAutoMinPF: ["dca", "minPF"],
-    } as const
-    const relateFields = {
-      relateEnabled: "enabled", relateSteps: "steps", relateRatio: "ratio", relateLastN: "lastN",
-      relateMinTrades: "minTrades", relateMinPF: "minPF", relateMaxMultiplier: "maxMultiplier", relateMaxSlRatio: "maxSlRatio",
-    } as const
-    for(const [key,value] of Object.entries(input)) {
-      if(key==='stageBlocks'){next.stageBlocks=structuredClone(value) as EngineSettings['stageBlocks'];continue}
-      if(key==='stageGateMode'){next.stageGateMode=value as EngineSettings['stageGateMode'];continue}
-      if(key==='execMinPF'){next.execMinPF=Number(value);continue}
-      if(key==='stageWindowScope'){next.stageWindowScope=value as EngineSettings['stageWindowScope'];continue}
-      if(key==='microStageWindowScope'){next.microStageWindowScope=value as EngineSettings['microStageWindowScope'];continue}
-      if(key==='liveEntryMode'){next.liveEntryMode=value as EngineSettings['liveEntryMode'];continue}
-      if(key==='strategyExecSingleEntry'||EXEC_PROFILES.some(profile=>profile.setting===key)||catalogKeys.includes(key)){next.catalog[key]=value;continue}
-      if(gateMap[key]){const[group,stage]=gateMap[key];next[group][stage]=Number(value);continue}
-      if(key==='historyCandles')continue
-      if(key==='symbolCount'){if(!Number.isInteger(value)||Number(value)<1||Number(value)>500)throw new Error('Symbol count must be1..500');continue}
-      const ratios:Record<string,'normal'|'axis'|'block'|'dca'|'relate'>={normalVolumeRatio:'normal',axisVolumeRatio:'axis',blockVolumeFactor:'block',dcaVolumeRatio:'dca',relateVolumeRatio:'relate'}
-      if(ratios[key]){next.volumeRatios! [ratios[key]]=Number(value);continue}
-      if(key==='volumeFactor'||key==='baseNotional'||key==='maxOrderNotional'||key==='maxOpenNotional'){next[key]=Number(value);continue}
-      if(key==='variantBlockEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.block.enabled=value;continue}
-      if(key==='variantDcaEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.dca.enabled=value;continue}
-      if(key==='axisPrevEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.axis.enabled=value;continue}
-      if(key==='blockVolumeRatio'){next.coordinations.block.ratio=Number(value);continue}
-      if(key==='axisPrevious'){next.coordinations.axis.previous=Number(value);continue}
-      if(key==='axisLast'){next.coordinations.axis.last=Number(value);continue}
-      if(key==='axisOutcome'){next.coordinations.axis.outcome=value as EngineSettings['coordinations']['axis']['outcome'];continue}
-      if(key==='axisReferenceStage'){next.coordinations.axis.reference=value as 'base'|'same-stage';continue}
-      if(key==='blockBehavior'){next.coordinations.block.behavior=value as 'pyramid'|'rounds';continue}
-      if(key==='blockSize'){next.coordinations.block.size=Number(value);continue}
-      if(key==='blockPauseRounds'){next.coordinations.block.pauseRounds=Number(value);continue}
-      if(key==='blockMaxMultiplier'){next.coordinations.block.maxMultiplier=Number(value);continue}
-      if(key==='blockSteps'){next.coordinations.block.steps=Number(value);continue}
-      if(key==='blockMode'){next.coordinations.block.mode=value as EngineSettings['coordinations']['block']['mode'];continue}
-      if(key==='dcaSteps'){next.coordinations.dca.steps=Number(value);continue}
-      if(key==='dcaDistancePct'){next.coordinations.dca.distancePct=Number(value);continue}
-      if(key==='dcaMultiplier'){next.coordinations.dca.multiplier=Number(value);continue}
-      if (Object.hasOwn(autoFields, key)) {
-        const [coordination, field] = autoFields[key as keyof typeof autoFields]
-        const policy = next.coordinations[coordination].auto ??= { ...DEFAULT_STEP_AUTO }
-        if (field === "enabled") policy.enabled = value === true
-        else policy[field] = Number(value)
-        continue
-      }
-      if (key === "relateStepMode") {
-        if (value !== "loss" && value !== "wins") throw new Error("Relate step mode must be loss or wins")
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        policy.stepMode = value
-        continue
-      }
-      if (key.startsWith("relateAuto")) {
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        const auto = policy.auto ??= { ...DEFAULT_RELATE_AUTO }
-        if (key === "relateAutoEnabled" || key === "relateAutoInherit") {
-          if (typeof value !== "boolean") throw new Error("Boolean required")
-          auto[key === "relateAutoEnabled" ? "enabled" : "inherit"] = value
-        } else {
-          const field = ({ relateAutoLastN: "lastN", relateAutoMinSamples: "minSamples", relateAutoMinPF: "minPF", relateAutoConfidence: "confidence" } as const)[key as "relateAutoLastN"]
-          if (!field) throw new Error(`Unknown setting ${key}`)
-          auto[field] = Number(value)
-        }
-        continue
-      }
-      if (Object.hasOwn(relateFields, key)) {
-        const field = relateFields[key as keyof typeof relateFields]
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        if (field === "enabled") policy.enabled = value === true
-        else policy[field] = Number(value)
-        continue
-      }
-      throw new Error(`Unknown setting ${key}`)
-    }
-    if (input.autoPfEnabled === true && current.catalog.autoPfEnabled !== true && next.catalog.autoPfMode === undefined) next.catalog.autoPfMode = AUTO_PF_DEFAULTS.autoPfMode
-    validateEngineSettings(next)
+    const applied=applyFlatSettings(this.engine.settings,input,this.control)
+    input=applied.input
+    const next=applied.settings
     // A settings change may disable entry lanes; their open positions retain immutable exits.
     this.engine.updateSettings(next)
     if(input.symbolCount!==undefined)this.control.symbolCount=Number(input.symbolCount)

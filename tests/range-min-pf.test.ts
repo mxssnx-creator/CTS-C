@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, TradingEngine, validateEngineSettings} from '../core/engine'
+import {applyFlatSettings} from '../core/flat-settings'
+import {DEFAULTS, checkRangeMinPF, flatEngineSettings, hydrate, validateConfiguration} from '../core/settings-schema'
+import type {Candle} from '../core/types'
+
+const walk = (count: number, start = 1_800_000_000_000): Candle[] => {
+  let seed = 7, price = 100
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  return Array.from({length: count}, (_, i) => {
+    const open = price
+    price *= 1 + (next() - 0.5) * 0.006 + Math.sin(i / 25) * 0.0008
+    return {timestamp: start + (i + 1) * 60_000, open, high: Math.max(open, price) * 1.0004, low: Math.min(open, price) * 0.9996, close: price, volume: 10 + next() * 5}
+  })
+}
+
+test('the minimum PF by range is optional, validated and round-trips through the settings form', () => {
+  assert.deepEqual(DEFAULTS.rangeMinPF, {})
+  assert.deepEqual(checkRangeMinPF({Micro: 1.05, Short: 1.15}), {Micro: 1.05, Short: 1.15})
+  assert.throws(() => checkRangeMinPF({Micro: 1}), /1\.01/)
+  assert.throws(() => checkRangeMinPF({Tiny: 1.2}), /Unknown range/)
+  assert.throws(() => checkRangeMinPF([1.2]), /map ranges/)
+  const saved = validateConfiguration({...DEFAULTS, rangeMinPF: {Micro: 1.05}})
+  assert.deepEqual(saved.rangeMinPF, {Micro: 1.05})
+  assert.deepEqual(hydrate({rangeMinPF: JSON.stringify({Micro: 1.05})}).rangeMinPF, {Micro: 1.05})
+  assert.deepEqual(hydrate({rangeMinPF: '{"Nope":3}'}).rangeMinPF, {}, 'an invalid saved map falls back to the stage minimum')
+})
+
+test('the engine gates each range with its own minimum PF and leaves the others on the stage minimum', () => {
+  const settings = validateEngineSettings({
+    ...DEFAULT_ENGINE_SETTINGS, symbols: ['BTC-USDT'], rangeMinPF: {Micro: 1.5},
+    catalog: {...STEP_ENGINE_CATALOG, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
+      strategyRangeTpSteps: {Micro: [2, 3], Short: [8]}, strategyRangeSlSteps: {Micro: [4], Short: [8]}, strategyStageCoordinations: {}},
+    stageLastN: {base: 3, main: 3, real: 3},
+  })
+  assert.deepEqual(settings.rangeMinPF, {Micro: 1.5})
+  const engine = new TradingEngine(settings)
+  engine.processCandles('BTC-USDT', walk(900), {eventLimit: 0})
+  const lanes = engine.snapshot({laneLimit: 100_000, positionLimit: 0}).lanes
+  const floors = (range: string) => new Set(lanes.filter(lane => lane.configId.includes(`_${range}_`)).map(lane => lane.minPF))
+  assert.ok(lanes.length > 0, 'the walk produced lanes')
+  assert.deepEqual([...floors('Micro')], [1.5])
+  assert.deepEqual([...floors('Short')], [DEFAULT_ENGINE_SETTINGS.stageMinPF.base])
+})
+
+test('engine settings reject a floor for an unknown range or one that gates nothing in exec mode', () => {
+  assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], rangeMinPF: {Nope: 1.3} as never}), /Unknown range/)
+  assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], stageGateMode: 'exec-branches', rangeMinPF: {Micro: 1}}), /Micro PF/)
+  assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], rangeMinPF: [1.2] as never}), /map ranges/)
+})
+
+test('saved flat settings apply the range floors to the engine and read back unchanged', () => {
+  const control = {symbolCount: 3, historyCandles: 30240}
+  const current = validateEngineSettings({...DEFAULT_ENGINE_SETTINGS, catalog: structuredClone(STEP_ENGINE_CATALOG)})
+  const {settings} = applyFlatSettings(current, {rangeMinPF: {Micro: 1.05, Minimal: 1.1}}, control)
+  assert.deepEqual(settings.rangeMinPF, {Micro: 1.05, Minimal: 1.1})
+  assert.deepEqual(flatEngineSettings(settings, control).rangeMinPF, {Micro: 1.05, Minimal: 1.1})
+  const cleared = applyFlatSettings(settings, {rangeMinPF: {}}, control).settings
+  assert.equal(cleared.rangeMinPF, undefined, 'an empty map removes every override')
+  assert.deepEqual(flatEngineSettings(cleared, control).rangeMinPF, {})
+})

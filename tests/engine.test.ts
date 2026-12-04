@@ -21,8 +21,8 @@ const bar = (timestamp: number, price: number): Candle => ({ timestamp, open: pr
 
 test("default catalog covers the static step grid, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
   const catalog = generateStrategyCatalog("bingx-x02")
-  assert.equal(catalog.length, 480, "120 step configurations per indication type")
-  assert.equal(new Set(catalog.map(c => c.id)).size, 480)
+  assert.equal(catalog.length, 476, "119 step configurations per indication type: the default stop limit of 2.5 drops Micro TP 2 / SL 8")
+  assert.equal(new Set(catalog.map(c => c.id)).size, 476)
   for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(catalog.some(c => c.range === range))
   for (const type of ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"]) assert.ok(catalog.some(c => c.type === type))
   for (const mode of ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"]) assert.ok(catalog.some(c => c.exitMode === mode))

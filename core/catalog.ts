@@ -8,14 +8,14 @@ import { DEFAULT_EXIT_MODES, EXIT_MODES, LEGACY_EXIT_MODES, type EngineSettings,
 import { createHash } from "node:crypto"
 import { resolveTradingCostPct } from "./metrics"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS, INDICATIONS,TECHNICAL_INDICATIONS, indicationPeriods } from "./indications"
-import { EXPANDED_CATALOG_MAX, priceProtection, protectionVariants, type ProtectionVariant } from "./protection-grid"
+import { EXPANDED_CATALOG_MAX, legacyStopLoss, priceProtection, protectionVariants, type ProtectionVariant } from "./protection-grid"
 import { checkLastNGrid, lastNVariants } from "./last-n-grid"
 import { AUTO_PF_DEFAULTS, autoPfPolicy } from "./auto-pf"
 import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } from "../shared/cts-indications/research-sources"
 import preset from "../research-data/exec-dca-trend-preset.json"
-import { EXEC_PROFILES, execProfileEnabled } from "./exec-profile"
+import { EXEC_PROFILES, STEP_PROFILE_PRESET, execProfileEnabled } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
-import { checkStepExitModes, checkStepSettings, isBracketTrail, strategyGeometry, stepDistances, stepGeometries, stepModeCode, type StepExitMode, type StepGeometry } from "./step-geometry"
+import { checkMaxSlTpRatio, checkStepExitModes, checkStepSettings, isBracketTrail, slWithinCap, strategyGeometry, stepDistances, stepGeometries, stepModeCode, type StepExitMode, type StepGeometry } from "./step-geometry"
 
 export const STRATEGY_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const
 export const STRATEGY_TYPES = INDICATIONS
@@ -79,6 +79,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   if (stepMode && (tpFactor !== 1 || slFactor !== 1 || trailRatio !== 1)) throw new Error("strategyTpFactor, strategySlFactor and strategyTrailRatio scale the cost-ratio geometry; the step geometry takes its distances only from the step lists")
   const microDistance=(key:string,fallback:number)=>{const value=Number(settings[key]??fallback);if(!Number.isFinite(value)||value<0||value>10)throw new Error(`Invalid ${key}`);return value}
   const microMinSl=microDistance('microMinSlDistancePct',.1)/100,microMinTrail=microDistance('microMinTrailDistancePct',.05)
+  const maxSlTp = checkMaxSlTpRatio(settings.strategyMaxSlTpRatio)
   const selectedSources=values(settings,'strategyIndicationSources',[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES]).map(String)
   const sourceKinds=new Map<string,string>([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES].map(s=>[s.id,s.kind]))
   if(selectedSources.some(id=>!sourceKinds.has(id)))throw new Error('Unknown indication source')
@@ -115,7 +116,15 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       if (ranges.includes(range)) cells.push({ range, step, geometries: variants.get(range)! })
     }
   }
-  for (const { range, step, geometries } of cells) {
+  for (const { range, step, geometries: allGeometries } of cells) {
+    // Overall limit: no stop wider than maxSlTp x its take-profit. Step geometries are already pruned in `stepGeometries`.
+    const geometries = stepMode ? allGeometries : allGeometries.filter(geometry => {
+      const tp = cost / 100 * step * tpFactor, sl = legacyStopLoss(geometry as ProtectionVariant, tp, slFactor, range === "Micro" || range === "Low-Range" ? microMinSl : 0)
+      // An impossible distance is a settings error whether or not the limit would have dropped the pair.
+      if (tp >= 1 || sl >= 1) throw new Error('TP, SL and trailing distances must be below 100%')
+      return slWithinCap(tp, sl, maxSlTp)
+    })
+    if (!geometries.length) continue
     const applicableTypes = range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)
       ? types : types.filter(type => type !== "Low-Range")
     for (const type of applicableTypes) for (const indicationSourceId of sourceList(type)) for (const geometry of geometries) {
@@ -131,7 +140,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       const micro=range==="Micro"||range==="Low-Range"
       const distances = stepGeometry ? stepDistances(stepGeometry, stepSettings!, cost) : undefined
       const takeprofit = distances ? Math.round(distances.takeProfitPct * 1e10) / 1e12 : cost / 100 * step*tpFactor
-      const stoploss = distances ? Math.round(distances.stopLossPct * 1e10) / 1e12 : stopPct === undefined ? Math.max(takeprofit * (geometry as ProtectionVariant).ratio! * slFactor, micro ? microMinSl : 0) : stopPct / 100
+      const stoploss = distances ? Math.round(distances.stopLossPct * 1e10) / 1e12 : legacyStopLoss(geometry as ProtectionVariant, takeprofit, slFactor, micro ? microMinSl : 0)
       const ratio = distances ? stoploss / takeprofit : (geometry as ProtectionVariant).ratio ?? stoploss / takeprofit
       const trailDistancePct = distances ? distances.trailBasePct ?? 0 : trailPct ?? Math.max(stoploss*100*trailRatio*(micro?microTrailRatio:1),micro?microMinTrail:0)
       if(takeprofit>=1||stoploss>=1||trailDistancePct>=100)throw new Error('TP, SL and trailing distances must be below 100%')
@@ -167,10 +176,14 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
   if (settings.stageGateMode === "parent-branches" || settings.stageGateMode === "exec-branches") catalog.strategyLastNGrid = undefined
   const createdAt = "1970-01-01T00:00:00.000Z"
   const configs = generateStrategyCatalog(settings.connectionId,catalog,createdAt)
+  const steps = strategyGeometry(catalog) === "steps"
   for (const profile of EXEC_PROFILES) if (execProfileEnabled(settings,profile)) {
-    for (const variant of profile.catalogs) {
+    for (const variant of steps ? profile.stepCatalogs : profile.catalogs) {
       const geometries = generateStrategyCatalog(settings.connectionId,{
-        ...preset,...variant,makerFeePct:catalog.makerFeePct,takerFeePct:catalog.takerFeePct,slippagePctOfFees:catalog.slippagePctOfFees,
+        ...(steps ? STEP_PROFILE_PRESET : preset),...variant,
+        ...(steps ? {stepUnitPct:catalog.stepUnitPct,stepAddsCosts:catalog.stepAddsCosts} : {}),
+        strategyMaxSlTpRatio:catalog.strategyMaxSlTpRatio,
+        makerFeePct:catalog.makerFeePct,takerFeePct:catalog.takerFeePct,slippagePctOfFees:catalog.slippagePctOfFees,
       },createdAt)
       for (const geometry of geometries) configs.push({...geometry,id:`${geometry.id}.${profile.id}`,execProfile:profile.id})
     }

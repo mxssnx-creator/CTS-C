@@ -42,6 +42,8 @@ export interface EngineSettings {
   liveEntryMode?:'independent'|'real-mirror'
   stageGateMode?:'continuous-ancestors'|'processed-sets'|'parent-branches'|'exec-branches'
   execMinPF?:number
+  /** Minimum PF per strategy range. A range listed here uses its value at every stage in place of the stage minimum; Auto PF floors still apply on top. */
+  rangeMinPF?: Partial<Record<StrategyRange, number>>
   stageWindowScope?: StageWindowScope
   microStageWindowScope?: StageWindowScope | "inherit"
   connectionId: string; symbols: string[]; initialEquity: number; baseNotional: number; volumeFactor: number

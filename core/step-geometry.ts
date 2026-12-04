@@ -66,6 +66,23 @@ export const TRAIL_RATIO_DEFAULT = 0.5
 export const TRAIL_BASE_DEFAULT = [4]
 export const TRAIL_START_DEFAULT = [2]
 
+/**
+ * Overall limit on how wide a stop may be next to its take-profit: SL distance <= ratio x TP distance, both measured in
+ * percent of the price with the round-trip cost already added. With a ratio of 2.5 a 1 % take-profit never carries a stop
+ * wider than 2.5 %. It applies to every geometry and every range; a pair above the limit is never generated.
+ */
+export const MAX_SL_TP_RATIO = { min: 0.5, max: 4, step: 0.1, default: 2.5 } as const
+export function checkMaxSlTpRatio(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === "") return MAX_SL_TP_RATIO.default
+  const ratio = Number(raw)
+  if (!Number.isFinite(ratio) || ratio < MAX_SL_TP_RATIO.min - 1e-9 || ratio > MAX_SL_TP_RATIO.max + 1e-9 || Math.abs(ratio * 10 - Math.round(ratio * 10)) > 1e-9) {
+    throw new Error(`strategyMaxSlTpRatio must be ${MAX_SL_TP_RATIO.min}-${MAX_SL_TP_RATIO.max} in steps of ${MAX_SL_TP_RATIO.step}`)
+  }
+  return Math.round(ratio * 10) / 10
+}
+/** True when a stop of `slPct` is allowed next to a take-profit of `tpPct` (same unit) under the overall ratio limit. */
+export const slWithinCap = (tpPct: number, slPct: number, maxRatio: number): boolean => slPct <= tpPct * maxRatio * (1 + 1e-9)
+
 export type RangeSteps = Partial<Record<StrategyRange, readonly number[]>>
 export interface StepSettings {
   unitPct: number
@@ -75,6 +92,8 @@ export interface StepSettings {
   trailBase: readonly number[]
   trailStart: readonly number[]
   trailRatios: readonly number[]
+  /** Overall limit: SL distance <= maxSlTpRatio x TP distance (see `MAX_SL_TP_RATIO`). */
+  maxSlTpRatio: number
 }
 export interface StepGeometry {
   range: StrategyRange
@@ -122,6 +141,7 @@ export function checkStepSettings(settings: Record<string, unknown>): StepSettin
     trailBase: pick(settings.strategyTrailBaseSteps, "strategyTrailBaseSteps", TRAIL_BASE_DOMAIN, TRAIL_BASE_DEFAULT),
     trailStart: pick(settings.strategyTrailStartSteps, "strategyTrailStartSteps", TRAIL_START_DOMAIN, TRAIL_START_DEFAULT),
     trailRatios: ratios,
+    maxSlTpRatio: checkMaxSlTpRatio(settings.strategyMaxSlTpRatio),
   }
 }
 
@@ -137,12 +157,15 @@ export function trailCanAct(tpStep: number, slStep: number, baseStep: number, un
 /**
  * Every geometry of one range, in a stable order. A trailing variant is generated only when its start lies below
  * the take-profit (a start at or above the target can never act before the target fills) and its base distance can
- * act before the target (see `trailCanAct`). `costPct` is the modeled round-trip cost in percent.
+ * act before the target (see `trailCanAct`). A stop wider than `maxSlTpRatio` x its take-profit is never generated.
+ * `costPct` is the modeled round-trip cost in percent.
  */
 export function stepGeometries(range: StrategyRange, steps: StepSettings, modes: readonly StepExitMode[], costPct = 0): StepGeometry[] {
   const out: StepGeometry[] = []
   const extra = steps.addsCosts ? costPct : 0
+  const distance = (step: number) => step * steps.unitPct + extra
   for (const tpStep of steps.tp[range]) for (const slStep of steps.sl[range]) {
+    if (!slWithinCap(distance(tpStep), distance(slStep), steps.maxSlTpRatio)) continue
     if (modes.includes("fixed")) out.push({ range, tpStep, slStep, exitMode: "fixed" })
     for (const startStep of steps.trailStart) {
       if (!(startStep < tpStep)) continue
