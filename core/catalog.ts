@@ -188,5 +188,19 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
       for (const geometry of geometries) configs.push({...geometry,id:`${geometry.id}.${profile.id}`,execProfile:profile.id})
     }
   }
-  return configs
+  return rangeAutoFallback(configs,settings.rangeMinPF)
+}
+
+/**
+ * A range with its own minimum PF owns the whole floor of its lanes. Auto PF's fallback is a floor too (1.10 by default), so a
+ * range floor below it would never take effect; the fallback of that range's configurations drops to the range floor, and weak
+ * recent history still raises the burden on top of it. A range floor at or above the fallback leaves the policy unchanged.
+ */
+function rangeAutoFallback(configs: StrategyConfig[], floors: EngineSettings["rangeMinPF"]): StrategyConfig[] {
+  if (!floors) return configs
+  return configs.map(config => {
+    const floor = config.range ? floors[config.range] : undefined
+    const policy = config.autoPfPolicy
+    return floor !== undefined && policy && floor < policy.fallback ? {...config, autoPfPolicy: {...policy, fallback: floor}} : config
+  })
 }

@@ -105,7 +105,7 @@ export function RangeMinPFControls({ draft, change }: { draft: Record<string, un
   return (
     <fieldset className="space-y-3" aria-label="Minimum PF by range">
       <legend className="text-sm font-semibold">Minimum PF by range</legend>
-      <p className="terminal-muted text-xs leading-relaxed">Leave a range empty to use the stage minimum. A filled range gates its own lanes at that PF, from 1.01. Micro trades many small closes, so a lower floor keeps it active; Short and Minimal can stay stricter.</p>
+      <p className="terminal-muted text-xs leading-relaxed">Leave a range empty to use the stage minimum. A filled range gates its own lanes at that PF, from 1.01, and its Auto PF fallback drops to it when it is lower (weak recent history of a lane still raises that lane's floor). Micro trades many small closes, so a lower floor keeps it active; Short and Minimal can stay stricter.</p>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {ranges.map(range => (
           <label key={range} className="space-y-2 text-xs">

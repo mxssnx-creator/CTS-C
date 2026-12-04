@@ -85,8 +85,13 @@ Launcher (`scripts/run-x01.mjs`): `--range-tp "Micro:2,3,4;Minimal:5,6"`, `--ran
 ## Minimum PF by range
 
 `rangeMinPF` gives a range its own gate: its lanes qualify at that PF instead of the stage minimum (from 1.01; a floor of 1 gates
-nothing). A range left empty keeps the stage minimum, and Auto PF can still raise a lane's floor above it. Micro makes many small
-closes, so a lower floor keeps it active while Short can stay stricter.
+nothing). A range left empty keeps the stage minimum. Micro makes many small closes, so a lower floor keeps it active while Short
+can stay stricter.
+
+Auto PF's fallback (1.10 by default) is a floor of its own, so a range floor below it would never be reached. For a range with its
+own floor the fallback of that range's configurations drops to the range floor when the floor is lower, and weak recent history of a
+lane still raises its burden on top of it (`fallback + adjustment × (fallback − historic PF)`, capped). A floor at or above the
+fallback is applied by the stage gate and leaves the Auto PF policy unchanged. Other ranges keep the global fallback.
 
 ## Exec reference profiles
 

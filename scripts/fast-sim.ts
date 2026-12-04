@@ -43,6 +43,8 @@ const check = (name: string, ok: boolean, detail: () => string) => {
   if (ok) c.pass++; else { c.fail++; if (c.examples.length < 3) c.examples.push(detail()) }
 }
 const close = (a: number, b: number, rel = 1e-7, abs = 1e-9) => Math.abs(a - b) <= Math.max(abs, rel * Math.max(Math.abs(a), Math.abs(b)))
+/** min (-1) or max (1) without spreading the array: a day of entries is far beyond the argument limit of Math.min. */
+const extreme = (v: number[], sign: 1 | -1) => { let best = v[0]; for (const x of v) if (sign * x > sign * best) best = x; return best }
 const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[s.length >> 1] }
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
@@ -59,6 +61,7 @@ async function main() {
   const prehistBars = Math.round(num('--prehist-hours', 24) * 60), simBars = Math.round(num('--sim-hours', 24) * 60)
   const windows = Math.max(1, Math.floor(num('--windows', 1))), endOffset = Math.round(num('--end-offset-hours', 0) * 60)
   const chunk = Math.max(1, Math.floor(num('--chunk', 30))), minCloses = num('--min-closes', 20), top = Math.floor(num('--top', 8))
+  const dumpStages = new Set((arg('--dump-stages', '') ?? '').split(',').map(v => v.trim()).filter(Boolean)), dumped: unknown[] = []
   const requested = arg('--symbols', '8')!
   const available = (await import('node:fs')).readdirSync(dir).filter(f => f.endsWith('.json') && f !== 'manifest.json').map(f => f.replace(/\.json$/, ''))
   const symbols = /^\d+$/.test(requested)
@@ -109,7 +112,8 @@ async function main() {
         if (e.type === 'closed' && e.trade) {
           counters.closed++
           const t = e.trade, cfg = configs.get(baseId(t.configId)) ?? (engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined, fam = familyOf(cfg), range = cfg?.range ?? '?'
-          win.trades.push(t)
+          if (t.stage === 'live') win.trades.push(t) // only Live closes are replayed afterwards; everything else is accumulated, so a day of Base closes is not kept in memory
+          if (dumpStages.has(t.stage)) dumped.push({id: t.id, stage: t.stage, coordination: t.coordination, symbol: t.symbol, direction: t.direction, configId: t.configId, openedAt: t.openedAt, closedAt: t.closedAt, entry: t.entryPrice, exit: t.exitPrice, reason: t.reason, netReturnPct: t.netReturnPct, fills: t.fills.length})
           bucket(all.stage, t.stage).add(t); bucket(win.stage, t.stage).add(t)
           bucket(all.stageCoord, `${t.stage}/${t.coordination}`).add(t)
           bucket(all.stageRangeFam, `${t.stage}/${range}/${fam}`).add(t)
@@ -137,8 +141,11 @@ async function main() {
               if (t.reason === 'trailing_stop') check('trailing exits only in trailing modes', cfg.exitMode !== 'fixed', () => `${t.id} ${cfg.exitMode}`)
               if (t.reason === 'max_hold') check('max-hold exits waited the hold limit', (t.closedAt - t.openedAt) / 60000 >= (cfg.maxHoldMinutes ?? 240) - 1, () => `${t.id}`)
               if (cfg.exitMode === 'bracket-trail-fixed' || cfg.exitMode === 'bracket-trail-dynamic') {
-                // The trailing stop is never looser than the initial stop, so a loss beyond SL plus one candle of gap is a defect.
-                check('bracket trailing never loses more than the stop plus a candle gap', move >= -cfg.stoploss * 100 - 1.5, () => `${t.id} move ${move} sl ${cfg.stoploss * 100}`)
+                // The trailing stop is never looser than the initial stop. Exits are judged on candle closes, so a position can lose more than its stop only by the move of the closing candle itself
+                // (the previous close was still inside the stop). A one-minute spike of 2 % is real data, not a defect.
+                const feed = feeds.get(t.symbol)!, at = Math.round((t.closedAt - feed[0].timestamp) / 60000), prior = feed[at - 1], candle = feed[at]
+                const gap = candle && prior && candle.timestamp === t.closedAt ? Math.abs(candle.close - prior.close) / t.entryPrice * 100 : 1.5
+                check('bracket trailing never loses more than the stop plus its closing candle gap', move >= -cfg.stoploss * 100 - gap - 1e-9, () => `${t.id} move ${move} sl ${cfg.stoploss * 100} gap ${gap} reason ${t.reason} mode ${cfg.exitMode}`)
               }
             }
           }
@@ -162,7 +169,8 @@ async function main() {
     }
     // Last-N lane audit.
     for (const lane of after.lanes) {
-      check('lane: enough samples iff count >= required', lane.enoughSamples === (lane.count >= lane.required), () => `${lane.id} ${lane.count}/${lane.required}`)
+      // A mirrored Live lane (the Exec position it copies carries the evidence) has no window of its own: 0 of 0, never enough.
+      check('lane: enough samples iff count >= required', lane.required === 0 || lane.enoughSamples === (lane.count >= lane.required), () => `${lane.id} ${lane.count}/${lane.required}`)
       check('lane: qualified implies enough samples and PF at or above the floor', !lane.qualified || (lane.enoughSamples && (lane.profitFactor ?? 0) >= lane.minPF - 1e-9), () => `${lane.id} pf ${lane.profitFactor} floor ${lane.minPF}`)
       check('lane: sample count within the window', lane.count <= lane.required, () => `${lane.id} ${lane.count}/${lane.required}`)
     }
@@ -194,7 +202,7 @@ async function main() {
   table(`Best live/exec configurations (>= ${minCloses} closes, by PF)`, configRows.sort((a, b) => b[1].pf - a[1].pf).slice(0, top))
   table(`Worst live/exec configurations (>= ${minCloses} closes, by PF)`, configRows.sort((a, b) => a[1].pf - b[1].pf).slice(0, top))
   console.log('\nEntry notional per stage/coordination (USDT): min / median / max')
-  for (const [k, v] of [...entryNotional].sort((a, b) => a[0].localeCompare(b[0]))) console.log('  ' + k.padEnd(24) + [Math.min(...v), median(v), Math.max(...v)].map(x => x.toFixed(4).padStart(10)).join('') + `   n=${v.length}`)
+  for (const [k, v] of [...entryNotional].sort((a, b) => a[0].localeCompare(b[0]))) console.log('  ' + k.padEnd(24) + [extreme(v, -1), median(v), extreme(v, 1)].map(x => x.toFixed(4).padStart(10)).join('') + `   n=${v.length}`)
   console.log('\nInvariants')
   let failed = 0
   for (const [name, c] of [...checks].sort((a, b) => a[0].localeCompare(b[0]))) { failed += c.fail ? 1 : 0; console.log(`  ${c.fail ? 'FAIL' : 'ok  '} ${name}  (${c.pass} ok, ${c.fail} failed)${c.fail ? '\n        e.g. ' + c.examples.join('\n             ') : ''}`) }
@@ -202,6 +210,7 @@ async function main() {
   report.tables = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, Object.fromEntries([...m].map(([key, a]) => [key, a.row()]))]))
   report.invariants = Object.fromEntries(checks)
   const out = arg('--out'); if (out) await writeFile(resolve(out), JSON.stringify(report, null, 1))
+  if (out && dumped.length) await writeFile(resolve(out).replace(/\.json$/, '') + '.trades.json', JSON.stringify(dumped))
   if (failed) { console.error(`\n${failed} invariant(s) failed`); process.exitCode = 1 }
 }
 main().catch(e => { console.error(e); process.exit(1) })
