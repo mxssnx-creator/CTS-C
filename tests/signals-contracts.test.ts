@@ -39,7 +39,7 @@ test('Signals completed-bar onsets agree with causal prefixes, batches and resto
  }
 })
 test('Signals Settings, all short ranges, source/TF/exit identities and risk cohorts remain independent',()=>{
- const v=validateConfiguration({...DEFAULTS,strategyIndicationTypes:['Signals'],strategySignalsSources:DEFAULT_SIGNALS_SOURCES.slice(0,2),strategyEnabledRanges:['Micro','Low-Range','Minimal','Short'],strategyTpSteps:[2,3,5,8,12],strategySlRatios:[.2,1],strategySignalTimeframes:[1/6,1,5],strategyExitModes:['fixed','trailing','trailing-only']})
+ const v=validateConfiguration({...DEFAULTS,strategyGeometry:'cost-ratio',strategyIndicationTypes:['Signals'],strategySignalsSources:DEFAULT_SIGNALS_SOURCES.slice(0,2),strategyEnabledRanges:['Micro','Low-Range','Minimal','Short'],strategyTpSteps:[2,3,5,8,12],strategySlRatios:[.2,1],strategySignalTimeframes:[1/6,1,5],strategyExitModes:['fixed','trailing','trailing-only']})
  const configs=generateStrategyCatalog('test',v);assert.equal(configs.length,configurationCount(v));assert.equal(configs.length,new Set(configs.map(c=>c.id)).size)
  for(const range of ['Micro','Low-Range','Minimal','Short'])for(const mode of ['fixed','trailing','trailing-only'])assert.ok(configs.some(c=>c.range===range&&c.exitMode===mode))
  assert.deepEqual(hydrate(Object.fromEntries(Object.entries(v).map(([k,value])=>[k,typeof value==='object'?JSON.stringify(value):String(value)]))),v)

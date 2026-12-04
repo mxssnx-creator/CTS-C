@@ -25,6 +25,9 @@ export interface ReplayStrategyConfig {
   maxHoldMinutes?: number
   catalogVersion?: number
   trailDistancePct?:number
+  /** Bracket trailing (catalog version 5): peak move that arms the trail, and the dynamic give-back ratio. */
+  trailStartPct?:number
+  trailRatio?:number
   indicationSourceId?:string
   signalTimeframeMinutes?:number
 }
@@ -259,7 +262,7 @@ export function replayStrategy(
   maxPositions = 250,
   prehistory: any[] = [],
   signalTrace?:readonly (Direction|undefined)[],
-): PseudoPosition[] {
+): ReplayPosition[] {
   if (!TACTICS.has(config.type)) throw new Error(`Unsupported replay tactic: ${config.type}`)
   const step = config.position_cost_step
   if(config.signalTimeframeMinutes!==undefined&&!SIGNAL_TIMEFRAMES.some(tf=>tf===config.signalTimeframeMinutes))throw new Error('Unsupported signal timeframe')
@@ -282,7 +285,7 @@ export function replayStrategy(
     if(!Number.isFinite(price)||price<=0||!Number.isFinite(time)||time<=0||time<=previousTime)throw new Error("Invalid replay prehistory")
     previousTime=time;if(!signalTrace)advanceConfiguredSignal(signalState,observedBar(row,price,time),config,{symbol})
   }
-  const positions = new Map<Direction,{position:ReplayPosition;entryTime:number;peak:number;trailingActive?:boolean;trailingStopPrice?:number}>()
+  const positions = new Map<Direction,{position:ReplayPosition;entryTime:number;peak:number;trailingActive?:boolean;trailingStopPrice?:number;trailingAnchor?:number}>()
   const closed: ReplayPosition[] = []
   let closedCount = 0
 
@@ -301,9 +304,9 @@ export function replayStrategy(
     for (const [direction,open] of positions) {
       const {position,entryTime}=open
       const grossFraction = calculatePriceMovePct(position.entry_price, price, position.direction ?? "long") / 100
-      const exit=observedExit({...open,direction,entryPrice:position.entry_price,peak:open.peak,price,takeProfitPct:config.takeprofit*100,stopLossPct:config.stoploss*100,trailDistancePct:config.trailDistancePct,exitMode:mode,openedAt:entryTime,timestamp:time,maxHoldMinutes:config.maxHoldMinutes??0,trailingBasis:config.catalogVersion!==undefined&&config.catalogVersion<3?"entry":"peak"})
+      const exit=observedExit({...open,direction,entryPrice:position.entry_price,peak:open.peak,price,takeProfitPct:config.takeprofit*100,stopLossPct:config.stoploss*100,trailDistancePct:config.trailDistancePct,trailStartPct:config.trailStartPct,trailRatio:config.trailRatio,exitMode:mode,openedAt:entryTime,timestamp:time,maxHoldMinutes:config.maxHoldMinutes??0,trailingBasis:config.catalogVersion!==undefined&&config.catalogVersion<3?"entry":"peak"})
       open.peak=exit.peak;position.stop_loss=exit.stop
-      open.trailingActive=exit.trailingActive;open.trailingStopPrice=exit.stop
+      open.trailingActive=exit.trailingActive;open.trailingStopPrice=exit.stop;open.trailingAnchor=exit.anchor
       if (exit.reason) {
         position.status = "closed"
         position.exit_time = new Date(time).toISOString()

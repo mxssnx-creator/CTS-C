@@ -19,7 +19,10 @@ import { Check, Download, Layers3, RotateCcw, Save, SlidersHorizontal, Upload } 
 import { ReplayStudy } from "./replay-study"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
-import { DEFAULT_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
+import { MultiChoice } from "./multi-choice"
+import { StepGeometryControls } from "./step-geometry-controls"
+import { STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
+import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
@@ -32,37 +35,14 @@ const EXIT_LABELS: Record<ExitMode, string> = {
   "trailing-only": "Dynamic trailing-only",
   "trailing-fixed": "Fixed-distance trailing",
   "trailing-only-fixed": "Fixed-distance trailing-only",
+  "bracket-trail-fixed": "TP/SL + trailing stop, fixed gap",
+  "bracket-trail-dynamic": "TP/SL + trailing stop, dynamic gap",
 }
+/** Controls of the cost-ratio geometry. Static steps ignore them and reject changed factors. */
+const STEP_ONLY_HIDDEN = new Set(["strategyTpFactor", "strategySlFactor", "strategyTrailRatio", "microMinSlDistancePct", "microMinTrailDistancePct", "microTrailRatio"])
 const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES]
 const OSCILLATOR_FAMILIES = [["RSI configurations",[...RSI_VARIANTS,...RSI_CONTINUATION_SOURCES]],["Parabolic SAR configurations",[...PARABOLIC_SAR_VARIANTS,...SAR_CONTINUATION_SOURCES]]] as const
 const OSCILLATOR_IDS = new Set<string>(OSCILLATOR_FAMILIES.flatMap(([,sources])=>sources.map(source=>source.id)))
-
-function MultiChoice({ title, description, values, selected, onChange, format, optional = false }: {
-  title: string; description: string; values: readonly (string | number)[]; selected: (string | number)[];
-  onChange: (values: (string | number)[]) => void; format?: (value: string | number) => string; optional?: boolean
-}) {
-  const toggle = (value: string | number) => {
-    if (selected.includes(value)) { if (optional || selected.length > 1) onChange(selected.filter(item => item !== value)) }
-    else onChange(values.filter(item => item === value || selected.includes(item)))
-  }
-  return (
-    <fieldset className="space-y-3">
-      <legend className="flex w-full flex-wrap items-center justify-between gap-2 text-sm font-semibold">
-        <span>{title}</span>
-        <button type="button" className="text-xs text-[var(--terminal-blue)] hover:underline disabled:opacity-40" disabled={selected.length === values.length} onClick={() => onChange([...values])}>Select all</button>
-      </legend>
-      <p className="terminal-muted text-xs leading-relaxed">{description}</p>
-      <div className="flex flex-wrap gap-2">
-        {values.map(value => {
-          const active = selected.includes(value)
-          return <button key={value} type="button" aria-pressed={active} onClick={() => toggle(value)} className={`rounded-lg border px-3 py-2 font-mono text-xs transition-colors ${active ? "border-cyan-400/40 bg-cyan-400/10 text-[var(--terminal-blue)]" : "border-[var(--terminal-border)] terminal-muted hover:border-[var(--terminal-accent)]"}`}>
-            {active && <Check className="mr-1.5 inline h-3 w-3" />}{format ? format(value) : value}
-          </button>
-        })}
-      </div>
-    </fieldset>
-  )
-}
 
 export interface CoordinationRow {stage:Stage;coordination:Coordination;lanes:number;closed:number;profitFactor:number;pfState:ProfitFactorState;netPnl:number;samplesPercent:number|null;normalPF:number;normalPfState:ProfitFactorState;normalCloses:number;pfRatio:number|null;notionalFactor:number;executed?:{closed:number;profitFactor:number;pfState:ProfitFactorState}}
 function CoordinationComparison({rows}:{rows:CoordinationRow[]}){
@@ -105,12 +85,20 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const reset = () => {
     dirtyRef.current = false; setDirty(false); setDraft(hydrate(settings)); setError(null); setMessage(null)
   }
+  const stepGeometry = draft.strategyGeometry !== "cost-ratio"
+  const changeGeometry = (value: string) => {
+    dirtyRef.current = true; setDirty(true); setMessage(null); setError(null)
+    setDraft(current => ({ ...current, strategyGeometry: value, strategyExitModes: value === "steps" ? [...STEP_EXIT_MODES] : [...DEFAULT_EXIT_MODES] }))
+  }
   const preset = (kind: "micro" | "balanced" | "full") => {
     const name = kind === "micro" ? "Micro + Low-Range" : kind === "balanced" ? "Balanced" : "Full catalog"
     dirtyRef.current = true; setDirty(true); setError(null); setMessage(`${name} preset prepared. Save to apply it to ${connectionName}.`)
     setDraft(current => ({ ...current, strategyEnabledRanges: kind === "micro" ? ["Micro", "Low-Range"] : kind === "balanced" ? RANGES.filter(r=>r!=="Low-Range") : [...RANGES],
-      strategyPriceDistancesEnabled: false, strategyLastNGrid: {}, strategyTpSteps: kind === "micro" ? [2, 3, 4, 5] : kind === "balanced" ? [...BALANCED_STEPS] : [...STEPS],
-      strategySlRatios: kind === "balanced" ? [...BALANCED_RATIOS] : kind === "micro" ? RATIOS.filter(r=>r<=1.6) : [...RATIOS], strategyExitModes: kind === "full" ? [...MODES] : [...DEFAULT_EXIT_MODES],
+      strategyPriceDistancesEnabled: false, strategyLastNGrid: {},
+      ...(stepGeometry
+        ? { ...STEP_PRESETS[kind], strategyExitModes: [...STEP_EXIT_MODES] }
+        : { strategyTpSteps: kind === "micro" ? [2, 3, 4, 5] : kind === "balanced" ? [...BALANCED_STEPS] : [...STEPS],
+            strategySlRatios: kind === "balanced" ? [...BALANCED_RATIOS] : kind === "micro" ? RATIOS.filter(r=>r<=1.6) : [...RATIOS], strategyExitModes: kind === "full" ? [...LEGACY_EXIT_MODES] : [...DEFAULT_EXIT_MODES] }),
       strategyIndicationTypes: kind==="full"?INDICATIONS.filter(type=>type!=="Trend-Reversal"||(current.strategyIndicationSources as string[]).some(id=>id.startsWith("trend-reversal-"))):[...CORE_INDICATIONS],
       baseProfitFactor: 1.1, mainProfitFactor: 1.1, realProfitFactor: 1.1,
       mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20, ...(kind==="micro"?{autoPfEnabled:true,blockBehavior:"rounds",microTradeStream:true,strategySignalTimeframes:[1/6,1],microTrailRatio:.5}:{} ) }))
@@ -161,8 +149,8 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
       {settings[field.key] === undefined && <span className="block text-[10px] terminal-muted">Default · {String(DEFAULTS[field.key])}</span>}
     </label>
   )
-  const enumField = (key: string, label: string, options: { value: string; label: string }[]) => (
-    <label className="space-y-2 text-xs"><span className="block terminal-muted">{label}</span><select aria-label={label} className="terminal-input w-full" value={String(draft[key])} onChange={event => change(key, event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{settings[key] === undefined && <span className="block text-[10px] terminal-muted">Default · {String(DEFAULTS[key])}</span>}</label>
+  const enumField = (key: string, label: string, options: { value: string; label: string }[], onChoose?: (value: string) => void) => (
+    <label className="space-y-2 text-xs"><span className="block terminal-muted">{label}</span><select aria-label={label} className="terminal-input w-full" value={String(draft[key])} onChange={event => onChoose ? onChoose(event.target.value) : change(key, event.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{settings[key] === undefined && <span className="block text-[10px] terminal-muted">Default · {String(DEFAULTS[key])}</span>}</label>
   )
   const windowOptions = [
     { value: "context", label: "Exact symbol and side" },
@@ -265,13 +253,16 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
         <div className="space-y-5">
           <section className="terminal-panel space-y-7 p-5">
             <MultiChoice title="Strategy ranges" description="Micro 2–5 · Low-Range 2–8 · Minimal 6–8 · Short 9–12 · Normal 13–18 · Long 19–24 · Wide 25–30 TP steps." values={RANGES} selected={selected("strategyEnabledRanges")} onChange={value => change("strategyEnabledRanges", value)} />
+            {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = a share of the market price, costs added (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × step, SL = TP × ratio (earlier model)" }], changeGeometry)}
+            {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit steps" description="TP distance = estimated round-trip position cost × selected step. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
             <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
             {draft.strategyPriceDistancesEnabled === true ? <>
               <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
               <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
-            <MultiChoice title="Exit modes" description="Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak." values={MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
+            </>}
+            <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
             <MultiChoice title="Indications" description="Each selected indication evaluates its own configuration history." values={INDICATIONS} selected={selected("strategyIndicationTypes")} onChange={value => change("strategyIndicationTypes", value)} format={value => String(value).replaceAll("_", " ")} />
             <MultiChoice title="Trend & Break lookbacks" description="Each lookback has an independent Set." values={[10,14,20,40,60]} selected={selected('strategySignalPeriods')} onChange={value=>change('strategySignalPeriods',value)} />
             <MultiChoice title="Common indicator lookbacks" description="Separate settings for MA, RSI, MACD and Bollinger families. Original uses 14 for RSI Band and 20 for the others." values={CORE_SIGNAL_PERIODS} selected={selected('strategyCoreSignalPeriods')} onChange={value=>change('strategyCoreSignalPeriods',value)} format={value=>value===0?'Original':String(value)} />
@@ -409,7 +400,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
           </section>}
           <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Market universe & position sizing</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Scan up to this many available contracts. The model divides the configured volume factor by five before applying coordination adjustments. Exchange minimums and quantity precision still apply.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{EXECUTION_FIELDS.map(numberField)}</div><p className="terminal-muted mt-5 border-t border-[var(--terminal-border)] pt-4 text-xs">Initial sizing budget: <span className="font-mono text-[var(--terminal-fg)]">{Number.isFinite(budget) ? budget.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"} USDT</span></p></section>
           <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Fee & slippage estimate</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Default taker 0.05% per side gives 0.10% round-trip fees; 10% fee-relative slippage gives 0.11% total modeled cost. The account’s exchange commission pair applies to the selected perpetual symbols. A failed refresh retains the last verified pair. Fee fields below apply when no verified pair is available. Slippage applies to the fee sum. Open positions retain their entry cost model.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{COST_FIELDS.map(numberField)}</div><details className="mt-5 text-xs"><summary className="cursor-pointer">Exchange fee coverage · {Object.keys(symbolFees).length} symbols</summary><p className="terminal-muted my-3">{!feeCheckedAt?"No startup commission check has been recorded.":feeReadFailures.length?`${feeReadFailures.length} symbol reads failed at the latest refresh. Cached pairs are labeled below; symbols without a known pair use configured fallbacks.`:"Latest startup commission reads completed without errors."}</p><div className="mt-3 max-h-60 overflow-auto"><table className="w-full text-left"><thead><tr><th>Symbol</th><th>Maker %</th><th>Taker %</th><th>Source</th></tr></thead><tbody>{Object.entries(symbolFees).map(([symbol,fee])=><tr key={symbol}><th className="py-1 font-normal">{symbol}</th><td>{fee.makerFeePct}</td><td>{fee.takerFeePct}</td><td>{feeReadFailures.includes(symbol)?"Last verified":feeCheckedAt?"Latest refresh":"Recorded"}</td></tr>)}</tbody></table></div></details></section>
-          <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Ratios & distance factors</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Lane budget = base notional × (volume factor ÷ 5) × lane ratio. TP = cost × step × TP factor. SL = TP × selected SL ratio × SL factor; trail = SL × trail ratio. Existing positions retain their captured settings. The order cap rejects exchange-rounded entries and adds above its value.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{FACTOR_FIELDS.map(numberField)}</div></section>
+          <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Ratios & distance factors</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Lane budget = base notional × (volume factor ÷ 5) × lane ratio. With static steps TP, SL and trailing distances come only from the step lists above. In the cost-ratio geometry TP = cost × step × TP factor, SL = TP × selected SL ratio × SL factor and trail = SL × trail ratio. Existing positions retain their captured settings. The order cap rejects exchange-rounded entries and adds above its value.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{FACTOR_FIELDS.filter(field => !stepGeometry || !STEP_ONLY_HIDDEN.has(field.key)).map(numberField)}</div></section>
         </div>
       </div>
       </fieldset>

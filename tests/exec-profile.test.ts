@@ -93,7 +93,7 @@ test("new and old Exec connections enable validated profiles and save independen
   const defaults=fresh.snapshot().settings
   assert.equal(defaults.strategyExecSingleEntry,"true")
   for(const profile of EXEC_PROFILES)assert.equal(defaults[profile.setting],String(profile.enabledByDefault))
-  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,261)
+  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,489,'480 static-step configurations plus the nine Exec profile geometries')
   const sarGeometries=generateEngineCatalog(fresh.engine.settings).filter(config=>config.execProfile===sar.id)
   assert.deepEqual(sarGeometries.map(config=>config.indicationSourceId),[...sar.catalogs[0].strategyIndicationSources])
   assert.equal(new Set(sarGeometries.map(config=>config.id)).size,2)

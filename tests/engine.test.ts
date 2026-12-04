@@ -19,12 +19,17 @@ function settings(overrides: Partial<EngineSettings> = {}): EngineSettings {
 }
 const bar = (timestamp: number, price: number): Candle => ({ timestamp, open: price, close: price, high: price, low: price, volume: 100 })
 
-test("default catalog covers all 5220 independent configurations and full tactics", () => {
+test("default catalog covers the static step grid, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
   const catalog = generateStrategyCatalog("bingx-x02")
-  assert.equal(catalog.length, 5220)
-  assert.equal(new Set(catalog.map(c => c.id)).size, 5220)
+  assert.equal(catalog.length, 480, "120 step configurations per indication type")
+  assert.equal(new Set(catalog.map(c => c.id)).size, 480)
   for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(catalog.some(c => c.range === range))
   for (const type of ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"]) assert.ok(catalog.some(c => c.type === type))
+  for (const mode of ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"]) assert.ok(catalog.some(c => c.exitMode === mode))
+  const legacy = generateStrategyCatalog("bingx-x02", { strategyGeometry: "cost-ratio" })
+  assert.equal(legacy.length, 5220)
+  assert.equal(new Set(legacy.map(c => c.id)).size, 5220)
+  for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(legacy.some(c => c.range === range))
 })
 
 test("each stage starts fresh and learns only after its parent's causal qualification", () => {

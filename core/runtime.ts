@@ -1,6 +1,6 @@
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
-import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, validateEngineSettings,validateObservedCandles } from './engine'
+import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateEngineSettings,validateObservedCandles } from './engine'
 import { connectionClient, connectionCredentials,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
 import { planExecutionIntents } from './runtime-policy'
@@ -8,7 +8,8 @@ import { closedHistory, planHistory, validateHistory, type HistoryPlan } from '.
 import { DEFAULT_WARMUP_CANDLES } from './history-policy.mjs'
 import { DemoExecutor } from './executor'
 import { getStore,type StateStore } from './store'
-import type { Candle, EngineSettings, EngineEvent } from './types'
+import { DEFAULT_EXIT_MODES, type Candle, type EngineSettings, type EngineEvent, type ExitMode } from './types'
+import { STEP_EXIT_MODES } from './step-geometry'
 import {flatEngineSettings,validateConfiguration} from './settings-schema'
 import { DEFAULT_STEP_AUTO } from './step-evidence'
 import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from './relate'
@@ -92,7 +93,7 @@ export class TerminalRuntime {
     const restored = this.store.loadEngineState()
     this.hydratedCheckpointToken=this.store.loadedCheckpointToken()
     if (restored) restored.settings = withDefaultExecProfile(restored.settings)
-    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,stageGateMode:"exec-branches"}))
+    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,stageGateMode:"exec-branches",catalog:structuredClone(STEP_ENGINE_CATALOG)}))
     this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))
     if(this.engine.settings.connectionId!==connectionId)throw new Error('Engine checkpoint belongs to another connection')
     this.control = { ...DEFAULT_CONTROL, ...this.store.get<Control>('control'), warmed: [] }
@@ -487,9 +488,15 @@ export class TerminalRuntime {
   saveFlatSettings(input:Record<string,unknown>) {
     this.ensureLease()
     input=validateConfiguration(input,{partial:true})
-    validateConfiguration({...flatEngineSettings(this.engine.settings,this.control),...input})
+    const flat=flatEngineSettings(this.engine.settings,this.control)
+    if(input.strategyGeometry!==undefined&&input.strategyGeometry!==flat.strategyGeometry&&input.strategyExitModes===undefined){
+      // A geometry change keeps the exit modes both geometries know and otherwise falls back to that geometry's defaults.
+      const steps=input.strategyGeometry==='steps',kept=(flat.strategyExitModes as ExitMode[]).filter(mode=>steps===(STEP_EXIT_MODES as readonly string[]).includes(mode)||mode==='fixed')
+      input={...input,strategyExitModes:kept.length?kept:steps?[...STEP_EXIT_MODES]:[...DEFAULT_EXIT_MODES]}
+    }
+    validateConfiguration({...flat,...input})
     const current=this.engine.settings, next=structuredClone(current)
-    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyIndicationTypes','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','makerFeePct','takerFeePct','slippagePctOfFees']
+    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyGeometry','stepUnitPct','stepAddsCosts','strategyRangeTpSteps','strategyRangeSlSteps','strategyTrailBaseSteps','strategyTrailStartSteps','strategyTrailRatios','strategyIndicationTypes','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','makerFeePct','takerFeePct','slippagePctOfFees']
     const gateMap:Record<string,['stageLastN'|'stageMinPF','base'|'main'|'real']>={prevPosWindow:['stageLastN','base'],mainEvalPosCount:['stageLastN','main'],realEvalPosCount:['stageLastN','real'],baseProfitFactor:['stageMinPF','base'],mainProfitFactor:['stageMinPF','main'],realProfitFactor:['stageMinPF','real']}
     const autoFields = {
       blockAutoEnabled: ["block", "enabled"], blockAutoLastN: ["block", "lastN"],

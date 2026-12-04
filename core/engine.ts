@@ -30,7 +30,7 @@ const contextIndex=(direction:Direction,coordination:Coordination,stage:Stage)=>
 const DIRTY_EPOCH=Symbol("dirtyEpoch"),LANE_CONTEXT=Symbol("laneContext"),CONTEXT_GENERATION=Symbol("contextGeneration")
 type LaneBookkeeping=LaneState&{[DIRTY_EPOCH]?:number;[LANE_CONTEXT]?:LaneContext;[CONTEXT_GENERATION]?:number}
 let tokenSequence=0
-const exitScratch={peak:0,stop:0,trailingActive:false,reason:undefined as ReturnType<typeof observedExit>["reason"]}
+const exitScratch={peak:0,stop:0,trailingActive:false,anchor:0,reason:undefined as ReturnType<typeof observedExit>["reason"]}
 type SignalRoute = {config: StrategyConfig; slot: number}
 type PortedSignalGroup = {minutes: number; ids: string[]; routes: SignalRoute[]; usesReferences: boolean}
 type SignalFrame = {routes: SignalRoute[]; ordinary: SignalRoute[]; ported: PortedSignalGroup[]}
@@ -89,6 +89,11 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
     dca: { enabled: true, steps: 2, distancePct: 1, multiplier: 2 }, relate: DEFAULT_RELATE },
 }
+/**
+ * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
+ * that research fixtures and library callers rely on.
+ */
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps" }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -860,6 +865,7 @@ export class TradingEngine {
       trailingBasis: (lane.config.catalogVersion ?? 2)>=3?"peak":"entry",
       ...(isFixedTrailing(exitMode) ? { trailingReferencePrice: candle.close } : {}),
       trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,maxOrderNotional:s.maxOrderNotional,
+      ...(lane.config.trailStartPct!==undefined?{trailStartPct:lane.config.trailStartPct}:{}),...(lane.config.trailRatio!==undefined?{trailRatio:lane.config.trailRatio}:{}),
     }
     if (lane.coordination === "dca" && dca.auto?.enabled && !mirror) position.dcaProbePrices = []
     if (lane.coordination === "block" && block.auto?.enabled && !mirror) {
@@ -957,7 +963,7 @@ export class TradingEngine {
     const trailingEnabled = Boolean(acceptedExec) || strategyTrailing(this.state.settings.catalog,lane.config)
     const exit=observedExitInto(exitScratch,open,candle.close,candle.timestamp,trailingEnabled,open.trailingBasis??((lane.config.catalogVersion??2)>=3?"peak":"entry"))
     open.peak=exit.peak
-    if((open.exitPolicyVersion??3)>=4){open.trailingActive=exit.trailingActive;if(exit.trailingActive)open.trailingStopPrice=exit.stop}
+    if((open.exitPolicyVersion??3)>=4){open.trailingActive=exit.trailingActive;if(exit.trailingActive){open.trailingStopPrice=exit.stop;if(open.exitMode==='bracket-trail-dynamic')open.trailingAnchor=exit.anchor}}
     const reason=exit.reason
     if (reason) return { type: "closed", laneId: lane.id, timestamp: candle.timestamp, stage: lane.stage, trade: this.close(lane, candle, reason) }
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return

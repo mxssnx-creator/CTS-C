@@ -1,5 +1,6 @@
 {
   "stageGateMode": "exec-branches",
+  "strategyGeometry": "cost-ratio",
   "strategyTrendDcaEnabled": false,
   "strategySarDcaEnabled": false,
   "strategyRsiContinuationDcaEnabled": false,

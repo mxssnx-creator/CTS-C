@@ -32,6 +32,8 @@ export interface ExecutorVenue {
   fills(orderId: string, startTs: number, endTs: number): Promise<VenueFill[]>
   ensureMaximumLeverage?(symbol:string,direction:'long'|'short',beforeWrite?:()=>void):Promise<number>
 }
+/** Fixed TP/SL and TP/SL with a trailing stop keep a resting take-profit order; trailing exits are engine-driven closes. */
+const hasTakeProfitOrder=(mode:ExecutionIntent["exitMode"])=>mode==="fixed"||mode==="bracket-trail-fixed"||mode==="bracket-trail-dynamic"
 interface Payload { intent: ExecutionIntent; order: OrderInput; role?: "protection" | "residual"; parentId?: string; generation?: string }
 interface Receipt { outcome: OrderOutcome; appliedQuantity: number; appliedNotional: number; feeQuantity?: number; feeError?: string }
 class ExecutionDeferred extends Error {}
@@ -401,7 +403,7 @@ export class DemoExecutor {
     if(intent.kind!=='close'){
       const tick=10**-contract.pricePrecision
       if(intent.price*intent.stopLossPct/100+Number.EPSILON<tick)throw new Error('Stop-loss distance is below one exchange price tick; select a larger step or ratio')
-      if(intent.exitMode==='fixed'&&intent.price*intent.takeProfitPct/100+Number.EPSILON<tick)throw new Error('Take-profit distance is below one exchange price tick')
+      if(hasTakeProfitOrder(intent.exitMode)&&intent.price*intent.takeProfitPct/100+Number.EPSILON<tick)throw new Error('Take-profit distance is below one exchange price tick')
     }
     if (owned && (owned.laneId !== intent.laneId || owned.symbol !== symbol || owned.direction !== intent.direction)) throw new Error("Execution intent does not own this lot")
     if (owned && intent.kind === "entry") throw new Error("This position already owns a lot; use a qualified add intent")
@@ -464,7 +466,7 @@ export class DemoExecutor {
     const configuration = lot.executionIntent
     const inputs = protectionOrders({ symbol: lot.symbol, direction: lot.direction === "long" ? "LONG" : "SHORT", quantity: lot.quantity.toFixed(contract.quantityPrecision), clientOrderId: generation,
       stopLoss: Number((lot.averageEntry * (1 - sign * configuration.stopLossPct / 100)).toFixed(contract.pricePrecision)),
-      takeProfit: configuration.exitMode === "fixed" && configuration.takeProfitPct > 0 ? Number((lot.averageEntry * (1 + sign * configuration.takeProfitPct / 100)).toFixed(contract.pricePrecision)) : undefined })
+      takeProfit: hasTakeProfitOrder(configuration.exitMode) && configuration.takeProfitPct > 0 ? Number((lot.averageEntry * (1 + sign * configuration.takeProfitPct / 100)).toFixed(contract.pricePrecision)) : undefined })
     if (inputs.some((order) => !this.findRow(order.clientOrderId))) {
       await this.assertInventory(intent)
       this.protectionState(lot.id, "pending")

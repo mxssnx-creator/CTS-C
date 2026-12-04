@@ -7,7 +7,7 @@ import { TradingEngine, STAGES } from "../core/engine"
 import { generateEngineCatalog } from "../core/catalog"
 import { EXEC_PROFILES, execProfileEnabled } from "../core/exec-profile"
 import { describeProfitFactor } from "../core/metrics"
-import { EXIT_MODES, type Candle, type ClosedTrade, type EngineSettings, type GateProof } from "../core/types"
+import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EngineSettings, type GateProof } from "../core/types"
 import { checkExecWindows } from "../core/last-n-grid"
 
 type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; groupSources?: boolean; detailed?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
@@ -81,7 +81,7 @@ function run({files,family,profile,scenario}: Job) {
     catalog: {
       strategyEnabledRanges:profile==="full"?["Micro"]:["Micro","Low-Range","Minimal","Short","Normal","Long","Wide"],
       strategyTpSteps:profile==="full"?[2]:Array.from({length:29},(_,index)=>index+2), strategySlRatios:[1],
-      strategyExitModes:profile==="full"?["fixed"]:[...EXIT_MODES],
+      strategyGeometry:"cost-ratio", strategyExitModes:profile==="full"?["fixed"]:[...LEGACY_EXIT_MODES],
       strategyIndicationTypes:family==="signals"?["Signals"]:profile==="full"?["Trend"]:["Trend","Break"],
       strategyExecWindows:windows,
       ...scenario.settings?.catalog,

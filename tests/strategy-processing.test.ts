@@ -7,7 +7,7 @@ import {DEFAULTS,validateConfiguration,hydrate,configurationCount} from "../core
 import type {Candle} from "../core/types"
 import {DEFAULT_RELATIONAL_VOLUME} from '../shared/cts-volume/ratios'
 
-const catalog={strategyTpSteps:[3,10],strategySlRatios:[1],strategyExitModes:["fixed","trailing","trailing-only"],strategyIndicationTypes:["MA_Cross"]}
+const catalog={strategyGeometry:'cost-ratio',strategyTpSteps:[3,10],strategySlRatios:[1],strategyExitModes:["fixed","trailing","trailing-only"],strategyIndicationTypes:["MA_Cross"]}
 const bars:Candle[]=Array.from({length:600},(_,i)=>{const p=100+10*Math.sin(i/5)+2*Math.sin(i/13);return {timestamp:1790000000000+i*60000,open:p,close:p,high:p,low:p,volume:100}})
 test("global and independent range switches survive settings validation, hydration and catalog generation",()=>{
   for(const normal of [false,true])for(const trailing of [false,true]){

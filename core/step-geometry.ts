@@ -1,0 +1,226 @@
+/**
+ * Static step geometry. One step is `stepUnitPct` percent of the entry price (default 0.1 %), so a take-profit of
+ * step 3 is a 0.3 % move. Stop, trailing start and trailing base distance use the same unit. Nothing here is a
+ * ratio of the take-profit. When `stepAddsCosts` is on, the modeled round-trip cost is added to every distance, so a
+ * configured step is the move beyond costs.
+ *
+ * Range grids (integers, in steps):
+ *   Micro    TP 2-6   SL 2-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
+ * Trailing (every range): base distance 2-12 step 2, start 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
+ *
+ * Trailing keeps TP and SL in force ("bracket"). It arms once the peak move reaches the start distance:
+ *   fixed    the stop follows every new peak at the constant base distance.
+ *   dynamic  the stop moves in steps from an anchor (the peak at its last update). Its range is the larger of the base
+ *            distance and ratio x the move from the open, and it moves only after price advanced past the anchor by
+ *            ratio x that range (the ratio of the distance between peak and stop). One ratio drives both, as in the
+ *            Signal dynamic trailing of CTS-K-N (positive market-move ratio and update ratio of stop range).
+ * Variants that cannot behave differently from the plain bracket are not generated: a start at or above the TP, or a
+ * base distance so far beyond the stop that the trailing stop cannot rise above the initial stop before the TP fills.
+ */
+import type { ExitMode, StrategyRange } from "./types"
+
+export const STEP_UNIT_DEFAULT_PCT = 0.1
+export const STEP_UNIT_MIN_PCT = 0.01
+export const STEP_UNIT_MAX_PCT = 1
+
+export const STEP_EXIT_MODES = ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"] as const satisfies readonly ExitMode[]
+export type StepExitMode = typeof STEP_EXIT_MODES[number]
+export const isBracketTrail = (mode: ExitMode | undefined): mode is "bracket-trail-fixed" | "bracket-trail-dynamic" =>
+  mode === "bracket-trail-fixed" || mode === "bracket-trail-dynamic"
+
+const grid = (from: number, to: number, by = 1): number[] => {
+  const out: number[] = []
+  for (let i = 0; from + i * by <= to + 1e-9; i++) out.push(Math.round((from + i * by) * 1e6) / 1e6)
+  return out
+}
+
+export const STEP_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const satisfies readonly StrategyRange[]
+/** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the others keep a coarser ladder. */
+export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
+  Micro: { tp: grid(2, 6), sl: grid(2, 12) },
+  Minimal: { tp: grid(5, 10), sl: grid(3, 16) },
+  Short: { tp: grid(8, 14), sl: grid(4, 20) },
+  Normal: { tp: grid(12, 20, 2), sl: grid(6, 30, 2) },
+  Long: { tp: grid(20, 30, 2), sl: grid(10, 40, 2) },
+  Wide: { tp: grid(30, 40, 2), sl: grid(15, 60, 5) },
+  "Low-Range": { tp: grid(2, 6), sl: grid(2, 12) },
+}
+/**
+ * Selection used when nothing is saved: a balanced subset so a new runtime stays light. The focus ranges (Micro,
+ * Minimal, Short) get three or four take-profits and stops each, the wider ranges two.
+ */
+export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
+  Micro: { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
+  Minimal: { tp: [5, 7, 10], sl: [3, 6, 10] },
+  Short: { tp: [8, 11, 14], sl: [4, 8, 12] },
+  Normal: { tp: [12, 16], sl: [6, 12] },
+  Long: { tp: [20, 26], sl: [10, 20] },
+  Wide: { tp: [30, 36], sl: [15, 30] },
+  "Low-Range": { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
+}
+
+export const TRAIL_BASE_DOMAIN = grid(2, 12, 2)
+export const TRAIL_START_DOMAIN = grid(2, 8, 2)
+export const TRAIL_RATIO_DOMAIN = grid(0.2, 0.6, 0.1)
+export const TRAIL_RATIO_DEFAULT = 0.5
+export const TRAIL_BASE_DEFAULT = [4]
+export const TRAIL_START_DEFAULT = [2]
+
+export type RangeSteps = Partial<Record<StrategyRange, readonly number[]>>
+export interface StepSettings {
+  unitPct: number
+  addsCosts: boolean
+  tp: Record<StrategyRange, readonly number[]>
+  sl: Record<StrategyRange, readonly number[]>
+  trailBase: readonly number[]
+  trailStart: readonly number[]
+  trailRatios: readonly number[]
+}
+export interface StepGeometry {
+  range: StrategyRange
+  tpStep: number
+  slStep: number
+  exitMode: StepExitMode
+  trail?: { startStep: number; baseStep: number; ratio?: number }
+}
+
+const asArray = (raw: unknown, name: string): unknown[] => {
+  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
+  if (!Array.isArray(parsed)) throw new Error(`${name} must be an array`)
+  return parsed
+}
+const asObject = (raw: unknown, name: string): Record<string, unknown> => {
+  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${name} must be an object keyed by range`)
+  return parsed as Record<string, unknown>
+}
+function pick(raw: unknown, name: string, domain: readonly number[], fallback: readonly number[]): number[] {
+  if (raw === undefined || raw === null || raw === "") return [...fallback]
+  const values = asArray(raw, name).map(Number)
+  if (new Set(values).size !== values.length) throw new Error(`${name} must not repeat a step`)
+  for (const value of values) {
+    if (!domain.some(candidate => Math.abs(candidate - value) < 1e-9)) throw new Error(`${name} accepts ${domain[0]}-${domain.at(-1)} only`)
+  }
+  return [...values].sort((a, b) => a - b)
+}
+export function checkRangeSteps(raw: unknown, name: string, key: "tp" | "sl"): Record<StrategyRange, readonly number[]> {
+  const given = raw === undefined || raw === null || raw === "" ? {} : asObject(raw, name)
+  for (const range of Object.keys(given)) if (!(STEP_RANGES as readonly string[]).includes(range)) throw new Error(`${name} has an unknown range`)
+  return Object.fromEntries(STEP_RANGES.map(range => [range, pick(given[range], `${name}.${range}`, STEP_DOMAIN[range][key], STEP_DEFAULT_SELECTION[range][key])])) as unknown as Record<StrategyRange, readonly number[]>
+}
+
+/** Reads and validates the step settings. Never reads the legacy cost-ratio keys. */
+export function checkStepSettings(settings: Record<string, unknown>): StepSettings {
+  const unitPct = Number(settings.stepUnitPct ?? STEP_UNIT_DEFAULT_PCT)
+  if (!Number.isFinite(unitPct) || unitPct < STEP_UNIT_MIN_PCT || unitPct > STEP_UNIT_MAX_PCT) throw new Error(`stepUnitPct must be ${STEP_UNIT_MIN_PCT}-${STEP_UNIT_MAX_PCT} (% of price per step)`)
+  if (settings.stepAddsCosts !== undefined && typeof settings.stepAddsCosts !== "boolean") throw new Error("stepAddsCosts must be boolean")
+  const ratios = pick(settings.strategyTrailRatios, "strategyTrailRatios", TRAIL_RATIO_DOMAIN, [TRAIL_RATIO_DEFAULT])
+  return {
+    unitPct, addsCosts: settings.stepAddsCosts !== false,
+    tp: checkRangeSteps(settings.strategyRangeTpSteps, "strategyRangeTpSteps", "tp"),
+    sl: checkRangeSteps(settings.strategyRangeSlSteps, "strategyRangeSlSteps", "sl"),
+    trailBase: pick(settings.strategyTrailBaseSteps, "strategyTrailBaseSteps", TRAIL_BASE_DOMAIN, TRAIL_BASE_DEFAULT),
+    trailStart: pick(settings.strategyTrailStartSteps, "strategyTrailStartSteps", TRAIL_START_DOMAIN, TRAIL_START_DEFAULT),
+    trailRatios: ratios,
+  }
+}
+
+/**
+ * A trailing stop starts at the initial stop and rises only once the peak move exceeds (base - stop). When that
+ * threshold is at or beyond the take-profit, the trail can never act: the geometry would repeat the plain bracket.
+ * Costs add the same amount to base and stop, so they cancel; only the take-profit carries them.
+ */
+export function trailCanAct(tpStep: number, slStep: number, baseStep: number, unitPct: number, extraPct: number): boolean {
+  return baseStep - slStep < tpStep + extraPct / unitPct - 1e-9
+}
+
+/**
+ * Every geometry of one range, in a stable order. A trailing variant is generated only when its start lies below
+ * the take-profit (a start at or above the target can never act before the target fills) and its base distance can
+ * act before the target (see `trailCanAct`). `costPct` is the modeled round-trip cost in percent.
+ */
+export function stepGeometries(range: StrategyRange, steps: StepSettings, modes: readonly StepExitMode[], costPct = 0): StepGeometry[] {
+  const out: StepGeometry[] = []
+  const extra = steps.addsCosts ? costPct : 0
+  for (const tpStep of steps.tp[range]) for (const slStep of steps.sl[range]) {
+    if (modes.includes("fixed")) out.push({ range, tpStep, slStep, exitMode: "fixed" })
+    for (const startStep of steps.trailStart) {
+      if (!(startStep < tpStep)) continue
+      for (const baseStep of steps.trailBase) {
+        if (!trailCanAct(tpStep, slStep, baseStep, steps.unitPct, extra)) continue
+        if (modes.includes("bracket-trail-fixed")) out.push({ range, tpStep, slStep, exitMode: "bracket-trail-fixed", trail: { startStep, baseStep } })
+        if (modes.includes("bracket-trail-dynamic")) for (const ratio of steps.trailRatios) {
+          out.push({ range, tpStep, slStep, exitMode: "bracket-trail-dynamic", trail: { startStep, baseStep, ratio } })
+        }
+      }
+    }
+  }
+  return out
+}
+
+export function checkStepExitModes(raw: unknown): StepExitMode[] {
+  const modes = raw === undefined || raw === null || raw === "" ? [...STEP_EXIT_MODES] : asArray(raw, "strategyExitModes")
+  const bad = modes.filter(mode => !(STEP_EXIT_MODES as readonly unknown[]).includes(mode))
+  if (bad.length) throw new Error(`Step geometry supports ${STEP_EXIT_MODES.join(", ")}; ${String(bad[0])} needs the cost-ratio geometry`)
+  return [...new Set(modes)] as StepExitMode[]
+}
+
+/** Distances in percent of the entry price for one geometry. `costPct` is the modeled round-trip cost in percent. */
+export function stepDistances(geometry: StepGeometry, steps: Pick<StepSettings, "unitPct" | "addsCosts">, costPct: number) {
+  const extra = steps.addsCosts ? costPct : 0
+  const pct = (step: number) => Math.round((step * steps.unitPct + extra) * 1e9) / 1e9
+  return {
+    takeProfitPct: pct(geometry.tpStep), stopLossPct: pct(geometry.slStep),
+    ...(geometry.trail ? { trailStartPct: pct(geometry.trail.startStep), trailBasePct: pct(geometry.trail.baseStep), ...(geometry.trail.ratio !== undefined ? { trailRatio: geometry.trail.ratio } : {}) } : {}),
+  }
+}
+
+/** Short, stable identity fragment used in configuration ids. */
+export function stepModeCode(geometry: StepGeometry): string {
+  if (!geometry.trail) return "fx"
+  const { startStep, baseStep, ratio } = geometry.trail
+  return geometry.exitMode === "bracket-trail-fixed" ? `tf-s${startStep}b${baseStep}` : `td-s${startStep}b${baseStep}r${Math.round((ratio ?? TRAIL_RATIO_DEFAULT) * 10)}`
+}
+
+export function stepGeometryCount(range: StrategyRange, steps: StepSettings, modes: readonly StepExitMode[], costPct = 0): number {
+  return stepGeometries(range, steps, modes, costPct).length
+}
+
+/**
+ * `steps`: static TP/SL/trailing distances in step units, the default.
+ * `cost-ratio`: the earlier model (TP = cost x step, SL = TP x ratio), kept for saved research settings and fixtures
+ * that pass `strategyTpSteps`, `strategySlRatios` or price distances without naming a geometry.
+ */
+export function strategyGeometry(settings: Record<string, unknown>): "steps" | "cost-ratio" {
+  const named = settings.strategyGeometry
+  if (named !== undefined) {
+    if (named !== "steps" && named !== "cost-ratio") throw new Error("strategyGeometry must be steps or cost-ratio")
+    return named
+  }
+  return settings.strategyTpSteps !== undefined || settings.strategySlRatios !== undefined || settings.strategyPriceDistancesEnabled === true || settings.strategyPriceDistancesEnabled === "true" ? "cost-ratio" : "steps"
+}
+
+/** Default selections as the settings objects the editor shows. */
+export const STEP_DEFAULT_TP_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].tp]]))
+export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].sl]]))
+
+/**
+ * Editor presets. `micro` is the high-frequency selection: the lowest take-profits and stops of Micro, Minimal and the
+ * Low-Range coordination. `balanced` is the default selection. `full` is every step of every range and trailing value.
+ */
+export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, unknown>> = {
+  micro: {
+    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [2, 3, 4, 5, 6] },
+    strategyRangeSlSteps: { ...STEP_DEFAULT_SL_SETTING, Micro: [2, 3, 4, 6, 8, 12], Minimal: [3, 4, 6, 8], "Low-Range": [2, 3, 4, 6, 8, 12] },
+    strategyTrailBaseSteps: [2, 4, 6], strategyTrailStartSteps: [2, 4], strategyTrailRatios: [0.5],
+  },
+  balanced: {
+    strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),
+    strategyTrailBaseSteps: [...TRAIL_BASE_DEFAULT], strategyTrailStartSteps: [...TRAIL_START_DEFAULT], strategyTrailRatios: [TRAIL_RATIO_DEFAULT],
+  },
+  full: {
+    strategyRangeTpSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DOMAIN[range].tp]])),
+    strategyRangeSlSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DOMAIN[range].sl]])),
+    strategyTrailBaseSteps: [...TRAIL_BASE_DOMAIN], strategyTrailStartSteps: [...TRAIL_START_DOMAIN], strategyTrailRatios: [...TRAIL_RATIO_DOMAIN],
+  },
+}

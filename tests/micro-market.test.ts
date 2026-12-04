@@ -12,7 +12,7 @@ import {StateStore} from '../core/store'
 import type {LaneState} from '../core/types'
 
 test('Micro/Low-Range Cartesian identity covers every step, tenth ratio, exit and timeframe',()=>{
-  const settings={...DEFAULTS,strategyEnabledRanges:['Micro','Low-Range'],strategyTpSteps:[2,3,4,5],strategySlRatios:Array.from({length:15},(_,i)=>(i+2)/10),strategyExitModes:['fixed','trailing','trailing-only'],strategyIndicationTypes:['MA_Cross'],strategySignalTimeframes:[1/6,1]}
+  const settings={...DEFAULTS,strategyGeometry:'cost-ratio',strategyEnabledRanges:['Micro','Low-Range'],strategyTpSteps:[2,3,4,5],strategySlRatios:Array.from({length:15},(_,i)=>(i+2)/10),strategyExitModes:['fixed','trailing','trailing-only'],strategyIndicationTypes:['MA_Cross'],strategySignalTimeframes:[1/6,1]}
   const configs=generateStrategyCatalog('bingx-x02',settings)
   assert.equal(configs.length,720);assert.equal(new Set(configs.map(c=>c.id)).size,720)
   assert.equal(configurationCount(settings),configs.length)

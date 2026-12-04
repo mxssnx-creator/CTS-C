@@ -17,6 +17,12 @@ import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } f
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES } from "./history-policy.mjs"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
+import { resolveTradingCostPct } from "./metrics"
+import {
+  STEP_DOMAIN, STEP_EXIT_MODES, STEP_DEFAULT_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
+  TRAIL_BASE_DEFAULT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DEFAULT, TRAIL_RATIO_DOMAIN, TRAIL_START_DEFAULT, TRAIL_START_DOMAIN,
+  checkRangeSteps, checkStepExitModes, checkStepSettings, isBracketTrail, stepGeometries, strategyGeometry,
+} from "./step-geometry"
 
 export const RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"]
 export const RANGE_BOUNDS = [5, 8, 12, 18, 24, 30]
@@ -57,7 +63,11 @@ export const DEFAULTS: Record<string, unknown> = {
   blockVolumeRatio: 0.2, makerFeePct: 0.02, takerFeePct: 0.05, slippagePctOfFees: 10,
   symbolCount: 100, historyCandles: DEFAULT_WARMUP_CANDLES, volumeFactor: 0.01, baseNotional: 100,
   strategyEnabledRanges: RANGES.filter(r=>r!=="Low-Range"), strategyTpSteps: BALANCED_STEPS, strategySlRatios: BALANCED_RATIOS,
-  strategyExitModes: [...DEFAULT_EXIT_MODES], strategyIndicationTypes: [...CORE_INDICATIONS],
+  // Static step geometry (the default): one step is `stepUnitPct` percent of the market price, costs are added on top.
+  strategyGeometry: "steps", stepUnitPct: STEP_UNIT_DEFAULT_PCT, stepAddsCosts: true,
+  strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),
+  strategyTrailBaseSteps: [...TRAIL_BASE_DEFAULT], strategyTrailStartSteps: [...TRAIL_START_DEFAULT], strategyTrailRatios: [TRAIL_RATIO_DEFAULT],
+  strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...CORE_INDICATIONS],
   strategyIndicationSources:[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES],
   strategyLowRangeSources:[...DEFAULT_LOW_RANGE_SOURCES],
   strategySignalPeriods:[20],strategyCoreSignalPeriods:[0],strategySignalTimeframes:[1],
@@ -115,7 +125,7 @@ export const COORDINATION_FIELDS = [
   { key: "relateAutoConfidence", label: "Relate Auto confidence (standard errors)", min: 0, max: 3, step: .01 },
 ]
 const WINDOW_SCOPES = ["context", "config", "both"] as const
-const ENUM_FIELDS: Record<string, readonly string[]> = { autoPfMode:["set-history","tp-distance"],relateStepMode:["loss","wins"],blockBehavior:["pyramid","rounds"],liveEntryMode:['independent','real-mirror'],stageGateMode:['continuous-ancestors','processed-sets','parent-branches','exec-branches'],stageWindowScope:WINDOW_SCOPES,microStageWindowScope:["inherit",...WINDOW_SCOPES],axisReferenceStage:['base','same-stage'],axisOutcome: ["any", "positive", "negative"], blockMode: ["shared", "additive"] }
+const ENUM_FIELDS: Record<string, readonly string[]> = { strategyGeometry:["steps","cost-ratio"],autoPfMode:["set-history","tp-distance"],relateStepMode:["loss","wins"],blockBehavior:["pyramid","rounds"],liveEntryMode:['independent','real-mirror'],stageGateMode:['continuous-ancestors','processed-sets','parent-branches','exec-branches'],stageWindowScope:WINDOW_SCOPES,microStageWindowScope:["inherit",...WINDOW_SCOPES],axisReferenceStage:['base','same-stage'],axisOutcome: ["any", "positive", "negative"], blockMode: ["shared", "additive"] }
 export const EXECUTION_FIELDS = [
   { key: "maxOrderNotional", label: "Maximum order notional (0 = disabled)", min: 0, max: 1_000_000_000, step: 0.001 },
   { key: "maxOpenNotional", label: "Maximum open exposure, all lots (0 = disabled)", min: 0, max: 1_000_000_000, step: 0.01 },
@@ -128,6 +138,7 @@ const ARRAY_FIELDS: Record<string, readonly (string | number)[]> = {
   strategyEnabledRanges: RANGES, strategyTpSteps: STEPS, strategySlRatios: RATIOS,
   strategyStopDistancePcts: SELECTABLE_STOP_DISTANCE_PCTS, strategyTrailDistancePcts: SELECTABLE_TRAIL_DISTANCE_PCTS,
   strategyExitModes: MODES, strategyIndicationTypes: INDICATIONS,
+  strategyTrailBaseSteps: TRAIL_BASE_DOMAIN, strategyTrailStartSteps: TRAIL_START_DOMAIN, strategyTrailRatios: TRAIL_RATIO_DOMAIN,
   strategyIndicationSources:[...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES].map(s=>s.id),
   strategyLowRangeSources:LOW_RANGE_IDS,
   strategySignalsSources:SIGNALS_CATALOG.map(s=>s.id),
@@ -148,25 +159,43 @@ export const FACTOR_FIELDS = [
   { key: "strategyTrailRatio", label: "Trail / SL distance ratio", min: 0.05, max: 10, step: 0.05 },
   { key: "holdTimeFactor", label: "Maximum hold factor", min: 0.05, max: 10, step: 0.05 },
 ]
-export const ALL_NUMERIC_FIELDS = [...AUTO_PF_FIELDS, ...NUMERIC_FIELDS, EXEC_PF_FIELD, ...COST_FIELDS, ...EXECUTION_FIELDS, ...COORDINATION_FIELDS, ...FACTOR_FIELDS]
+/** One step of every static TP, SL and trailing distance, in percent of the market price. */
+export const STEP_FIELDS = [
+  { key: "stepUnitPct", label: "Step 1 = % of market price", min: STEP_UNIT_MIN_PCT, max: STEP_UNIT_MAX_PCT, step: 0.01 },
+]
+export const ALL_NUMERIC_FIELDS = [...AUTO_PF_FIELDS, ...NUMERIC_FIELDS, EXEC_PF_FIELD, ...COST_FIELDS, ...EXECUTION_FIELDS, ...COORDINATION_FIELDS, ...FACTOR_FIELDS, ...STEP_FIELDS]
 
 const sourceKinds=new Map([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES].map(s=>[s.id,s.kind]))
 export function configurationCount(values: Record<string, unknown>) {
   const ranges = values.strategyEnabledRanges as string[]
   const types=values.strategyIndicationTypes as string[]
   // A draft selection can be empty while the operator is editing. The saved settings schema rejects it.
-  const price = { enabled: values.strategyPriceDistancesEnabled === true,
-    stops: (values.strategyStopDistancePcts ?? STOP_DISTANCE_PCTS) as number[],
-    trails: (values.strategyTrailDistancePcts ?? TRAIL_DISTANCE_PCTS) as number[] }
-  const variantCounts = new Map(ranges.map(range => [range, protectionVariants(range as StrategyRange,
-    (values.strategyExitModes as ExitMode[]).filter(mode => mode === "fixed" || strategyProcessing(values, { range: range as StrategyRange }).trailing),
-    values.strategySlRatios as number[], price, Number(values.microMinSlDistancePct ?? .1), Number(values.microMinTrailDistancePct ?? .05)).length]))
   let cells=0,lowRangeCells=0
-  for(const step of values.strategyTpSteps as number[])for(const range of [RANGES[RANGE_BOUNDS.findIndex(bound=>step<=bound)],...(step<=8?["Low-Range"]:[])]){
-    if(!ranges.includes(range))continue
-    const count = variantCounts.get(range) ?? 0
-    cells += count
-    if (range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)) lowRangeCells += count
+  if (strategyGeometry(values) === "steps") {
+    try {
+      const steps = checkStepSettings(values), modes = checkStepExitModes(values.strategyExitModes)
+      const cost = resolveTradingCostPct({ makerFeePct: Number(values.makerFeePct), takerFeePct: Number(values.takerFeePct), slippagePctOfFees: Number(values.slippagePctOfFees) })
+      for (const range of ranges as StrategyRange[]) {
+        const allowed = modes.filter(mode => mode === "fixed" || strategyProcessing(values, { range }).trailing)
+        for (const geometry of stepGeometries(range, steps, allowed, cost)) {
+          cells++
+          if (range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === geometry.tpStep)) lowRangeCells++
+        }
+      }
+    } catch { return 0 }
+  } else {
+    const price = { enabled: values.strategyPriceDistancesEnabled === true,
+      stops: (values.strategyStopDistancePcts ?? STOP_DISTANCE_PCTS) as number[],
+      trails: (values.strategyTrailDistancePcts ?? TRAIL_DISTANCE_PCTS) as number[] }
+    const variantCounts = new Map(ranges.map(range => [range, protectionVariants(range as StrategyRange,
+      (values.strategyExitModes as ExitMode[]).filter(mode => mode === "fixed" || strategyProcessing(values, { range: range as StrategyRange }).trailing),
+      values.strategySlRatios as number[], price, Number(values.microMinSlDistancePct ?? .1), Number(values.microMinTrailDistancePct ?? .05)).length]))
+    for(const step of values.strategyTpSteps as number[])for(const range of [RANGES[RANGE_BOUNDS.findIndex(bound=>step<=bound)],...(step<=8?["Low-Range"]:[])]){
+      if(!ranges.includes(range))continue
+      const count = variantCounts.get(range) ?? 0
+      cells += count
+      if (range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)) lowRangeCells += count
+    }
   }
   const portedTypes=types.filter(t=>["Tactic","Inverse","Trend-Reversal"].includes(t))
   const sourceIds=values.strategyIndicationSources as string[]
@@ -186,6 +215,9 @@ export function configurationCount(values: Record<string, unknown>) {
   return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
 }
 
+const STEP_KEYS = ["stepUnitPct", "stepAddsCosts", "strategyRangeTpSteps", "strategyRangeSlSteps", "strategyTrailBaseSteps", "strategyTrailStartSteps", "strategyTrailRatios"]
+const rangeStepList = (value: unknown, key: string) => Object.fromEntries(Object.entries(checkRangeSteps(value, key, key === "strategyRangeTpSteps" ? "tp" : "sl")).map(([range, list]) => [range, [...list]]))
+
 export function validateConfiguration(input: unknown, { partial = false, formNumbers = false } = {}): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) throw new Error("Configuration must be a plain JSON object containing editable settings.")
   const values = input as Record<string, unknown>
@@ -197,6 +229,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
     if (!Object.prototype.hasOwnProperty.call(values, key)) {
       if (partial) continue
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
+      if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
+      if (STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
@@ -221,6 +255,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key]=relationalVolumeSettings(value,true)
     } else if (key === "strategyProcessingByRange") {
       output[key] = validateProcessingByRange(value)
+    } else if (key === "strategyRangeTpSteps" || key === "strategyRangeSlSteps") {
+      output[key] = rangeStepList(value, key)
     } else if (arrayOptions) {
       if (!Array.isArray(value) || !value.length || value.some(item => !arrayOptions.includes(item)) || new Set(value).size !== value.length) throw new Error(`Choose valid, unique values for ${key}.`)
       output[key] = [...value]
@@ -236,7 +272,11 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = value
     }
   }
+  // A partial import that only carries the earlier cost-ratio keys keeps the geometry it was written for.
+  if (partial && output.strategyGeometry === undefined && strategyGeometry(output) === "cost-ratio") output.strategyGeometry = "cost-ratio"
   if (!partial) {
+    if (output.strategyGeometry === "steps") { checkStepSettings(output); checkStepExitModes(output.strategyExitModes) }
+    else if ((output.strategyExitModes as ExitMode[]).some(isBracketTrail)) throw new Error("Bracket trailing modes need the step geometry.")
     autoPfPolicy(output)
     if (output.axisPrevEnabled && Number(output.axisPrevious) + Number(output.axisLast) > 250) throw new Error("Axis previous and recent windows must total 250 samples or fewer.")
     if ((output.strategyIndicationTypes as string[]).includes("Trend-Reversal")) {
@@ -281,6 +321,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try{result[key]=relationalVolumeSettings(JSON.parse(settings[key]),true)}catch{}
     } else if (key === "strategyProcessingByRange") {
       try { result[key] = validateProcessingByRange(JSON.parse(settings[key])) } catch { /* Preserve defaults on invalid legacy data. */ }
+    } else if (key === "strategyRangeTpSteps" || key === "strategyRangeSlSteps") {
+      try { result[key] = rangeStepList(JSON.parse(settings[key]), key) } catch { /* Keep the default selection. */ }
     } else if (Array.isArray(fallback)) {
       try { const parsed: unknown = JSON.parse(settings[key]); if (Array.isArray(parsed) && parsed.length) result[key] = parsed } catch { /* Keep a visible default for an invalid saved value. */ }
     } else if (typeof fallback === "boolean") result[key] = settings[key] === "true" || settings[key] === "1"
@@ -288,6 +330,11 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
     else { const number = Number(settings[key]); if (Number.isFinite(number)) result[key] = number }
   }
   if (settings.autoPfMode === undefined && (settings.autoPfEnabled === "true" || settings.autoPfEnabled === "1")) result.autoPfMode = "tp-distance"
+  // Settings saved before the step geometry existed keep the cost-ratio model they were validated with.
+  if (settings.strategyGeometry === undefined && strategyGeometry(settings) === "cost-ratio") {
+    result.strategyGeometry = "cost-ratio"
+    if (settings.strategyExitModes === undefined) result.strategyExitModes = [...DEFAULT_EXIT_MODES]
+  }
   return result
 }
 
@@ -299,6 +346,10 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
   const relate = s.coordinations.relate ?? DEFAULT_RELATE
   const relateAuto = relate.auto ?? DEFAULT_RELATE_AUTO
   for(const [key,value] of Object.entries(s.catalog))if(Object.hasOwn(DEFAULTS,key))values[key]=value
+  if (s.catalog.strategyGeometry === undefined && strategyGeometry(s.catalog) === "cost-ratio") {
+    values.strategyGeometry = "cost-ratio"
+    if (s.catalog.strategyExitModes === undefined) values.strategyExitModes = [...DEFAULT_EXIT_MODES]
+  }
   values.autoPfEnabled = s.catalog.autoPfEnabled === true
   if (values.autoPfEnabled && s.catalog.autoPfMode === undefined) values.autoPfMode = "tp-distance"
   return {...values,stageBlocks:s.stageBlocks??{},liveEntryMode:s.liveEntryMode??'independent',stageGateMode:s.stageGateMode??'continuous-ancestors',symbolCount:control.symbolCount,historyCandles:control.historyCandles,volumeFactor:s.volumeFactor,baseNotional:s.baseNotional,maxOrderNotional:s.maxOrderNotional??0,
