@@ -11,13 +11,14 @@ import { getStore,type StateStore } from './store'
 import { type Candle, type EngineSettings, type EngineEvent } from './types'
 import { flatEngineSettings } from './settings-schema'
 import { applyFlatSettings } from './flat-settings'
+import { UNIVERSE_DEFAULTS, UNIVERSE_SELECTIONS, rankByVolatility, type UniverseSelection } from './universe'
 import { withDefaultExecProfile } from './exec-profile'
 
-interface Control { running: boolean; exchangeExecution: boolean; warmed: string[]; symbolCount: number; historyCandles:number; lastTick: number | null; lastError: string | null;feeReadFailures:string[];feeCheckedAt:number|null }
+interface Control { running: boolean; exchangeExecution: boolean; warmed: string[]; symbolCount: number; historyCandles:number;symbolSelection?:UniverseSelection;symbolMinQuoteVolume?:number; lastTick: number | null; lastError: string | null;feeReadFailures:string[];feeCheckedAt:number|null }
 interface Bar { bucket: number; candle: Candle; lastObservation: number }
 interface HistoryJob {data?:Candle[];error?:string;plan?:HistoryPlan;live?:boolean;validated?:boolean;offset?:number;cursor?:number|null;readyAt?:number;batchSize?:number}
 interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:string;bar:TradeBar}[];offset:number}
-const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
+const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,symbolSelection:UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:UNIVERSE_DEFAULTS.minQuoteVolume,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
 // Kline reads default to the documented one-per-second pace. CTS_KLINE_INTERVAL_MS (>= 250) tightens it for mainnet, where
@@ -195,7 +196,13 @@ export class TerminalRuntime {
     const priority=['BTC-USDT','ETH-USDT','SOL-USDT','XRP-USDT','BCH-USDT','DOGE-USDT']
     const supported=new Set(contracts.map(c=>c.symbol))
     if(requested?.some(symbol=>!supported.has(symbol)||!available.has(symbol)))throw new Error('Explicit symbols require current contract metadata and quotes for every symbol')
-    const symbols=requested??[...new Set([...priority,...contracts.map(c=>c.symbol)])].filter(s=>supported.has(s)&&available.has(s)).slice(0,this.control.symbolCount)
+    const exchangeOrder=[...new Set([...priority,...contracts.map(c=>c.symbol)])].filter(s=>supported.has(s)&&available.has(s))
+    // Tight ranges earn their cost back on volatile symbols (see core/universe.ts); the exchange order stays the fallback.
+    let ranked:string[]|undefined
+    if(!requested&&(this.control.symbolSelection??UNIVERSE_DEFAULTS.selection)==='volatility'){
+      try{ranked=rankByVolatility(await this.client.tickers24h(),exchangeOrder,{count:this.control.symbolCount,minQuoteVolume:this.control.symbolMinQuoteVolume??UNIVERSE_DEFAULTS.minQuoteVolume})}catch{ranked=undefined}
+    }
+    const symbols=requested??(ranked?.length?ranked:exchangeOrder).slice(0,this.control.symbolCount)
     if(!symbols.length)throw new Error('No tradable contracts returned for this connection')
     this.ensureLease()
     const settings=this.engine.settings
@@ -491,6 +498,8 @@ export class TerminalRuntime {
     this.engine.updateSettings(next)
     if(input.symbolCount!==undefined)this.control.symbolCount=Number(input.symbolCount)
     if(input.historyCandles!==undefined)this.control.historyCandles=Number(input.historyCandles)
+    if(input.symbolSelection!==undefined){if(!(UNIVERSE_SELECTIONS as readonly string[]).includes(String(input.symbolSelection)))throw new Error('Symbol selection must be volatility or exchange');this.control.symbolSelection=input.symbolSelection as UniverseSelection}
+    if(input.symbolMinQuoteVolume!==undefined)this.control.symbolMinQuoteVolume=Number(input.symbolMinQuoteVolume)
     this.persist()
     if(this.control.running&&input.microTradeStream!==undefined)this.startTradeStream()
   }

@@ -3,65 +3,15 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
-import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
 import { STARTUP_REQUEST_TIMEOUT, createRequester, waitForReady, saveInitialSettings, childIsRunning, childCompletion, stopChild, assertPortAvailable, observeRuntime } from './run-x02.mjs'
+import { restrictionFromArgs, universeFromArgs, presetFromArgs, flagIn, wordIn } from './launcher-flags.mjs'
 
 const CONNECTION = 'bingx-x01'
-const flagIn = (argv, name, fallback) => { const i = argv.indexOf(name); return i < 0 ? fallback : Number(argv[i + 1]) }
-const wordIn = (argv, name) => { const i = argv.indexOf(name); return i < 0 ? undefined : argv[i + 1] }
+export { restrictionFromArgs }
 const flag = (name, fallback) => flagIn(process.argv, name, fallback)
 const word = name => wordIn(process.argv, name)
-// Comma lists for the restricted live configuration, e.g. --types Signals,Inverse --ranges Micro,Minimal --range-tp "Micro:2,3,4" --range-sl "Micro:4,6" --exit-modes fixed,bracket-trail-fixed.
-const listIn = (argv, name, convert = v => v) => { const value = wordIn(argv, name); return value === undefined ? undefined : value.split(',').map(v => convert(v.trim())) }
-// "Micro:2,3,4;Minimal:5,6" -> { Micro: [2, 3, 4], Minimal: [5, 6] }: whole step counts for each range (1 step = --step-unit % of the price).
-const rangeStepsIn = (argv, name) => {
-  const value = wordIn(argv, name)
-  if (value === undefined) return undefined
-  return Object.fromEntries(value.split(';').map(part => {
-    const [range, steps] = part.split(':')
-    const numbers = (steps ?? '').split(',').map(v => Number(v.trim()))
-    if (!range?.trim() || !numbers.length || numbers.some(n => !Number.isInteger(n) || n < 1)) throw new Error(`${name} needs Range:steps pairs such as Micro:2,3,4;Minimal:5,6`)
-    return [range.trim(), numbers]
-  }))
-}
-// "Micro=1.05,Minimal=1.1" -> { Micro: 1.05, Minimal: 1.1 }: an own minimum PF for those ranges (the others keep the stage minimum).
-const rangeFloorsIn = (argv, name) => {
-  const value = wordIn(argv, name)
-  if (value === undefined) return undefined
-  return Object.fromEntries(value.split(',').map(part => {
-    const [range, pf] = part.split('=')
-    if (!range?.trim() || !Number.isFinite(Number(pf))) throw new Error(`${name} needs Range=PF pairs such as Micro=1.05,Minimal=1.1`)
-    return [range.trim(), Number(pf)]
-  }))
-}
-/**
- * The strategy restriction the launcher flags describe. Static step geometry is the default; the legacy cost-ratio flags
- * (--tp-steps/--sl-ratios) keep working and switch the geometry back to cost ratios.
- */
-export function restrictionFromArgs(argv = process.argv) {
-  const has = name => argv.includes(name)
-  const legacyGeometry = has('--tp-steps') || has('--sl-ratios')
-  const geometry = wordIn(argv, '--geometry') ?? (legacyGeometry ? 'cost-ratio' : undefined)
-  if (geometry !== undefined && geometry !== 'steps' && geometry !== 'cost-ratio') throw new Error('--geometry must be steps or cost-ratio')
-  if (geometry === 'steps' && legacyGeometry) throw new Error('--tp-steps and --sl-ratios belong to --geometry cost-ratio; use --range-tp and --range-sl for step geometry')
-  const stepUnit = has('--step-unit') ? flagIn(argv, '--step-unit') : undefined
-  if (stepUnit !== undefined && !(stepUnit >= 0.01 && stepUnit <= 1)) throw new Error('--step-unit must be 0.01 to 1 (percent of the market price per step)')
-  const rangeTp = rangeStepsIn(argv, '--range-tp'), rangeSl = rangeStepsIn(argv, '--range-sl'), floors = rangeFloorsIn(argv, '--range-min-pf')
-  const lists = [['--types', 'strategyIndicationTypes'], ['--ranges', 'strategyEnabledRanges'], ['--exit-modes', 'strategyExitModes']]
-  const numbers = [['--trail-base', 'strategyTrailBaseSteps'], ['--trail-start', 'strategyTrailStartSteps'], ['--trail-ratios', 'strategyTrailRatios'], ['--tp-steps', 'strategyTpSteps'], ['--sl-ratios', 'strategySlRatios']]
-  return {
-    ...(geometry && { strategyGeometry: geometry }),
-    ...(stepUnit !== undefined && { stepUnitPct: stepUnit }),
-    ...(has('--no-step-costs') && { stepAddsCosts: false }),
-    ...Object.fromEntries(lists.filter(([name]) => has(name)).map(([name, key]) => [key, listIn(argv, name)])),
-    ...(rangeTp && { strategyRangeTpSteps: rangeTp }),
-    ...(rangeSl && { strategyRangeSlSteps: rangeSl }),
-    ...Object.fromEntries(numbers.filter(([name]) => has(name)).map(([name, key]) => [key, listIn(argv, name, Number)])),
-    ...(floors && { rangeMinPF: floors }),
-  }
-}
 function writeObservation(directory, status) {
   const target = join(directory, 'x01-runtime-observation.json'), temporary = `${target}.${process.pid}.tmp`
   try { writeFileSync(temporary, JSON.stringify(status, null, 2), { mode: 0o600, flag: 'wx' }); renameSync(temporary, target) }
@@ -89,10 +39,10 @@ export async function runX01() {
     ...(process.argv.includes('--relate-max-multiplier') && { relateMaxMultiplier: flag('--relate-max-multiplier') }),
   }
   const restriction = restrictionFromArgs()
+  // The symbols are the most volatile liquid contracts by default (24-hour range); --symbol-selection exchange keeps the contract order.
+  const universe = universeFromArgs()
   // --preset <file>: a saved settings preset (research-data/*.json, field settings). Its values take precedence over the flags above.
-  const presetFile = word('--preset')
-  const preset = presetFile === undefined ? {} : JSON.parse(readFileSync(resolve(presetFile), 'utf8')).settings
-  if (presetFile !== undefined && (!preset || typeof preset !== 'object')) throw new Error('--preset must contain a settings object')
+  const preset = presetFromArgs()
   const dataDir = resolve(process.env.CTS_DATA_DIR || '.data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 }); chmodSync(dataDir, 0o700)
   const port = Number(process.env.PORT || '3001')
@@ -119,7 +69,7 @@ export async function runX01() {
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
     // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...preset }, { sleep, canContinue })
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...universe, ...preset }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {

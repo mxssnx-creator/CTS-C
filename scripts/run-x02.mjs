@@ -6,6 +6,7 @@ import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
+import { restrictionFromArgs, universeFromArgs, presetFromArgs, flagIn } from './launcher-flags.mjs'
 
 export const STARTUP_REQUEST_TIMEOUT = 120_000
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
@@ -163,8 +164,15 @@ export async function runX02() {
     if(!Number.isInteger(symbolCount)||symbolCount<1||symbolCount>500)throw new Error('--symbols must be 1..500')
     const historyIndex=process.argv.indexOf('--history-candles'),historyCandles=historyIndex<0?DEFAULT_WARMUP_CANDLES:Number(process.argv[historyIndex+1])
     if(!validWarmupCount(historyCandles))throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
-    // Keep all other saved configuration and ownership state. A fresh database uses engine defaults.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor: .01,maxOrderNotional:10 }, { sleep, canContinue })
+    // Run choices (the same flags as the x01 launcher): --volume-factor (default .01: every entry is lifted to the exchange minimum lot),
+    // --max-order-notional (default 10, 0 = no cap), the strategy restriction flags (--ranges, --range-tp, --exit-modes, ...), --symbol-selection,
+    // --min-quote-volume and --preset <file> (settings, applied last). Without restriction flags the full saved catalog runs. Everything else is kept.
+    const volumeFactor = flagIn(process.argv, '--volume-factor', .01)
+    if (!(volumeFactor > 0 && volumeFactor <= 100)) throw new Error('--volume-factor must be above 0 and at most 100')
+    const maxOrderNotional = flagIn(process.argv, '--max-order-notional', 10)
+    if (!(Number.isFinite(maxOrderNotional) && maxOrderNotional >= 0)) throw new Error('--max-order-notional must be 0 (no cap) or a positive USDT amount')
+    const restriction = restrictionFromArgs(), universe = universeFromArgs(), preset = presetFromArgs()
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...restriction, ...universe, ...preset }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x02' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: message => console.error(message), publish: s => {

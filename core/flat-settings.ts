@@ -12,7 +12,7 @@ import { DEFAULT_EXIT_MODES, type EngineSettings, type ExitMode } from './types'
  * returns the validated result. The live runtime and every offline harness use this one mapping, so a preset replays
  * exactly the way it runs.
  */
-export function applyFlatSettings(current: EngineSettings, rawInput: Record<string, unknown>, control: { symbolCount: number; historyCandles: number }): { settings: EngineSettings; input: Record<string, unknown> } {
+export function applyFlatSettings(current: EngineSettings, rawInput: Record<string, unknown>, control: { symbolCount: number; historyCandles: number; symbolSelection?: string; symbolMinQuoteVolume?: number }): { settings: EngineSettings; input: Record<string, unknown> } {
   let input = validateConfiguration(rawInput, { partial: true })
     const flat=flatEngineSettings(current,control)
     if(input.strategyGeometry!==undefined&&input.strategyGeometry!==flat.strategyGeometry&&input.strategyExitModes===undefined){
@@ -44,7 +44,7 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
       if(key==='liveEntryMode'){next.liveEntryMode=value as EngineSettings['liveEntryMode'];continue}
       if(key==='strategyExecSingleEntry'||EXEC_PROFILES.some(profile=>profile.setting===key)||catalogKeys.includes(key)){next.catalog[key]=value;continue}
       if(gateMap[key]){const[group,stage]=gateMap[key];next[group][stage]=Number(value);continue}
-      if(key==='historyCandles')continue
+      if(key==='historyCandles'||key==='symbolSelection'||key==='symbolMinQuoteVolume')continue // runtime control values, applied by the runtime
       if(key==='symbolCount'){if(!Number.isInteger(value)||Number(value)<1||Number(value)>500)throw new Error('Symbol count must be1..500');continue}
       const ratios:Record<string,'normal'|'axis'|'block'|'dca'|'relate'>={normalVolumeRatio:'normal',axisVolumeRatio:'axis',blockVolumeFactor:'block',dcaVolumeRatio:'dca',relateVolumeRatio:'relate'}
       if(ratios[key]){next.volumeRatios! [ratios[key]]=Number(value);continue}

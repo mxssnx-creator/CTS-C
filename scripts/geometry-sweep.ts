@@ -22,15 +22,26 @@ const PREFERRED = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'XRP-USDT', 'DOGE-USDT', 
 const STAT = 10 // per (config, cell): n, wins, profit, loss, then the same three for each half of the period
 const SOURCES = list('--sources', '')
 
+/** "Micro:3,4;Minimal:5,7" -> {Micro: [3, 4], Minimal: [5, 7]}; undefined when the flag is absent. */
+function rangeSteps(name: string): Record<string, number[]> | undefined {
+  const value = arg(name)
+  if (value === undefined) return undefined
+  return Object.fromEntries(value.split(';').map(part => { const [range, steps] = part.split(':'); return [range.trim(), steps.split(',').map(Number)] }))
+}
+
 function geometryConfigs(): StrategyConfig[] {
   const ranges = list('--ranges', 'Micro,Minimal,Short')
   const ratios = list('--ratios', '0.5').map(Number)
+  // --range-tp / --range-sl / --modes / --trail-base / --trail-start narrow the grid (the full domain is the default).
+  const tpSteps = rangeSteps('--range-tp'), slSteps = rangeSteps('--range-sl')
   const settings = {
     strategyGeometry: 'steps', strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ranges,
-    strategyRangeTpSteps: Object.fromEntries(ranges.map(r => [r, STEP_DOMAIN[r as keyof typeof STEP_DOMAIN].tp])),
-    strategyRangeSlSteps: Object.fromEntries(ranges.map(r => [r, STEP_DOMAIN[r as keyof typeof STEP_DOMAIN].sl])),
-    strategyTrailBaseSteps: TRAIL_BASE_DOMAIN, strategyTrailStartSteps: TRAIL_START_DOMAIN, strategyTrailRatios: ratios.length ? ratios : TRAIL_RATIO_DOMAIN,
-    strategyExitModes: ['fixed', 'bracket-trail-fixed', 'bracket-trail-dynamic'],
+    strategyRangeTpSteps: Object.fromEntries(ranges.map(r => [r, tpSteps?.[r] ?? STEP_DOMAIN[r as keyof typeof STEP_DOMAIN].tp])),
+    strategyRangeSlSteps: Object.fromEntries(ranges.map(r => [r, slSteps?.[r] ?? STEP_DOMAIN[r as keyof typeof STEP_DOMAIN].sl])),
+    strategyTrailBaseSteps: arg('--trail-base') ? list('--trail-base', '').map(Number) : TRAIL_BASE_DOMAIN,
+    strategyTrailStartSteps: arg('--trail-start') ? list('--trail-start', '').map(Number) : TRAIL_START_DOMAIN,
+    strategyTrailRatios: ratios.length ? ratios : TRAIL_RATIO_DOMAIN,
+    strategyExitModes: arg('--modes') ? list('--modes', '') : ['fixed', 'bracket-trail-fixed', 'bracket-trail-dynamic'],
     // The sweep explores the widest stops the setting allows (4 x the target); read it at the system default of 2.5 afterwards.
     strategyMaxSlTpRatio: Number(arg('--max-sl-tp', '4')),
   }
