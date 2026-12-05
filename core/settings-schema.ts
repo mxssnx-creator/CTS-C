@@ -47,7 +47,10 @@ export const DEFAULTS: Record<string, unknown> = {
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
   variantBlockEnabled: true, variantDcaEnabled: true, axisPrevEnabled: true,
-  axisPrevious: 8, axisLast: 3, axisOutcome: "any",axisReferenceStage:'same-stage',
+  // Axis follows a reference lane with a good record (previous 8 closes at the stage PF) while it is still winning (last 3 sum positive):
+  // in two independent 21-day walk-forwards (8 and 4 symbols) that scored PF 0.72 and 0.70 against the Normal lane's 0.56 and 0.64,
+  // the "negative" half (buy the dip of a good lane) 0.38 and "any" 0.51. Small samples (650 and 736 Axis closes): `docs/step-geometry.md`.
+  axisPrevious: 8, axisLast: 3, axisOutcome: "positive",axisReferenceStage:'same-stage',
   blockBehavior: "pyramid", blockSize: 3, blockPauseRounds: 1, blockMaxMultiplier: 3,
   ...AUTO_PF_DEFAULTS, microTradeStream: false,
   strategyPriceDistancesEnabled: false, strategyStopDistancePcts: STOP_DISTANCE_PCTS, strategyTrailDistancePcts: TRAIL_DISTANCE_PCTS,

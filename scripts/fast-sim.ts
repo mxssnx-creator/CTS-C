@@ -7,8 +7,10 @@
  *   node --import tsx scripts/fast-sim.ts --data /home/user/sim/mainnet-8d --symbols 8 --prehist-hours 24 --sim-hours 24
  *   options: --windows N (walk forward over N consecutive windows, oldest first)  --preset file.json (flat settings)
  *            --set key=<json> (repeatable, wins over the preset)  --out report.json  --top N  --min-closes N
+ *            --dump-ndjson file [--dump-stage base] [--dump-coord normal]  one tab-separated line per close of that stage (and coordination):
+ *            geometry id, symbol, direction, coordination, opened, closed, net return %, reason. For offline checks of gates the engine does not have.
  */
-import {readFileSync} from 'node:fs'
+import {appendFileSync, readFileSync, writeFileSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
 import {TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG} from '../core/engine'
@@ -62,6 +64,9 @@ async function main() {
   const windows = Math.max(1, Math.floor(num('--windows', 1))), endOffset = Math.round(num('--end-offset-hours', 0) * 60)
   const chunk = Math.max(1, Math.floor(num('--chunk', 30))), minCloses = num('--min-closes', 20), top = Math.floor(num('--top', 8))
   const dumpStages = new Set((arg('--dump-stages', '') ?? '').split(',').map(v => v.trim()).filter(Boolean)), dumped: unknown[] = []
+  const ndjsonFile = arg('--dump-ndjson'), ndjsonStage = arg('--dump-stage', 'base'), ndjsonCoord = arg('--dump-coord'), ndjson: string[] = []
+  if (ndjsonFile) writeFileSync(resolve(ndjsonFile), '')
+  const flushNdjson = () => { if (ndjsonFile && ndjson.length) { appendFileSync(resolve(ndjsonFile), ndjson.join('\n') + '\n'); ndjson.length = 0 } }
   const requested = arg('--symbols', '8')!
   const available = (await import('node:fs')).readdirSync(dir).filter(f => f.endsWith('.json') && f !== 'manifest.json').map(f => f.replace(/\.json$/, ''))
   const symbols = /^\d+$/.test(requested)
@@ -113,6 +118,10 @@ async function main() {
           counters.closed++
           const t = e.trade, cfg = configs.get(baseId(t.configId)) ?? (engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined, fam = familyOf(cfg), range = cfg?.range ?? '?'
           if (t.stage === 'live') win.trades.push(t) // only Live closes are replayed afterwards; everything else is accumulated, so a day of Base closes is not kept in memory
+          if (ndjsonFile && t.stage === ndjsonStage && (!ndjsonCoord || t.coordination === ndjsonCoord)) {
+            ndjson.push([baseId(t.configId), t.symbol, t.direction, t.coordination, t.openedAt, t.closedAt, t.netReturnPct.toFixed(5), t.reason].join('\t'))
+            if (ndjson.length >= 20000) flushNdjson()
+          }
           if (dumpStages.has(t.stage)) dumped.push({id: t.id, stage: t.stage, coordination: t.coordination, symbol: t.symbol, direction: t.direction, configId: t.configId, openedAt: t.openedAt, closedAt: t.closedAt, entry: t.entryPrice, exit: t.exitPrice, reason: t.reason, netReturnPct: t.netReturnPct, fills: t.fills.length})
           bucket(all.stage, t.stage).add(t); bucket(win.stage, t.stage).add(t)
           bucket(all.stageCoord, `${t.stage}/${t.coordination}`).add(t)
@@ -209,6 +218,7 @@ async function main() {
   report.summary = {symbols, configsPerSymbol: catalogCount, simCandles: totalSimCandles, prehistMs, simMs, candlesPerSecond: totalSimCandles / simSeconds, chunkP50Ms: pct(chunkMs, .5), chunkP95Ms: pct(chunkMs, .95), peakHeapMB: peakHeap / 1e6, failedInvariants: failed}
   report.tables = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, Object.fromEntries([...m].map(([key, a]) => [key, a.row()]))]))
   report.invariants = Object.fromEntries(checks)
+  flushNdjson()
   const out = arg('--out'); if (out) await writeFile(resolve(out), JSON.stringify(report, null, 1))
   if (out && dumped.length) await writeFile(resolve(out).replace(/\.json$/, '') + '.trades.json', JSON.stringify(dumped))
   if (failed) { console.error(`\n${failed} invariant(s) failed`); process.exitCode = 1 }

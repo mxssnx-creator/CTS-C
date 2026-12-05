@@ -1,0 +1,75 @@
+/**
+ * Simulation versus exchange for the positions a running x02 (or x01) runtime has closed: the qualified-owned-position pairs of the
+ * runtime's execution comparison, grouped by range, so the cost model of the tight ranges can be checked against real fills.
+ *
+ *   node scripts/x02-diffs.mjs            # reads the snapshot of the runtime on PORT (default 3001), password from .env.local
+ *   node scripts/x02-diffs.mjs --json     # the same as JSON
+ *
+ * Per group: matched pairs, mean simulated and exchange return per position (percent of notional), their difference in percentage
+ * points (negative = the exchange did worse than the simulation), the real fee against the modeled cost, the signed entry slippage
+ * in basis points (positive = filled worse than the simulated entry) and the quantity ratio. Nothing is printed about the account.
+ */
+import { existsSync } from 'node:fs'
+import { loadEnvFile } from 'node:process'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createRequester } from './run-x02.mjs'
+
+const RANGES = ['Micro', 'Minimal', 'Short', 'Normal', 'Long', 'Wide', 'Low-Range']
+/** v5_<type>_<range>_tp<N>_sl<M>_<mode>_<hash> -> { range, tp, sl, mode }; anything else is "other". */
+export function configGroup(configId) {
+  const match = /^v\d+_.+?_(Micro|Minimal|Short|Normal|Long|Wide|Low-Range)_tp(\d+)_sl(\d+)_(fx|tf-[^_]+|td-[^_]+)(?:_|$)/.exec(String(configId ?? ''))
+  return match ? { range: match[1], tp: Number(match[2]), sl: Number(match[3]), mode: match[4].slice(0, 2) } : { range: 'other', tp: null, sl: null, mode: null }
+}
+
+const mean = values => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
+function profitFactor(returns) {
+  let profit = 0, loss = 0
+  for (const value of returns) value > 0 ? profit += value : loss -= value
+  return loss > 0 ? profit / loss : profit > 0 ? Infinity : null
+}
+function summarize(rows) {
+  const sim = rows.map(row => row.simulatedReturnPct), live = rows.map(row => row.exchangeReturnPct)
+  return {
+    matched: rows.length,
+    simulatedMeanPct: mean(sim), exchangeMeanPct: mean(live), meanDeltaPp: mean(rows.map(row => row.deltaPp)),
+    simulatedPF: profitFactor(sim), exchangePF: profitFactor(live),
+    meanFeeDeltaPp: mean(rows.map(row => row.feeDeltaPp).filter(Number.isFinite)),
+    meanEntrySlippageBps: mean(rows.map(row => row.entrySlippageBps).filter(Number.isFinite)),
+    meanQuantityRatio: mean(rows.map(row => row.quantityRatio).filter(Number.isFinite)),
+  }
+}
+/** Matched rows of an execution comparison, grouped by range (and the total). */
+export function summarizeComparison(comparison) {
+  const matched = (comparison?.rows ?? []).filter(row => row.status === 'matched' && Number.isFinite(row.deltaPp))
+  /** @type {Record<string, ReturnType<typeof summarize>>} */
+  const groups = {}
+  for (const range of [...RANGES, 'other']) {
+    const rows = matched.filter(row => configGroup(row.configId).range === range)
+    if (rows.length) groups[range] = summarize(rows)
+  }
+  return { total: summarize(matched), byRange: groups, open: comparison?.open ?? 0, awaitingSimulation: comparison?.awaitingSimulation ?? 0, incomplete: comparison?.incomplete ?? 0, rowsTotal: comparison?.rowsTotal ?? 0 }
+}
+
+const fixed = (value, digits = 3) => value === null || value === undefined || !Number.isFinite(value) ? '-' : value.toFixed(digits)
+export function formatSummary(summary) {
+  const lines = [`pairs ${summary.total.matched} matched, ${summary.open} open, ${summary.awaitingSimulation} awaiting simulation, ${summary.incomplete} incomplete (${summary.rowsTotal} qualified)`]
+  lines.push(['group'.padEnd(10), 'n'.padStart(5), 'sim %'.padStart(8), 'live %'.padStart(8), 'delta pp'.padStart(9), 'simPF'.padStart(7), 'livePF'.padStart(7), 'fee pp'.padStart(8), 'slip bps'.padStart(9), 'qty'.padStart(6)].join(' '))
+  for (const [name, g] of [['all', summary.total], ...Object.entries(summary.byRange)]) {
+    lines.push([name.padEnd(10), String(g.matched).padStart(5), fixed(g.simulatedMeanPct).padStart(8), fixed(g.exchangeMeanPct).padStart(8), fixed(g.meanDeltaPp).padStart(9),
+      fixed(g.simulatedPF, 2).padStart(7), fixed(g.exchangePF, 2).padStart(7), fixed(g.meanFeeDeltaPp).padStart(8), fixed(g.meanEntrySlippageBps, 2).padStart(9), fixed(g.meanQuantityRatio, 2).padStart(6)].join(' '))
+  }
+  return lines.join('\n')
+}
+
+async function main() {
+  for (const file of ['.env.local', '.env']) if (existsSync(file)) loadEnvFile(file)
+  if (!process.env.CTS_ADMIN_PASSWORD) throw new Error('CTS_ADMIN_PASSWORD is required (.env.local)')
+  const origin = `http://127.0.0.1:${Number(process.env.PORT || '3001')}`
+  const { request, authenticate } = createRequester(origin, process.env.CTS_ADMIN_PASSWORD)
+  await authenticate()
+  const { result } = await request('/api/terminal')
+  const summary = summarizeComparison(result.execution?.comparison)
+  console.log(process.argv.includes('--json') ? JSON.stringify(summary, null, 1) : formatSummary(summary))
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch(error => { console.error(error.message); process.exitCode = 1 })

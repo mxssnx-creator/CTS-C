@@ -64,7 +64,31 @@ changed unit or cost gives a new id. The earlier ids start with `v4_`; both can 
 ## Size of the grid
 
 Per indication type, full domain at the default limit of 2.5: Micro 2,031, Minimal 8,920, Short 16,643 configurations (27,594). The
-default selection is a balanced subset (about 120 configurations per type); choose any subset of each grid in the settings.
+default selection is a lean subset (83 configurations per source, see the next section); choose any subset of each grid in the settings.
+
+## Default selection
+
+New connections run the selection of `core/default-selection.ts`, chosen from the measurements in `docs/cross-project-review.md`:
+
+| | Default | Why |
+|---|---|---|
+| Ranges | Micro, Minimal, Short | the high-frequency ranges; Low-Range, Normal, Long and Wide stay selectable |
+| Types | Tactic, Inverse, Signals | the classic crossover types scored lowest at the tight ranges (Micro 0.44 - 0.49) |
+| Tactic sources | `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25` | the fades of an exhausted move scored best |
+| Inverse source | `inverse-failed-break-20` | frequent, Micro 0.59 / Minimal 0.65 / Short 0.72 |
+| Signals source | `sig-rsi-reversal-s` | frequent, 0.63 / 0.66 / 0.65 |
+| Steps | Micro TP 2, 3, 4, 6 / SL 2, 4, 8; Minimal 5, 7, 10 / 3, 6, 10; Short 8, 11, 14 / 4, 8, 12 | inside the stop limit 2.5 |
+| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | trailing base 4, start 2, ratio 0.5 |
+| Exec windows | a **negative last close** at every stage | Real stage PF 0.69 against 0.51 after a positive one |
+
+That is 498 configurations per symbol: 83 per source (29 fixed, 27 trailing fixed, 27 trailing dynamic; Micro 174, Minimal 162,
+Short 162 in total). The fixed exit alone is 174, which is what the x01 live preset runs, because trailing scored the same as the fixed
+exit in every measurement and triples the work of the engine.
+
+The lean selection belongs to the step geometry. The cost-ratio geometry (`strategyGeometry: "cost-ratio"`, or any settings that name
+`strategyTpSteps` or `strategySlRatios`) keeps the selection it was written with (all ranges but Low-Range, the four classic types), so
+research fixtures and library callers do not change. A saved Exec window that names no last outcome keeps its original meaning (a
+positive last close); only the windows of a new connection ask for a negative one.
 
 ## Settings
 

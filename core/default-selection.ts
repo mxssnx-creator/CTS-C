@@ -2,8 +2,9 @@
  * Default selection of a new runtime: the tight ranges and the sources that scored best on them.
  *
  * Every tight configuration pays the same round-trip cost, so the default is the part of the catalog with the best measured
- * profit factor before any stage gating (21 days of mainnet one-minute candles, pooled over every Micro, Minimal and Short geometry
- * inside the SL/TP cap; the tables are in `docs/cross-project-review.md` and `docs/step-geometry.md`):
+ * profit factor before any stage gating (21 days of mainnet one-minute candles, pooled over the Micro, Minimal and Short geometries
+ * inside the SL/TP cap). The `mc-*` rows come from the four-symbol `scripts/source-screen.ts`, the others from the twelve-symbol
+ * `scripts/geometry-sweep.ts`; the tables are in `docs/cross-project-review.md`:
  *
  *   mc-spike-2.5          CTS-A-O spike fade        Micro 0.51  Minimal 0.78  Short 0.96   (rare: about 1.4 entries per symbol and day)
  *   mc-exh-4-5            CTS-A-O exhaustion fade   Micro 0.60  Minimal 0.67  Short 0.77   (rare)
