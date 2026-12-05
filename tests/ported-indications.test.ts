@@ -15,7 +15,7 @@ test('ported entry events equal original AO Follow onsets on every closed candle
  }
 });
 test('Tactic and Inverse catalog expansion preserves own source identities, timeframe gates, and saved controls',()=>{
- const cfg={...DEFAULTS,strategyIndicationTypes:['Tactic','Inverse'],strategyIndicationSources:['inverse-known-ema-9-21','tactic-dca-sweep-20-percent-0.5-2-0.25'],strategySignalTimeframes:[1,5,15,30],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed']};
+ const cfg={...DEFAULTS,strategyGeometry:'cost-ratio',strategyIndicationTypes:['Tactic','Inverse'],strategyIndicationSources:['inverse-known-ema-9-21','tactic-dca-sweep-20-percent-0.5-2-0.25'],strategySignalTimeframes:[1,5,15,30],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed']};
  const v=validateConfiguration(cfg);assert.deepEqual(hydrate(Object.fromEntries(Object.entries(v).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):String(v)]))),v);
  const configs=generateStrategyCatalog('test',v);assert.equal(configs.length,7);assert.equal(configurationCount(v),7);assert.equal(new Set(configs.map(c=>c.id)).size,7);assert.ok(configs.every(c=>c.indicationSourceId));assert.ok(configs.filter(c=>c.type==='Inverse').every(c=>c.signalTimeframeMinutes!==30));
 });
@@ -23,7 +23,7 @@ test('Tactic and Inverse catalog expansion preserves own source identities, time
 test("Low-Range ports each source and supported timeframe into its own Low-Range Set", () => {
  const ids = ["low-range-6-edge-turn-standalone", "low-range-6-breakout-activity"]
  const settings = validateConfiguration({
-  ...DEFAULTS, strategyIndicationTypes: ["Low-Range"], strategyLowRangeSources: ids,
+  ...DEFAULTS, strategyGeometry: "cost-ratio", strategyIndicationTypes: ["Low-Range"], strategyLowRangeSources: ids,
   strategyEnabledRanges: ["Micro", "Low-Range"], strategySignalTimeframes: [1, 5, 15, 30],
   strategyTpSteps: [2, 6, 8], strategySlRatios: [1], strategyExitModes: ["trailing", "trailing-fixed"],
  })
@@ -50,7 +50,7 @@ test("standard lookbacks and research ports produce distinct Sets with exact tim
   const sources = RESEARCH_TACTIC_SOURCES.map(source=>source.id)
   const lowRange = EXTRA_LOW_RANGE_SOURCES.map(source=>source.id)
   assert.equal(lowRange.length,54)
-  const settings = validateConfiguration({...DEFAULTS,strategyEnabledRanges:["Micro","Low-Range"],
+  const settings = validateConfiguration({...DEFAULTS,strategyGeometry:"cost-ratio",strategyEnabledRanges:["Micro","Low-Range"],
     strategyIndicationTypes:["RSI_Band","MA_Cross","Tactic","Low-Range"],strategySignalTimeframes:[1,60],
     strategyCoreSignalPeriods:[0,5,8,14,20],strategyIndicationSources:sources,strategyLowRangeSources:lowRange,
     strategyTpSteps:[2],strategySlRatios:[.2],strategyExitModes:["fixed","trailing-fixed"]})
@@ -85,7 +85,7 @@ test("Wilder RSI reclaim and momentum trigger differently and SAR acceleration k
   assert.equal(entryOnsets(output[ids[1]])[9],1)
   assert.notDeepEqual(output[ids[2]],output[ids[3]])
   assert.ok(output[ids[3]].includes(1)&&output[ids[3]].includes(-1))
-  const settings = validateConfiguration({...DEFAULTS,strategyEnabledRanges:["Micro"],strategyTpSteps:[3],
+  const settings = validateConfiguration({...DEFAULTS,strategyGeometry:"cost-ratio",strategyEnabledRanges:["Micro"],strategyTpSteps:[3],
     strategyIndicationTypes:["Tactic"],strategyIndicationSources:THIN_OSCILLATOR_SOURCE_IDS,
     strategyPriceDistancesEnabled:true,strategyStopDistancePcts:[.1,.15],strategyTrailDistancePcts:[.05,.1,.15],
     strategyExitModes:["fixed","trailing-fixed"]})

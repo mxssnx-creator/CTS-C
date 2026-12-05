@@ -589,3 +589,36 @@ test('explicit observed-study symbols survive native startup and invalid scopes 
   }
  })
 })
+
+test('startup ranks the universe by 24-hour volatility, drops squeezes and tokenized stocks, and falls back to the exchange order',async()=>{
+ await isolated(async runtime=>{
+  const priorKey=process.env.BINGX_X02_KEY,priorSecret=process.env.BINGX_X02_SECRET;
+  process.env.BINGX_X02_KEY='offline-fixture';process.env.BINGX_X02_SECRET='offline-fixture';
+  try {
+   const internal=runtime as any
+   const stats:Record<string,[number,number]>={'BTC-USDT':[2,9e9],'ETH-USDT':[3,5e9],'SOL-USDT':[5,1e9],'XRP-USDT':[4,2e8],'AAA-USDT':[30,4e6],'BBB-USDT':[18,2e6],'CCC-USDT':[90,8e7],'NCSKNVDA2USD-USDT':[22,3e7]}
+   const symbols=Object.keys(stats);let tickerCalls=0,tickerDown=false
+   const client={balance:async()=>({equity:1000,available:1000}),contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async()=>({maker:.0002,taker:.0005}),
+    tickers24h:async()=>{tickerCalls++;if(tickerDown)throw new Error('ticker unavailable');return symbols.map(symbol=>({symbol,lastPrice:100,lowPrice:100,highPrice:100*(1+stats[symbol][0]/100),quoteVolume:stats[symbol][1]}))}};
+   internal.createClient=()=>client;internal.client=client;
+   runtime.control.running=false;runtime.control.exchangeExecution=false;runtime.control.symbolCount=3;
+   runtime.engine.updateSettings({catalog:{...runtime.engine.settings.catalog,microTradeStream:false}});
+   await runtime.start();
+   assert.deepEqual(runtime.engine.settings.symbols,['AAA-USDT','BBB-USDT','SOL-USDT'],'most volatile liquid symbols; the 90 % squeeze and the tokenized stock are never ranked');
+   runtime.stop();
+   tickerDown=true;await runtime.start();
+   assert.deepEqual(runtime.engine.settings.symbols,['BTC-USDT','ETH-USDT','SOL-USDT'],'a failed ticker read keeps the exchange order');
+   runtime.stop();
+   tickerDown=false;tickerCalls=0;runtime.saveFlatSettings({symbolSelection:'exchange'});
+   assert.equal(runtime.control.symbolSelection,'exchange');
+   await runtime.start();
+   assert.equal(tickerCalls,0,'the exchange order needs no ticker read');
+   assert.deepEqual(runtime.engine.settings.symbols,['BTC-USDT','ETH-USDT','SOL-USDT']);
+   runtime.stop();
+   assert.throws(()=>runtime.saveFlatSettings({symbolSelection:'random'}),/symbolSelection|volatility/i);
+  }finally{
+   if(priorKey===undefined)delete process.env.BINGX_X02_KEY;else process.env.BINGX_X02_KEY=priorKey;
+   if(priorSecret===undefined)delete process.env.BINGX_X02_SECRET;else process.env.BINGX_X02_SECRET=priorSecret;
+  }
+ })
+})

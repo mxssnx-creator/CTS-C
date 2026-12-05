@@ -31,7 +31,8 @@ test('TP, SL, trail and hold factors have explicit independent economics and rej
  const base=generateStrategyCatalog('x',catalog)[0],changed=generateStrategyCatalog('x',{...catalog,strategyTpFactor:2,strategySlFactor:.5,strategyTrailRatio:.4,holdTimeFactor:2})[0]
  assert.equal(changed.takeprofit,base.takeprofit*2);assert.equal(changed.stoploss,base.stoploss);assert.ok(Math.abs(changed.trailDistancePct!-base.trailDistancePct!*.4)<1e-12)
  assert.equal(changed.maxHoldMinutes,base.maxHoldMinutes!*2);assert.notEqual(changed.id,base.id)
- assert.throws(()=>generateStrategyCatalog('x',{strategyTpFactor:10,strategySlFactor:10}),/distances/)
+ assert.throws(()=>generateStrategyCatalog('x',{strategyGeometry:'cost-ratio',strategyTpFactor:10,strategySlFactor:10}),/distances/)
+ assert.throws(()=>generateStrategyCatalog('x',{strategyTpFactor:2}),/step lists/,'static steps take no TP factor')
 })
 
 test('per-symbol exchange fees affect only their own economics and retired fee cohorts cannot stay current',()=>{

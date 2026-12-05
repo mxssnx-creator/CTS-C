@@ -1,6 +1,7 @@
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
-import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, validateEngineSettings,validateObservedCandles } from './engine'
+import { getHeapStatistics } from 'node:v8'
+import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
 import { connectionClient, connectionCredentials,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
 import { planExecutionIntents } from './runtime-policy'
@@ -8,27 +9,36 @@ import { closedHistory, planHistory, validateHistory, type HistoryPlan } from '.
 import { DEFAULT_WARMUP_CANDLES } from './history-policy.mjs'
 import { DemoExecutor } from './executor'
 import { getStore,type StateStore } from './store'
-import type { Candle, EngineSettings, EngineEvent } from './types'
-import {flatEngineSettings,validateConfiguration} from './settings-schema'
-import { DEFAULT_STEP_AUTO } from './step-evidence'
-import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from './relate'
-import { AUTO_PF_DEFAULTS } from './auto-pf'
-import { EXEC_PROFILES, withDefaultExecProfile } from './exec-profile'
+import { type Candle, type EngineSettings, type EngineEvent } from './types'
+import { flatEngineSettings } from './settings-schema'
+import { applyFlatSettings } from './flat-settings'
+import { UNIVERSE_DEFAULTS, UNIVERSE_SELECTIONS, rankByVolatility, type UniverseSelection } from './universe'
+import { withDefaultExecProfile } from './exec-profile'
 
-interface Control { running: boolean; exchangeExecution: boolean; warmed: string[]; symbolCount: number; historyCandles:number; lastTick: number | null; lastError: string | null;feeReadFailures:string[];feeCheckedAt:number|null }
+interface Control { running: boolean; exchangeExecution: boolean; warmed: string[]; symbolCount: number; historyCandles:number;symbolSelection?:UniverseSelection;symbolMinQuoteVolume?:number; lastTick: number | null; lastError: string | null;feeReadFailures:string[];feeCheckedAt:number|null }
 interface Bar { bucket: number; candle: Candle; lastObservation: number }
 interface HistoryJob {data?:Candle[];error?:string;plan?:HistoryPlan;live?:boolean;validated?:boolean;offset?:number;cursor?:number|null;readyAt?:number;batchSize?:number}
 interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:string;bar:TradeBar}[];offset:number}
-const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
+const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,symbolSelection:UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:UNIVERSE_DEFAULTS.minQuoteVolume,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
-const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true}
+// Kline reads default to the documented one-per-second pace. CTS_KLINE_INTERVAL_MS (>= 250) tightens it for mainnet, where
+// 80+ symbols need one closed-minute read each per minute: at 1.05 s only about 57 symbols per minute can stay current.
+const KLINE_INTERVAL_MS = Number.isFinite(Number(process.env.CTS_KLINE_INTERVAL_MS)) && Number(process.env.CTS_KLINE_INTERVAL_MS) >= 250 ? Number(process.env.CTS_KLINE_INTERVAL_MS) : undefined
+const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true,...(KLINE_INTERVAL_MS?{klineIntervalMs:KLINE_INTERVAL_MS}:{})}
 const TRADE_SLICE_MS = 15
 const HISTORY_QUOTE_WAIT_MS = 2_000
 const HISTORY_REQUESTS = 16
 const HISTORY_QUEUE_LIMIT = 32
-function historyBatchSize(processed:number,ms:number) {
-  return Math.max(1,Math.min(8,processed*2,Math.floor(10*processed/Math.max(1,ms))))
+/** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
+const envInt=(name:string,fallback:number,min:number,max:number)=>{const raw=process.env[name];if(raw===undefined||raw==='')return fallback;const value=Number(raw);return Number.isInteger(value)&&value>=min&&value<=max?value:fallback}
+const HISTORY_SLICE_MS=envInt('CTS_HISTORY_SLICE_MS',100,20,1000)
+const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',8,1,256)
+const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',10,1,200)
+/** Opt-in: finish one cold symbol before starting the next, and serve live catch-up first. Off keeps the round-robin default. */
+const HISTORY_SEQUENTIAL=process.env.CTS_HISTORY_SEQUENTIAL==='1'
+export function historyBatchSize(processed:number,ms:number,max=HISTORY_BATCH_MAX,targetMs=HISTORY_BATCH_TARGET_MS) {
+  return Math.max(1,Math.min(max,processed*2,Math.floor(targetMs*processed/Math.max(1,ms))))
 }
 function retainEvents(target:EngineEvent[],source:readonly EngineEvent[],limit=5000){
   if(source.length>=limit)target.length=0
@@ -61,6 +71,7 @@ export class TerminalRuntime {
   private executionTask?:Promise<void>
   private readonly executionRetryAt=new Map<string,number>()
   private quoteTask?:Promise<void>
+  private freshDiag:Record<string,number>={};private freshDiagAt=0
   private quoteResult?:Awaited<ReturnType<BingxClient["quotes"]>>
   private quoteError:Error|null=null
   private quoteGeneration=0
@@ -81,7 +92,8 @@ export class TerminalRuntime {
     const restored = this.store.loadEngineState()
     this.hydratedCheckpointToken=this.store.loadedCheckpointToken()
     if (restored) restored.settings = withDefaultExecProfile(restored.settings)
-    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,stageGateMode:"exec-branches"}))
+    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,stageGateMode:"exec-branches",catalog:structuredClone(STEP_ENGINE_CATALOG)}))
+    this.engine.setMemoryGuard(getHeapStatistics().heap_size_limit)
     this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))
     if(this.engine.settings.connectionId!==connectionId)throw new Error('Engine checkpoint belongs to another connection')
     this.control = { ...DEFAULT_CONTROL, ...this.store.get<Control>('control'), warmed: [] }
@@ -107,7 +119,7 @@ export class TerminalRuntime {
       // Hydration can take longer than a lease on a large journal. Do it unowned, then
       // verify the exact checkpoint generation after reacquiring before any mutation.
       const restored=this.store.loadEngineState()
-      if(restored){if(restored.settings.connectionId!==this.connectionId)throw new Error('Engine checkpoint belongs to another connection');restored.settings=withDefaultExecProfile(restored.settings);this.engine=TradingEngine.fromOwnedCheckpoint(restored);this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))}
+      if(restored){if(restored.settings.connectionId!==this.connectionId)throw new Error('Engine checkpoint belongs to another connection');restored.settings=withDefaultExecProfile(restored.settings);this.engine=TradingEngine.fromOwnedCheckpoint(restored);this.engine.setMemoryGuard(getHeapStatistics().heap_size_limit);this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))}
       this.hydratedCheckpointToken=this.store.loadedCheckpointToken()
     }
     if(!acquired)throw new Error('Checkpoint changed repeatedly before execution ownership')
@@ -186,7 +198,13 @@ export class TerminalRuntime {
     const priority=['BTC-USDT','ETH-USDT','SOL-USDT','XRP-USDT','BCH-USDT','DOGE-USDT']
     const supported=new Set(contracts.map(c=>c.symbol))
     if(requested?.some(symbol=>!supported.has(symbol)||!available.has(symbol)))throw new Error('Explicit symbols require current contract metadata and quotes for every symbol')
-    const symbols=requested??[...new Set([...priority,...contracts.map(c=>c.symbol)])].filter(s=>supported.has(s)&&available.has(s)).slice(0,this.control.symbolCount)
+    const exchangeOrder=[...new Set([...priority,...contracts.map(c=>c.symbol)])].filter(s=>supported.has(s)&&available.has(s))
+    // Tight ranges earn their cost back on volatile symbols (see core/universe.ts); the exchange order stays the fallback.
+    let ranked:string[]|undefined
+    if(!requested&&(this.control.symbolSelection??UNIVERSE_DEFAULTS.selection)==='volatility'){
+      try{ranked=rankByVolatility(await this.client.tickers24h(),exchangeOrder,{count:this.control.symbolCount,minQuoteVolume:this.control.symbolMinQuoteVolume??UNIVERSE_DEFAULTS.minQuoteVolume})}catch{ranked=undefined}
+    }
+    const symbols=requested??(ranked?.length?ranked:exchangeOrder).slice(0,this.control.symbolCount)
     if(!symbols.length)throw new Error('No tradable contracts returned for this connection')
     this.ensureLease()
     const settings=this.engine.settings
@@ -376,10 +394,12 @@ export class TerminalRuntime {
         if (!job.data) return false
         job.readyAt ??= now
         return !job.live || now-job.readyAt>=HISTORY_QUOTE_WAIT_MS || this.verifiedQuote(symbol,job.plan?.cutoff)
-      }).slice(0,overlapOnly?3:8)
+      }).sort((a,b)=>HISTORY_SEQUENTIAL?Number(b[1].live===true)-Number(a[1].live===true):0).slice(0,overlapOnly?3:8)
       const batchBegan=performance.now()
+      // The longer slice applies only while no exchange lot is open; with exposure the slice stays at the 100 ms default.
+      const slice=HISTORY_SLICE_MS>100&&this.executor.lots().some(lot=>lot.quantity>1e-10)?100:HISTORY_SLICE_MS
       for(const [symbol,job] of warmed){
-        if(performance.now()-batchBegan>=100)break
+        if(performance.now()-batchBegan>=slice)break
         this.ensureLease()
         try {
           if(job.error)throw new Error(job.error)
@@ -396,11 +416,16 @@ export class TerminalRuntime {
               job.offset=0;job.validated=true
             }
             if(this.engine.lastProcessedAt(symbol)!==job.cursor)throw new Error('History cursor changed during a partial recovery')
-            const end=Math.min(job.data.length,(job.offset??0)+128)
-            while((job.offset??0)<end&&performance.now()-batchBegan<100){
+            const end=Math.min(job.data.length,(job.offset??0)+(HISTORY_SEQUENTIAL?1_000_000:128))
+            while((job.offset??0)<end&&performance.now()-batchBegan<slice){
               this.ensureLease()
               const offset=job.offset??0, chunk=job.data.slice(offset,Math.min(end,offset+(job.batchSize??1)))
-              const fresh=job.live===true&&job.data.length===1&&job.plan?.cutoff===Math.floor(Date.now()/60000)*60000&&this.verifiedQuote(symbol,job.plan.cutoff)
+              const fresh:boolean=job.live===true&&job.data.length===1&&job.plan?.cutoff===Math.floor(Date.now()/60000)*60000&&this.verifiedQuote(symbol,job.plan.cutoff)
+              if(job.live!==undefined&&process.env.CTS_DIAG_FRESH){
+                const why=fresh?'fresh':job.live!==true?'notLive':job.data.length!==1?'multi':job.plan?.cutoff!==Math.floor(Date.now()/60000)*60000?'cutoffStale':'noQuote'
+                this.freshDiag[why]=(this.freshDiag[why]??0)+1
+                if(Date.now()-this.freshDiagAt>60000){this.freshDiagAt=Date.now();process.stderr.write(JSON.stringify({freshDiag:this.freshDiag,at:new Date().toISOString()})+'\n')}
+              }
               const began=performance.now()
               retainEvents(events,this.engine.processCandles(symbol,chunk,{allowExecution:fresh&&this.control.exchangeExecution,eventLimit:fresh?5000:0}))
               job.batchSize=historyBatchSize(chunk.length,performance.now()-began)
@@ -409,7 +434,7 @@ export class TerminalRuntime {
             if((job.offset??0)>=job.data.length){
               this.warmJobs.delete(symbol)
               if((!job.plan||job.plan.cutoff>=Math.floor(Date.now()/60_000)*60_000)&&!this.control.warmed.includes(symbol))this.control.warmed.push(symbol)
-            }else{this.warmJobs.delete(symbol);this.warmJobs.set(symbol,job)}
+            }else if(!HISTORY_SEQUENTIAL){this.warmJobs.delete(symbol);this.warmJobs.set(symbol,job)}
           }
         } catch(error) {this.warmJobs.delete(symbol);this.control.lastError=`${symbol}: ${error instanceof Error?error.message:'History unavailable'}`;this.warmRetryAt.set(symbol,Date.now()+30000)}
       }
@@ -468,93 +493,15 @@ export class TerminalRuntime {
   }
   saveFlatSettings(input:Record<string,unknown>) {
     this.ensureLease()
-    input=validateConfiguration(input,{partial:true})
-    validateConfiguration({...flatEngineSettings(this.engine.settings,this.control),...input})
-    const current=this.engine.settings, next=structuredClone(current)
-    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyIndicationTypes','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','makerFeePct','takerFeePct','slippagePctOfFees']
-    const gateMap:Record<string,['stageLastN'|'stageMinPF','base'|'main'|'real']>={prevPosWindow:['stageLastN','base'],mainEvalPosCount:['stageLastN','main'],realEvalPosCount:['stageLastN','real'],baseProfitFactor:['stageMinPF','base'],mainProfitFactor:['stageMinPF','main'],realProfitFactor:['stageMinPF','real']}
-    const autoFields = {
-      blockAutoEnabled: ["block", "enabled"], blockAutoLastN: ["block", "lastN"],
-      blockAutoMinSamples: ["block", "minSamples"], blockAutoMinPF: ["block", "minPF"],
-      dcaAutoEnabled: ["dca", "enabled"], dcaAutoLastN: ["dca", "lastN"],
-      dcaAutoMinSamples: ["dca", "minSamples"], dcaAutoMinPF: ["dca", "minPF"],
-    } as const
-    const relateFields = {
-      relateEnabled: "enabled", relateSteps: "steps", relateRatio: "ratio", relateLastN: "lastN",
-      relateMinTrades: "minTrades", relateMinPF: "minPF", relateMaxMultiplier: "maxMultiplier", relateMaxSlRatio: "maxSlRatio",
-    } as const
-    for(const [key,value] of Object.entries(input)) {
-      if(key==='stageBlocks'){next.stageBlocks=structuredClone(value) as EngineSettings['stageBlocks'];continue}
-      if(key==='stageGateMode'){next.stageGateMode=value as EngineSettings['stageGateMode'];continue}
-      if(key==='execMinPF'){next.execMinPF=Number(value);continue}
-      if(key==='stageWindowScope'){next.stageWindowScope=value as EngineSettings['stageWindowScope'];continue}
-      if(key==='microStageWindowScope'){next.microStageWindowScope=value as EngineSettings['microStageWindowScope'];continue}
-      if(key==='liveEntryMode'){next.liveEntryMode=value as EngineSettings['liveEntryMode'];continue}
-      if(key==='strategyExecSingleEntry'||EXEC_PROFILES.some(profile=>profile.setting===key)||catalogKeys.includes(key)){next.catalog[key]=value;continue}
-      if(gateMap[key]){const[group,stage]=gateMap[key];next[group][stage]=Number(value);continue}
-      if(key==='historyCandles')continue
-      if(key==='symbolCount'){if(!Number.isInteger(value)||Number(value)<1||Number(value)>500)throw new Error('Symbol count must be1..500');continue}
-      const ratios:Record<string,'normal'|'axis'|'block'|'dca'|'relate'>={normalVolumeRatio:'normal',axisVolumeRatio:'axis',blockVolumeFactor:'block',dcaVolumeRatio:'dca',relateVolumeRatio:'relate'}
-      if(ratios[key]){next.volumeRatios! [ratios[key]]=Number(value);continue}
-      if(key==='volumeFactor'||key==='baseNotional'||key==='maxOrderNotional'){next[key]=Number(value);continue}
-      if(key==='variantBlockEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.block.enabled=value;continue}
-      if(key==='variantDcaEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.dca.enabled=value;continue}
-      if(key==='axisPrevEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.axis.enabled=value;continue}
-      if(key==='blockVolumeRatio'){next.coordinations.block.ratio=Number(value);continue}
-      if(key==='axisPrevious'){next.coordinations.axis.previous=Number(value);continue}
-      if(key==='axisLast'){next.coordinations.axis.last=Number(value);continue}
-      if(key==='axisOutcome'){next.coordinations.axis.outcome=value as EngineSettings['coordinations']['axis']['outcome'];continue}
-      if(key==='axisReferenceStage'){next.coordinations.axis.reference=value as 'base'|'same-stage';continue}
-      if(key==='blockBehavior'){next.coordinations.block.behavior=value as 'pyramid'|'rounds';continue}
-      if(key==='blockSize'){next.coordinations.block.size=Number(value);continue}
-      if(key==='blockPauseRounds'){next.coordinations.block.pauseRounds=Number(value);continue}
-      if(key==='blockMaxMultiplier'){next.coordinations.block.maxMultiplier=Number(value);continue}
-      if(key==='blockSteps'){next.coordinations.block.steps=Number(value);continue}
-      if(key==='blockMode'){next.coordinations.block.mode=value as EngineSettings['coordinations']['block']['mode'];continue}
-      if(key==='dcaSteps'){next.coordinations.dca.steps=Number(value);continue}
-      if(key==='dcaDistancePct'){next.coordinations.dca.distancePct=Number(value);continue}
-      if(key==='dcaMultiplier'){next.coordinations.dca.multiplier=Number(value);continue}
-      if (Object.hasOwn(autoFields, key)) {
-        const [coordination, field] = autoFields[key as keyof typeof autoFields]
-        const policy = next.coordinations[coordination].auto ??= { ...DEFAULT_STEP_AUTO }
-        if (field === "enabled") policy.enabled = value === true
-        else policy[field] = Number(value)
-        continue
-      }
-      if (key === "relateStepMode") {
-        if (value !== "loss" && value !== "wins") throw new Error("Relate step mode must be loss or wins")
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        policy.stepMode = value
-        continue
-      }
-      if (key.startsWith("relateAuto")) {
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        const auto = policy.auto ??= { ...DEFAULT_RELATE_AUTO }
-        if (key === "relateAutoEnabled" || key === "relateAutoInherit") {
-          if (typeof value !== "boolean") throw new Error("Boolean required")
-          auto[key === "relateAutoEnabled" ? "enabled" : "inherit"] = value
-        } else {
-          const field = ({ relateAutoLastN: "lastN", relateAutoMinSamples: "minSamples", relateAutoMinPF: "minPF", relateAutoConfidence: "confidence" } as const)[key as "relateAutoLastN"]
-          if (!field) throw new Error(`Unknown setting ${key}`)
-          auto[field] = Number(value)
-        }
-        continue
-      }
-      if (Object.hasOwn(relateFields, key)) {
-        const field = relateFields[key as keyof typeof relateFields]
-        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
-        if (field === "enabled") policy.enabled = value === true
-        else policy[field] = Number(value)
-        continue
-      }
-      throw new Error(`Unknown setting ${key}`)
-    }
-    if (input.autoPfEnabled === true && current.catalog.autoPfEnabled !== true && next.catalog.autoPfMode === undefined) next.catalog.autoPfMode = AUTO_PF_DEFAULTS.autoPfMode
-    validateEngineSettings(next)
+    const applied=applyFlatSettings(this.engine.settings,input,this.control)
+    input=applied.input
+    const next=applied.settings
     // A settings change may disable entry lanes; their open positions retain immutable exits.
     this.engine.updateSettings(next)
     if(input.symbolCount!==undefined)this.control.symbolCount=Number(input.symbolCount)
     if(input.historyCandles!==undefined)this.control.historyCandles=Number(input.historyCandles)
+    if(input.symbolSelection!==undefined){if(!(UNIVERSE_SELECTIONS as readonly string[]).includes(String(input.symbolSelection)))throw new Error('Symbol selection must be volatility or exchange');this.control.symbolSelection=input.symbolSelection as UniverseSelection}
+    if(input.symbolMinQuoteVolume!==undefined)this.control.symbolMinQuoteVolume=Number(input.symbolMinQuoteVolume)
     this.persist()
     if(this.control.running&&input.microTradeStream!==undefined)this.startTradeStream()
   }
@@ -583,10 +530,10 @@ export class TerminalRuntime {
       closedPositions:trades.map(p=>({id:p.id,connectionId:s.settings.connectionId,symbol:p.symbol,direction:p.direction,entryPrice:p.entryPrice,quantity:p.quantity,status:'paper-closed',unrealizedPnl:0,realizedPnl:p.netPnl,fee:p.cost,createdAt:p.openedAt,closedAt:p.closedAt,source:'paper'})),
       stages,settings,connectionId:this.connectionId,connections:CONNECTIONS.map(c=>({...c,configured:Boolean(connectionCredentials(c.id)),enabled:c.id===this.connectionId&&this.control.running,liveEnabled:c.id===this.connectionId&&this.control.exchangeExecution})),
       events:this.store.events().map(e=>({timestamp:new Date(Number(e.timestamp)||Date.now()).toISOString(),level:e.status==='rejected'?'error':'info',phase:String(e.stage||'engine'),message:`${e.type}${e.status?' '+e.status:''}: ${e.reason||String(e.laneId||'').slice(0,240)}`,connectionId:this.connectionId})),
-      readiness:{x02Configured:Boolean(connectionCredentials('bingx-x02')),configured:Boolean(connectionCredentials(this.connectionId)),environment:connectionInfo(this.connectionId).environment,status:this.control.lastError||this.accountError||(this.control.running?warmedCount>=s.symbolCount?`Monitoring ${s.symbolCount} symbols`:`Market warm-up ${warmedCount}/${s.symbolCount}`:connectionCredentials(this.connectionId)?`Configured; ready to verify ${connectionInfo(this.connectionId).environment}`:`Dedicated ${connectionInfo(this.connectionId).name} credentials required`),engineStatus:this.control.running?'running':'stopped',warmedSymbols:warmedCount,currentMinuteSymbols:observedCurrent,lastTick:this.control.lastTick},
+      readiness:{x02Configured:Boolean(connectionCredentials('bingx-x02')),configured:Boolean(connectionCredentials(this.connectionId)),environment:connectionInfo(this.connectionId).environment,status:this.control.lastError||this.accountError||(s.laneGuard?.engaged?`Memory guard engaged (${s.laneGuard.heapMB} of ${s.laneGuard.limitMB} MB heap): no new lanes are created, ${s.laneGuard.blockedSpawns} refused`:null)||(this.control.running?warmedCount>=s.symbolCount?`Monitoring ${s.symbolCount} symbols`:`Market warm-up ${warmedCount}/${s.symbolCount}`:connectionCredentials(this.connectionId)?`Configured; ready to verify ${connectionInfo(this.connectionId).environment}`:`Dedicated ${connectionInfo(this.connectionId).name} credentials required`),engineStatus:this.control.running?'running':'stopped',warmedSymbols:warmedCount,currentMinuteSymbols:observedCurrent,lastTick:this.control.lastTick},
       positionCount:live.open,positionDisplayLimit:1000,microMarketData:this.marketDataStatus(),metricScope:'Active sets use the current configuration and gates. Lifetime PF and Live-paper totals retain all recorded cohorts and losses. Recent Live-paper closes have a separate 1,000-row history. Legacy fees remain unavailable when the old checkpoint lacks complete totals. Exchange equity and owned fills are reported separately.',
       coordinationStats:s.coordinationStats,
-      engine:{processedCandles:s.processedCandles,catalogCount:s.catalogCount,symbolCount:s.symbolCount,lanes:s.lanes.slice(0,500),maxDrawdownPct:s.maxDrawdownPct,equityHistory:s.equityHistory,symbolFees:s.settings.symbolFees??{},feeReadFailures:this.control.feeReadFailures,feeCheckedAt:this.control.feeCheckedAt,feeFallbackSymbols:s.settings.symbols.filter(symbol=>!s.settings.symbolFees?.[symbol])},
+      engine:{laneGuard:s.laneGuard,processedCandles:s.processedCandles,catalogCount:s.catalogCount,symbolCount:s.symbolCount,lanes:s.lanes.slice(0,500),maxDrawdownPct:s.maxDrawdownPct,equityHistory:s.equityHistory,symbolFees:s.settings.symbolFees??{},feeReadFailures:this.control.feeReadFailures,feeCheckedAt:this.control.feeCheckedAt,feeFallbackSymbols:s.settings.symbols.filter(symbol=>!s.settings.symbolFees?.[symbol])},
       execution:{lots:ownedLots,intents:this.store.intents(100),summary:{...this.executor.summary(ownedLots),dispatchIntervalMs:EXECUTION_INTERVAL_MS},comparison:this.executor.comparison(ownedLots)},lastReplay:this.store.get('lastReplay')}
   }
 }

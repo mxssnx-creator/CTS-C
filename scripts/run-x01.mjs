@@ -3,16 +3,15 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
-import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
 import { STARTUP_REQUEST_TIMEOUT, createRequester, waitForReady, saveInitialSettings, childIsRunning, childCompletion, stopChild, assertPortAvailable, observeRuntime } from './run-x02.mjs'
+import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn, wordIn } from './launcher-flags.mjs'
 
 const CONNECTION = 'bingx-x01'
-const flag = (name, fallback) => { const i = process.argv.indexOf(name); return i < 0 ? fallback : Number(process.argv[i + 1]) }
-const word = name => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
-// Comma lists for the restricted live configuration, e.g. --types Signals,Inverse --ranges Micro,Low-Range --tp-steps 2,3,5 --sl-ratios 0.6,1 --exit-modes fixed.
-const list = (name, convert = v => v) => { const value = word(name); return value === undefined ? undefined : value.split(',').map(v => convert(v.trim())) }
+export { restrictionFromArgs }
+const flag = (name, fallback) => flagIn(process.argv, name, fallback)
+const word = name => wordIn(process.argv, name)
 function writeObservation(directory, status) {
   const target = join(directory, 'x01-runtime-observation.json'), temporary = `${target}.${process.pid}.tmp`
   try { writeFileSync(temporary, JSON.stringify(status, null, 2), { mode: 0o600, flag: 'wx' }); renameSync(temporary, target) }
@@ -39,17 +38,11 @@ export async function runX01() {
     ...(process.argv.includes('--relate-ratio') && { relateRatio: flag('--relate-ratio') }),
     ...(process.argv.includes('--relate-max-multiplier') && { relateMaxMultiplier: flag('--relate-max-multiplier') }),
   }
-  const restriction = {
-    ...(list('--types') && { strategyIndicationTypes: list('--types') }),
-    ...(list('--ranges') && { strategyEnabledRanges: list('--ranges') }),
-    ...(list('--tp-steps', Number) && { strategyTpSteps: list('--tp-steps', Number) }),
-    ...(list('--sl-ratios', Number) && { strategySlRatios: list('--sl-ratios', Number) }),
-    ...(list('--exit-modes') && { strategyExitModes: list('--exit-modes') }),
-  }
+  const restriction = restrictionFromArgs()
+  // The symbols are the most volatile liquid contracts by default (24-hour range); --symbol-selection exchange keeps the contract order.
+  const universe = universeFromArgs()
   // --preset <file>: a saved settings preset (research-data/*.json, field settings). Its values take precedence over the flags above.
-  const presetFile = word('--preset')
-  const preset = presetFile === undefined ? {} : JSON.parse(readFileSync(resolve(presetFile), 'utf8')).settings
-  if (presetFile !== undefined && (!preset || typeof preset !== 'object')) throw new Error('--preset must contain a settings object')
+  const preset = presetFromArgs()
   const dataDir = resolve(process.env.CTS_DATA_DIR || '.data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 }); chmodSync(dataDir, 0o700)
   const port = Number(process.env.PORT || '3001')
@@ -58,7 +51,9 @@ export async function runX01() {
   const origin = `http://127.0.0.1:${port}`
   const logPath = join(dataDir, 'runtime-server-x01.log'), log = openSync(logPath, 'a', 0o600)
   chmodSync(logPath, 0o600)
-  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
+  // --warm-fast: larger history slices and batches, one cold symbol at a time. Explicit CTS_HISTORY_* variables still win.
+  const pacing = warmPacingFromArgs()
+  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, ...pacing, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
   const completion = childCompletion(child)
   closeSync(log)
   let stopping = false, lastReported = ''
@@ -74,7 +69,7 @@ export async function runX01() {
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
     // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...preset }, { sleep, canContinue })
+    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...universe, ...preset }, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {

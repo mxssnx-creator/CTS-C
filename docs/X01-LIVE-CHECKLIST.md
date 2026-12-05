@@ -1,58 +1,84 @@
-# x01 live run checklist
+# x01 live run checklist (step geometry)
 
-Preset: `research-data/x01-live-working-preset.json`. Launch: `node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json`.
+x01 is the BingX **mainnet** account: real money. The launcher refuses to start without both `--execute` and `--real-money`.
 
-## Settings in effect (saved in the runtime database)
+```bash
+node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --warm-fast
+```
+
+State on 5 December 2026: the x01 runtime is **not running**, and this build has never sent an order from it (the runtime's `intents`
+table has 0 rows). Nothing below is a claim about live results. Start x01 only after the gates of the next section are ticked.
+
+## Gates before the real-money start
+
+- [ ] `npm run check` is green on the branch (typecheck, tests, build, runtime smoke) and the CI jobs of the pull request pass.
+- [ ] The x02 demo run with 50 symbols and the minimum volume factor completed: warm-up finished, `laneGuard.engaged` is false, every
+  open position has its stop and take-profit, and `node scripts/x02-diffs.mjs` was read (simulation against exchange fills, by range).
+- [ ] The preset below is the one launched. A preset overrides the launcher flags.
+- [ ] The forced-minimum table below was re-run on the day of the start (`node --import tsx scripts/min-notional.ts`): the universe and the prices change daily.
+
+## Preset in effect (`research-data/x01-live-working-preset.json`)
 
 | Setting | Value | Note |
 | --- | --- | --- |
-| Symbols | 80 | Control record. 120 not yet started. |
-| Warm-up per symbol | 20160 candles (14 days) | Default doubled; maximum 28 days. |
-| Indication types | Signals, Inverse | |
-| Ranges | Micro, Low-Range | |
-| TP steps / SL ratios / exit | 2, 3, 5 / 0.6, 1 / fixed | 144 configurations after validation. |
-| Stage Last-N | base 20, main 8, real 8 | Unchanged. |
-| Exec windows | base long 10, short 4, last 1; main, real, exec short 4, last 1 | Unchanged. |
-| Min PF per stage | 1.1 | Unchanged. |
-| Volume factor | 0.5 (x3.3 of 0.15) | Entry = 100 × 0.5 ÷ 5 = 10 USDT. |
-| Order cap | 10 USDT | Launcher maximum. |
-| Block add ratio | 0.3 (was 0.2) | Adds 3 USDT. See the forced-minimum table. |
-| Gate mode | exec-branches | Same as the simulation. |
-| Live entry mode | independent | The simulation ran real-mirror. Diff, see below. |
+| Symbols | 80, ranked by 24-hour range (`symbolSelection: volatility`) | traded-value floor 1 M USDT, tokenized stocks and squeezes excluded. 120 only after steady state at 80. |
+| Warm-up per symbol | 21 days (30,240 candles), `--warm-fast` | maximum 42 days. |
+| Geometry | `steps`, one step = 0.1 % of price, costs added (0.11 %) | `docs/step-geometry.md`. |
+| Ranges | Micro, Minimal, Short | TP and SL steps: Micro 2, 3, 4, 6 and 2, 4, 8; Minimal 5, 7, 10 and 3, 6, 10; Short 8, 11, 14 and 4, 8, 12. |
+| Stop limit | 2.5 times the take-profit (`strategyMaxSlTpRatio`) | |
+| Sources | Tactic `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25`; Inverse `inverse-failed-break-20`; Signals `sig-rsi-reversal-s` | the fade families scored best (`docs/cross-project-review.md`). |
+| Exit | `fixed` only: **174 configurations** per symbol | trailing scored the same as fixed and triples the engine's work. |
+| Exec windows | one path per stage: Base long 10, short 4, last 1; Main, Real and Exec short 4, last 1; every last close **negative** | the compact default grid of a new connection is wider (`docs/step-geometry.md`, "Window grid and memory"); the preset keeps one path so 80 symbols stay light. |
+| Gate mode | `exec-branches`, min PF 1.1 per stage, Auto PF on | the Auto PF floor binds; a plain Exec min PF above 1.1 changes nothing while Auto PF is on. |
+| Volume factor | 0.35, no order cap (`maxOrderNotional: 0`) | entry = 100 x 0.35 / 5 = 7 USDT at maximum verified leverage, never capped by price. |
+| Block add ratio | 0.3 | adds 2.10 USDT. See the table below. |
+| Live entry mode | `independent` | the simulation ran `real-mirror`; judge the first live entries with that difference in mind. |
 
-## Forced minimums (982 mainnet contracts, public data, current prices)
+## Forced minimums (public data of 5 December 2026, the 80-symbol universe)
+
+`node --import tsx scripts/min-notional.ts` (no credentials). The executor enforces the exchange minimum on every order: a size below it
+is rejected and never sent, which the simulation does not model.
 
 | Check | Result |
 | --- | --- |
-| Entry of 10 USDT meets the contract minimum | 958 of 982. 24 are blocked by the 10 USDT cap (FX-type contracts, ETH-USDT at 15.14 USDT). |
-| Block add at ratio 0.2 (2 USDT) meets the minimum | 170 of 982. Adds are blocked for BTC, ETH, SOL, XRP and others. |
-| Block add at ratio 0.3 (3 USDT) meets the minimum | 940 of 982. |
-| Ratio 0.3 also keeps block entries placeable | 940 of 982. |
+| Entry of 7.00 USDT meets the contract minimum | 78 of 80. Below it: AAVE-USDT (7.19 USDT) and ETH-USDT (12.71 USDT). |
+| Minimum order over the 80 symbols | median 2.00 USDT, 90th percentile 3.24 USDT, largest 12.71 USDT. |
+| Block add at ratio 0.2 (1.40 USDT) | 0 of 80: every add would be rejected. |
+| Block add at ratio 0.3 (2.10 USDT, the preset) | 64 of 80. |
+| Block add at ratio 0.4 / 0.5 / 0.6 / 0.8 | 70 / 73 / 76 / 78 of 80 (2.80 / 3.50 / 4.20 / 5.60 USDT). |
 
-The executor enforces both minimums, so blocked orders are rejected and never sent. The simulation did not model exchange minimums, which is why its stacking results did not show this.
+At ratio 0.2 no add could be placed, so 0.3 is the smallest ratio that works on most symbols; at 0.3 the adds of 16 symbols are
+skipped. A higher ratio places more adds and makes each one a larger share of the position. The walk-forward measured Block worst of
+the coordinations by return per position at every ratio tried (`docs/step-geometry.md`, "Axis and Block"), so the ratio is a sizing
+choice, not a source of edge.
 
 ## Ownership and tracking
 
-- [x] This build tags orders with a `ctsc_` client-order ID. Orders tagged `gx01` come from an older build or another instance, so they are not ours.
-- [x] Ownership = a `ctsc_` client-order ID with a matching row in the runtime's `intents` table. The table had 0 rows, so the runtime had not yet sent any order.
-- [ ] The runtime's observation reports zero owned lots even when it holds positions. Fix before scaling.
+- [x] Orders are tagged with a `ctsc_` client-order id (`core/bingx.ts`, `isOwnedClientOrderId`). The executor refuses to query, protect or
+  amend an id that is not ours, so another instance's orders (the older `gx01` tag) and any manual position are never touched.
+- [x] Ownership = a `ctsc_` id **and** a matching row in the runtime's `intents` table. Lots, protection and closures are tracked per owned id.
+- [x] A symbol and direction whose exchange quantity differs from its owned lots is isolated until reconciled ("Exchange quantity differs from owned lots").
+- [ ] First live entry: about 7 USDT, `ctsc_` tagged, present in `intents`.
+- [ ] First Block add: 2.10 USDT, placed (not rejected) on a symbol whose minimum is at or below it.
+- [ ] Protection (stop and take-profit) present for every owned position.
+- [ ] No order or position outside the `ctsc_` set changed: compare the account's open orders and positions before and after the start.
 
-## Diffs against the validated simulation
+## Load and cycle times at 80 symbols
 
-- [x] Live entry mode: `independent` (live) vs `real-mirror` (simulation). Decide before the first live entries are judged.
-- [x] Exchange minimums: simulated as 0 (not modelled) vs enforced live. This explains the stacking gap.
-- [x] Real and Exec: starved of samples at start (Real 30 of 1,970 sets with enough samples). Warm-up now feeds the samples: base 836 of 8,076 sets eligible, Real 38 of 4,378, Exec 0 of 324 at 12:27.
+- [ ] Dispatch cycle p95 under 1 ms.
+- [ ] A kline cycle completes within the minute for all 80 symbols (`CTS_KLINE_INTERVAL_MS` paces it).
+- [ ] `laneGuard.engaged` stays false (`/api/terminal`, `engine.laneGuard`); heap and CPU are flat after warm-up.
+- [ ] 120 symbols only after the lines above hold for a full day at 80.
 
-## Run
+## Differences against the validated simulation
 
-- [x] Preset validated: 144 configurations, volume factor 0.5, cap 10, block add ratio 0.3.
-- [x] Runtime restarted 12:27 UTC with the block ratio saved as 0.3. Warm-up restarted from zero (warmed list resets on restart).
-- [ ] First entry on the exchange: about 10 USDT, `ctsc_` tagged, recorded in `intents`.
-- [ ] First block add: about 3 USDT, placed, not rejected.
-- [ ] Protection (stop and take-profit) present for every position.
-- [ ] Dispatch cycle p95 under 1 ms (currently about 0.3 ms).
-- [ ] Memory and CPU stable at 80 symbols, then 120.
+- Live entry mode `independent` against `real-mirror` in the simulation.
+- Exchange minimums enforced live, not modeled in the simulation (the stacking gap).
+- Fees and slippage of the first fills decide the cost model: read `node scripts/x02-diffs.mjs` after the first closes.
 
-## Merge
+## What to expect
 
-- [ ] Commit, push, open a PR, merge when CI passes.
+Every tight-range source scored below PF 1 after the 0.11 % round-trip cost in every screen and walk-forward of this project and of the
+sibling projects (`docs/cross-project-review.md`). The engine only promotes a lane to real money after it has earned a forward PF
+above its floor on closes it has not seen, so the Live stage can stay empty for hours or days: that is the gate working. The first
+real closes are the measurement; do not widen a floor or the limits to make orders appear.

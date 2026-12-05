@@ -55,3 +55,42 @@ node --import tsx scripts/replay-config-stage-windows.ts /path/to/feed.json /pat
 ```
 
 The replay follows a rolling decision clock and only uses completed evidence. Parameter selection over previously examined history can overstate future performance. [Probability of Backtest Overfitting](https://escholarship.org/uc/item/4w1110bb) · [Time-series cross-validation](https://otext.robjhyndman.com/hyndsight/tscvexample/)
+
+## Measurement in the step-geometry engine (December 2026)
+
+**The scope setting does not apply to the default engine.** `stageWindowScope` and `microStageWindowScope` work in the legacy gate modes
+(`parent-branches`, `processed-sets`); in `exec-branches`, the mode of every new connection, `core/engine.ts` (`stageScope`) always
+judges a lane on its own closes. A walk-forward over 21 days (8 symbols, 6 windows of 72 h prehistory and 72 h trading, 154
+configurations per symbol) with `stageWindowScope=config` and with `=both` produced the same tables as the baseline to the last close:
+13,747 Real closes at PF 0.688 and 220 Exec closes at PF 0.689 in all three runs. The strategy lab hides the two fields in this mode.
+
+**Offline causal check.** The question the sibling project raised is whether a pooled window is the better judge, so it was answered
+without the engine: `scripts/fast-sim.ts --dump-ndjson` wrote the 224,040 closes of the Base stage (Normal coordination, 154 geometries,
+8 symbols, 7.2 days of recorded mainnet candles after 72 hours of prehistory), and every trade was judged only with closes that settled
+strictly before it opened. Three views of the same last-N closes: the **lane** (symbol, geometry, side: what the engine does), the
+**side** (geometry and side, all symbols) and the **config** (geometry, all symbols and both sides: the CTS-A-O idea).
+
+| Judged by | Admitted trades | PF | Mean return per trade |
+|---|---:|---:|---:|
+| all trades (no gate) | 224,040 | 0.587 | -0.114 % |
+| lane PF(last 4) at or above 1.0 | 64,308 (29 %) | 0.624 | -0.114 % |
+| side PF(last 20) at or above 1.0 | 53,776 (24 %) | 0.647 | -0.112 % |
+| config PF(last 20) at or above 1.0 | 35,132 (16 %) | 0.617 | -0.132 % |
+| config PF(last 40) at or above 1.0 | 23,191 (10 %) | 0.643 | -0.126 % |
+| config PF(last 20) at or above 1.5 | 15,658 (7 %) | 0.607 | -0.135 % |
+
+By range, the pooled gate (config PF of the last 20 at or above 1.0) left Micro at PF 0.550 (-0.120 %) against 0.487 (-0.103 %) ungated, Minimal at 0.605
+(-0.128 %) against 0.573 (-0.116 %), Short at 0.651 (-0.140 %) against 0.662 (-0.122 %). Sorted into deciles by the pooled mean of the
+last 20 closes, the next trade scores PF 0.714 after the worst decile and 0.627 after the best, 0.515 to 0.535 in the middle: a shallow
+U, not a ranking, and the mean return stays between -0.096 % and -0.137 % in every decile. The pooled windows lift the PF by at most
+0.06 and never the mean return: they pick the trades that lose slightly less often, not trades that earn.
+
+Result: no gate of this kind produces an edge on the tight ranges; the exact lane stays the only judge, and a pooled window would be
+one more parameter to over-fit. The earlier replay of this page (legacy mode, uniform cutoff, only one corrected arm above 1, at PF 1.016) points the same way.
+Real-money promotion stays per symbol and side. Reproduce:
+
+```sh
+node --import tsx scripts/fast-sim.ts --data <candles> --symbols 8 --windows 1 --prehist-hours 72 --sim-hours 168 \
+  --preset <lean preset> --dump-ndjson base.tsv --dump-stage base --dump-coord normal
+node --import tsx scripts/pooled-window-check.ts base.tsv
+```

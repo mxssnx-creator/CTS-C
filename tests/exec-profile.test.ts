@@ -59,7 +59,7 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     runtime.saveFlatSettings({[profile.setting]:true})
     const settings=runtime.engine.settings
     const geometries=generateEngineCatalog(settings).filter(config=>config.execProfile===profile.id)
-    assert.deepEqual(geometries.map(config=>[config.type,config.position_cost_step,config.tpStep,config.slRatio]),[["Trend_Efficiency",10,8,.8]])
+    assert.deepEqual(geometries.map(config=>[config.type,config.position_cost_step,config.tpStep,config.slStep]),[["Trend_Efficiency",10,8,6]],"the research Minimal TP 8 / SL 0.8 x TP as static steps")
     const plan=new ParentBranches(settings.catalog,true)
     const roots=plan.variants(geometries[0],undefined,"base")
     assert.equal(roots.length,8)
@@ -67,7 +67,7 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     const negative=roots.find(config=>config.branch!.windows!.base!.shortPolarity==="negative")!
     const main=plan.variants(negative,"dca","main"),real=plan.variants(main[0],"dca","real")
     const exec=plan.variants(real[0],"dca","exec")
-    assert.equal(exec.length,12)
+    assert.equal(exec.length,4)
     assert.ok(exec.every(branch=>plan.restore(branch,geometries[0],coordination=>coordination==="dca")===branch))
     const sibling=generateEngineCatalog(settings).find(config=>config.execProfile===trend.id)!
     assert.ok(exec.every(branch=>plan.restore(branch,sibling,()=>true)===undefined))
@@ -93,7 +93,7 @@ test("new and old Exec connections enable validated profiles and save independen
   const defaults=fresh.snapshot().settings
   assert.equal(defaults.strategyExecSingleEntry,"true")
   for(const profile of EXEC_PROFILES)assert.equal(defaults[profile.setting],String(profile.enabledByDefault))
-  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,261)
+  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,507,'498 lean default configurations (six sources x Micro, Minimal, Short; the 2.5 stop limit drops Micro TP 2 / SL 8) plus the nine Exec profile geometries')
   const sarGeometries=generateEngineCatalog(fresh.engine.settings).filter(config=>config.execProfile===sar.id)
   assert.deepEqual(sarGeometries.map(config=>config.indicationSourceId),[...sar.catalogs[0].strategyIndicationSources])
   assert.equal(new Set(sarGeometries.map(config=>config.id)).size,2)

@@ -118,9 +118,12 @@ test('Trend/Break replay and engine exits match over periods, timeframes and all
 })
 
 test('all Trend/Break ranges remain complete and grid configuration does not truncate candidates',()=>{
- const configs=generateStrategyCatalog('grid',{strategyIndicationTypes:[...TECHNICAL_INDICATIONS],strategySignalPeriods:[10,20],strategySignalTimeframes:[1,5]})
+ const configs=generateStrategyCatalog('grid',{strategyGeometry:'cost-ratio',strategyIndicationTypes:[...TECHNICAL_INDICATIONS],strategySignalPeriods:[10,20],strategySignalTimeframes:[1,5]})
  assert.equal(configs.length,TECHNICAL_INDICATIONS.length*29*15*3*2*2);assert.equal(new Set(configs.map(c=>c.id)).size,configs.length)
  for(const type of TECHNICAL_INDICATIONS)for(const range of ['Micro','Minimal','Short','Normal','Long','Wide'])for(const exit of ['fixed','trailing','trailing-only'])assert.ok(configs.some(c=>c.type===type&&c.range===range&&c.exitMode===exit))
+ const steps=generateStrategyCatalog('grid',{strategyEnabledRanges:['Micro','Minimal','Short','Normal','Long','Wide'],strategyIndicationTypes:[...TECHNICAL_INDICATIONS],strategySignalPeriods:[10,20],strategySignalTimeframes:[1,5]})
+ assert.equal(steps.length,TECHNICAL_INDICATIONS.length*119*2*2);assert.equal(new Set(steps.map(c=>c.id)).size,steps.length)
+ for(const type of TECHNICAL_INDICATIONS)for(const range of ['Micro','Minimal','Short','Normal','Long','Wide'])for(const exit of ['fixed','bracket-trail-fixed','bracket-trail-dynamic'])assert.ok(steps.some(c=>c.type===type&&c.range===range&&c.exitMode===exit))
 })
 
 test('Axis Base reference can avoid redundant source-stage starvation without bypassing its own Real evidence',()=>{

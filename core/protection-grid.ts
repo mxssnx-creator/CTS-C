@@ -41,3 +41,12 @@ export function protectionVariants(
   return stops.flatMap(stopPct => modes.flatMap(exitMode =>
     (exitMode === "fixed" ? [0] : trails).map(trailPct => ({ exitMode, stopPct, trailPct }))))
 }
+
+/**
+ * Stop-loss of a cost-ratio variant, as a fraction of the entry price, next to a take-profit given as a fraction.
+ * `minSl` is the Micro / Low-Range floor as a fraction (0 for the other ranges). The catalog and the configuration
+ * count both read the stop through this, so the overall SL/TP limit sees the same distance everywhere.
+ */
+export function legacyStopLoss(variant: ProtectionVariant, takeprofit: number, slFactor: number, minSl: number): number {
+  return variant.stopPct === undefined ? Math.max(takeprofit * variant.ratio * slFactor, minSl) : variant.stopPct / 100
+}

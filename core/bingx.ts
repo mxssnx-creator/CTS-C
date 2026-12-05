@@ -54,6 +54,8 @@ export type Contract = {
   status: string
 }
 export type Quote = { symbol: string; price: number; timestamp: number }
+/** 24-hour statistics of one contract: the range and the traded value that rank a symbol by volatility and liquidity. */
+export type Ticker24h = { symbol: string; lastPrice: number; highPrice: number; lowPrice: number; quoteVolume: number }
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number }
 export type Balance = { asset: string; balance: number; equity: number; availableMargin: number; unrealizedPnl: number }
 export type VenuePosition = { positionId: string; symbol: string; direction: Direction; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number }
@@ -66,10 +68,13 @@ export type ClientOptions = {
   sleep?: (ms: number) => Promise<void>
   minRequestIntervalMs?: number
   pacePublicMarket?: boolean
+  /** Spacing of kline reads; defaults to the ticker spacing. Never below the general request interval. */
+  klineIntervalMs?: number
   timeoutMs?: number
 }
 
 const PRICE_TICKER_PATH = "/openApi/swap/v1/ticker/price"
+const TICKER_24H_PATH = "/openApi/swap/v2/quote/ticker"
 const KLINE_PATH = "/openApi/swap/v3/quote/klines"
 const PUBLIC_MARKET_INTERVAL_MS = 1050
 type RequestSchedule = { tail: Promise<void>; nextStart: number; interval: number }
@@ -207,7 +212,7 @@ export class BingxClient {
       // Both endpoints document one request per second. A queued backfill must
       // leave the ticker and the executor's authenticated traffic available.
       const marketInterval=Math.max(interval,PUBLIC_MARKET_INTERVAL_MS)
-      this.publicMarketSchedules=new Map([PRICE_TICKER_PATH,KLINE_PATH].map(path=>[path,requestSchedule(marketInterval)]))
+      this.publicMarketSchedules=new Map([[PRICE_TICKER_PATH,requestSchedule(marketInterval)],[KLINE_PATH,requestSchedule(Math.max(interval,options.klineIntervalMs??marketInterval))]])
     }
     this.timeout = options.timeoutMs ?? 15_000
     if (interval < 0 || this.timeout <= 0) throw new Error("Invalid transport timing configuration")
@@ -327,6 +332,14 @@ export class BingxClient {
       const value = object(raw)
       return { symbol: text(value.symbol), price: number(value.price), timestamp: number(value.time ?? value.timestamp) }
     }).filter((quote) => quote.price > 0 && Number.isSafeInteger(quote.timestamp) && quote.timestamp > 0)
+  }
+
+  /** Public 24-hour statistics of every contract (one request). */
+  async tickers24h(): Promise<Ticker24h[]> {
+    return rows(await this.read(TICKER_24H_PATH)).map((raw) => {
+      const value = object(raw)
+      return { symbol: text(value.symbol), lastPrice: number(value.lastPrice), highPrice: number(value.highPrice), lowPrice: number(value.lowPrice), quoteVolume: number(value.quoteVolume) }
+    }).filter((ticker) => /^[A-Z0-9]+-USDT$/.test(ticker.symbol) && ticker.lastPrice > 0 && ticker.lowPrice > 0 && ticker.highPrice >= ticker.lowPrice)
   }
 
   async candles(symbol: string, interval = "1m", limit = 500, endTime?: number): Promise<Candle[]> {

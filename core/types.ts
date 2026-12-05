@@ -7,7 +7,10 @@ export type Stage = EvaluationStage | "live"
 export type Coordination = "normal" | "axis" | "block" | "dca" | "relate"
 export type StrategyRange = "Micro" | "Minimal" | "Short" | "Normal" | "Long" | "Wide" | "Low-Range"
 export const DEFAULT_EXIT_MODES = ["fixed", "trailing", "trailing-only"] as const
-export const EXIT_MODES = [...DEFAULT_EXIT_MODES, "trailing-fixed", "trailing-only-fixed"] as const
+/** Exit modes of the cost-ratio geometry. */
+export const LEGACY_EXIT_MODES = [...DEFAULT_EXIT_MODES, "trailing-fixed", "trailing-only-fixed"] as const
+/** Every exit mode the engine can run: the cost-ratio modes plus the two bracket-trailing modes of the step geometry. */
+export const EXIT_MODES = [...LEGACY_EXIT_MODES, "bracket-trail-fixed", "bracket-trail-dynamic"] as const
 export type ExitMode = typeof EXIT_MODES[number]
 export type ProfitFactorState = "empty" | "flat" | "no-losses" | "finite" | "unknown"
 export interface Candle { timestamp: number; open: number; high: number; low: number; close: number; volume: number }
@@ -15,6 +18,8 @@ export interface StrategyConfig {
   id: string; connectionId: string; createdAt: string; enabled: boolean; catalogVersion?: number
   type: string; position_cost_step: number; takeprofit: number; stoploss: number; trailing: boolean
   range?: StrategyRange; tpStep?: number; slRatio?: number; exitMode?: ExitMode
+  /** Static step geometry (catalog version 5): one step is `stepUnitPct` percent of the entry price. */
+  slStep?: number; stepUnitPct?: number; trailStartPct?: number; trailRatio?: number
   roundTripCostPct?: number; maxHoldMinutes?: number; trailDistancePct?:number
   indicationSourceId?:string
   autoPfFloor?:number
@@ -37,11 +42,15 @@ export interface EngineSettings {
   liveEntryMode?:'independent'|'real-mirror'
   stageGateMode?:'continuous-ancestors'|'processed-sets'|'parent-branches'|'exec-branches'
   execMinPF?:number
+  /** Minimum PF per strategy range. A range listed here uses its value at every stage in place of the stage minimum; Auto PF floors still apply on top. */
+  rangeMinPF?: Partial<Record<StrategyRange, number>>
   stageWindowScope?: StageWindowScope
   microStageWindowScope?: StageWindowScope | "inherit"
   connectionId: string; symbols: string[]; initialEquity: number; baseNotional: number; volumeFactor: number
   volumeRatios?:Partial<Record<Coordination,number>>
   maxOrderNotional?:number
+  /** Ceiling in USDT on the notional of all open owned lots, entries and adds together. 0 disables. */
+  maxOpenNotional?:number
   symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>
   stageLastN: { base: number; main: number; real: number }
   stageMinPF: { base: number; main: number; real: number }
@@ -114,7 +123,9 @@ export interface PaperPosition {
   exitMode: ExitMode; maxHoldMinutes: number; notional: number
   trailingBasis?: "peak" | "entry"
   trailingReferencePrice?: number
-  trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;exitPolicyVersion?:number;maxOrderNotional?:number
+  trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;/** Price of the last dynamic bracket-trailing stop update. */trailingAnchor?:number;exitPolicyVersion?:number;maxOrderNotional?:number
+  /** Bracket trailing: the peak move that arms the trail, and the dynamic give-back ratio. */
+  trailStartPct?:number;trailRatio?:number
 }
 export interface ClosedTrade {
   id: string; laneId: string; configId: string; symbol: string; direction: Direction; stage: Stage; coordination: Coordination
@@ -170,6 +181,7 @@ export interface ExecutionIntent {
   source: "real-qualified" | "exec-qualified"; status: "pending" | "acknowledged" | "rejected"
   exchangeOrderId?: string; error?: string
   maxOrderNotional?:number
+  maxOpenNotional?:number
   qualificationId?:string
   minimumAddRatio?:number
   entryAllocationRatio?:number
@@ -196,11 +208,14 @@ export interface StageMetrics { stage: Stage; lanes: number; open: number; close
   executed?: ForwardMetrics
   execProfiles?: Partial<Record<ExecProfile["id"],ForwardMetrics>>
 }
+export interface LaneGuardStatus { engaged: boolean; blockedSpawns: number; heapMB: number; limitMB: number; engagedAt: number | null }
 export interface EngineSnapshot {
   settings: EngineSettings; catalogCount: number; symbolCount: number; processedCandles: number; updatedAt: number
   equity: number; peakEquity: number; maxDrawdownPct: number; stages: StageMetrics[]
   positions: (PaperPosition & { laneId: string; symbol: string; configId: string; stage: Stage; coordination: Coordination })[]
   trades: ClosedTrade[]; intents: ExecutionIntent[]; equityHistory: EngineState["equityHistory"]
   liveTrades: ClosedTrade[]
+  /** Present when the memory guard is armed: whether new child lanes are currently refused because the heap is nearly full. */
+  laneGuard?: LaneGuardStatus
   lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
 }
