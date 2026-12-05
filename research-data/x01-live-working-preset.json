@@ -1,76 +1,129 @@
 {
-  "name": "x01 live working preset: Signals and Inverse, Micro and Low-Range, fixed exit, TP 2/3/5, SL 0.6/1 | volumeFactor 0.35, no order cap, max leverage, block add ratio 0.3",
-  "evidence": "research-data/five-day-results-4h-20261127.txt.gz (exec and live stage groups from the 5-day exec-branches run; in-sample)",
-  "settings": {
-    "symbolCount": 80,
-    "volumeFactor": 0.35,
-    "maxOrderNotional": 0,
-    "strategyIndicationTypes": [
-      "Signals",
-      "Inverse"
+ "name": "x01 live working preset: static step geometry, Micro/Minimal/Short, lean evidence-ranked sources, negative last window | volumeFactor 0.35, no order cap, max leverage, block add ratio 0.3",
+ "evidence": "docs/step-geometry.md (default selection and measurements), docs/cross-project-review.md; 21 days of mainnet 1-minute candles, walk-forward on 8 symbols. Every cell is still below PF 1 before gating: promotion to real money stays per lane and gated.",
+ "settings": {
+  "symbolCount": 80,
+  "symbolSelection": "volatility",
+  "volumeFactor": 0.35,
+  "maxOrderNotional": 0,
+  "strategyGeometry": "steps",
+  "strategyEnabledRanges": [
+   "Micro",
+   "Minimal",
+   "Short"
+  ],
+  "strategyIndicationTypes": [
+   "Tactic",
+   "Inverse",
+   "Signals"
+  ],
+  "strategyIndicationSources": [
+   "mc-spike-2.5",
+   "mc-exh-4-5",
+   "mc-bbx-25",
+   "tactic-dca-sweep-20-percent-0.5-2-0.25",
+   "inverse-failed-break-20"
+  ],
+  "strategySignalsSources": [
+   "sig-rsi-reversal-s"
+  ],
+  "strategyRangeTpSteps": {
+   "Micro": [
+    2,
+    3,
+    4,
+    6
+   ],
+   "Minimal": [
+    5,
+    7,
+    10
+   ],
+   "Short": [
+    8,
+    11,
+    14
+   ]
+  },
+  "strategyRangeSlSteps": {
+   "Micro": [
+    2,
+    4,
+    8
+   ],
+   "Minimal": [
+    3,
+    6,
+    10
+   ],
+   "Short": [
+    4,
+    8,
+    12
+   ]
+  },
+  "strategyMaxSlTpRatio": 2.5,
+  "strategyExitModes": [
+   "fixed"
+  ],
+  "strategyExecWindows": {
+   "base": {
+    "long": [
+     10
     ],
-    "strategyEnabledRanges": [
-      "Micro",
-      "Low-Range"
+    "short": [
+     4
     ],
-    "strategyTpSteps": [
-      2,
-      3,
-      5
+    "last": [
+     1
     ],
-    "strategySlRatios": [
-      0.6,
-      1
+    "lastOutcomes": [
+     "negative"
+    ]
+   },
+   "main": {
+    "long": [
+     "none"
     ],
-    "strategyExitModes": [
-      "fixed"
+    "short": [
+     4
     ],
-    "strategyExecWindows": {
-      "base": {
-        "long": [
-          10
-        ],
-        "short": [
-          4
-        ],
-        "last": [
-          1
-        ]
-      },
-      "main": {
-        "long": [
-          "none"
-        ],
-        "short": [
-          4
-        ],
-        "last": [
-          1
-        ]
-      },
-      "real": {
-        "long": [
-          "none"
-        ],
-        "short": [
-          4
-        ],
-        "last": [
-          1
-        ]
-      },
-      "exec": {
-        "long": [
-          "none"
-        ],
-        "short": [
-          4
-        ],
-        "last": [
-          1
-        ]
-      }
-    },
-    "blockVolumeRatio": 0.3
-  }
+    "last": [
+     1
+    ],
+    "lastOutcomes": [
+     "negative"
+    ]
+   },
+   "real": {
+    "long": [
+     "none"
+    ],
+    "short": [
+     4
+    ],
+    "last": [
+     1
+    ],
+    "lastOutcomes": [
+     "negative"
+    ]
+   },
+   "exec": {
+    "long": [
+     "none"
+    ],
+    "short": [
+     4
+    ],
+    "last": [
+     1
+    ],
+    "lastOutcomes": [
+     "negative"
+    ]
+   }
+  },
+  "blockVolumeRatio": 0.3
+ }
 }

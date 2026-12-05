@@ -13,6 +13,7 @@ import { DEFAULT_LOW_RANGE_SOURCES, LOW_RANGE_IDS, LOW_RANGE_STEPS, LOW_RANGE_TI
 import { DEFAULT_STEP_AUTO } from "./step-evidence"
 import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from "./relate"
 import { AUTO_PF_DEFAULTS, autoPfPolicy } from "./auto-pf"
+import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_SIGNALS_PICK, DEFAULT_TACTIC_PICK, DEFAULT_TYPES } from "./default-selection"
 import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } from "../shared/cts-indications/research-sources"
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES } from "./history-policy.mjs"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
@@ -66,16 +67,16 @@ export const DEFAULTS: Record<string, unknown> = {
   blockVolumeRatio: 0.2, makerFeePct: 0.02, takerFeePct: 0.05, slippagePctOfFees: 10,
   symbolCount: 100, historyCandles: DEFAULT_WARMUP_CANDLES, volumeFactor: 0.01, baseNotional: 100,
   symbolSelection: UNIVERSE_DEFAULTS.selection, symbolMinQuoteVolume: UNIVERSE_DEFAULTS.minQuoteVolume,
-  strategyEnabledRanges: RANGES.filter(r=>r!=="Low-Range"), strategyTpSteps: BALANCED_STEPS, strategySlRatios: BALANCED_RATIOS,
+  strategyEnabledRanges: [...DEFAULT_RANGES], strategyTpSteps: BALANCED_STEPS, strategySlRatios: BALANCED_RATIOS,
   // Static step geometry (the default): one step is `stepUnitPct` percent of the market price, costs are added on top.
   strategyGeometry: "steps", stepUnitPct: STEP_UNIT_DEFAULT_PCT, stepAddsCosts: true, strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default,
   strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),
   strategyTrailBaseSteps: [...TRAIL_BASE_DEFAULT], strategyTrailStartSteps: [...TRAIL_START_DEFAULT], strategyTrailRatios: [TRAIL_RATIO_DEFAULT],
-  strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...CORE_INDICATIONS],
-  strategyIndicationSources:[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES],
+  strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...DEFAULT_TYPES],
+  strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],
   strategyLowRangeSources:[...DEFAULT_LOW_RANGE_SOURCES],
   strategySignalPeriods:[20],strategyCoreSignalPeriods:[0],strategySignalTimeframes:[1],
-  strategySignalsSources:[...DEFAULT_SIGNALS_SOURCES],signalsMaxWindowDrawdownPct:3,
+  strategySignalsSources:[...DEFAULT_SIGNALS_PICK],signalsMaxWindowDrawdownPct:3,
 }
 export const NUMERIC_FIELDS = [
   { key: "baseProfitFactor", label: "Base → Main minimum PF", min: 0, max: 999, step: 0.01 },

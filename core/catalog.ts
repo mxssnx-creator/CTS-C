@@ -8,6 +8,7 @@ import { DEFAULT_EXIT_MODES, EXIT_MODES, LEGACY_EXIT_MODES, type EngineSettings,
 import { createHash } from "node:crypto"
 import { resolveTradingCostPct } from "./metrics"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS, INDICATIONS,TECHNICAL_INDICATIONS, indicationPeriods } from "./indications"
+import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_SIGNALS_PICK, DEFAULT_TACTIC_PICK, DEFAULT_TYPES } from "./default-selection"
 import { EXPANDED_CATALOG_MAX, legacyStopLoss, priceProtection, protectionVariants, type ProtectionVariant } from "./protection-grid"
 import { checkLastNGrid, lastNVariants } from "./last-n-grid"
 import { AUTO_PF_DEFAULTS, autoPfPolicy } from "./auto-pf"
@@ -49,10 +50,12 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   if(settings.relationalVolumeRatios!==undefined)relationalVolumeSettings(settings.relationalVolumeRatios,true)
   for (const key of ["strategyNormalEnabled", "strategyTrailingEnabled"]) if (settings[key] !== undefined && typeof settings[key] !== "boolean") throw new Error(`${key} must be boolean`)
   if (settings.strategyProcessingByRange !== undefined) validateProcessingByRange(settings.strategyProcessingByRange)
-  const ranges = selected(settings, "strategyEnabledRanges", STRATEGY_RANGES,STRATEGY_RANGES.filter(r=>r!=="Low-Range"))
-  const types = selected(settings, "strategyIndicationTypes", STRATEGY_TYPES, CORE_INDICATIONS)
   const geometryKind = strategyGeometry(settings)
   const stepMode = geometryKind === "steps"
+  // The lean tight-range selection (`core/default-selection.ts`) is the default of the step geometry. The cost-ratio geometry keeps
+  // the selection it was written with, so research fixtures and library callers do not change under it.
+  const ranges = selected(settings, "strategyEnabledRanges", STRATEGY_RANGES, stepMode ? DEFAULT_RANGES : STRATEGY_RANGES.filter(r => r !== "Low-Range"))
+  const types = selected(settings, "strategyIndicationTypes", STRATEGY_TYPES, stepMode ? DEFAULT_TYPES : CORE_INDICATIONS)
   if (!stepMode && values(settings, "strategyExitModes", []).some(mode => isBracketTrail(mode as ExitMode))) {
     throw new Error("Bracket trailing modes belong to the step geometry; the cost-ratio geometry keeps its own trailing modes")
   }
@@ -80,10 +83,10 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   const microDistance=(key:string,fallback:number)=>{const value=Number(settings[key]??fallback);if(!Number.isFinite(value)||value<0||value>10)throw new Error(`Invalid ${key}`);return value}
   const microMinSl=microDistance('microMinSlDistancePct',.1)/100,microMinTrail=microDistance('microMinTrailDistancePct',.05)
   const maxSlTp = checkMaxSlTpRatio(settings.strategyMaxSlTpRatio)
-  const selectedSources=values(settings,'strategyIndicationSources',[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES]).map(String)
+  const selectedSources=values(settings,'strategyIndicationSources',stepMode?[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK]:[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES]).map(String)
   const sourceKinds=new Map<string,string>([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES].map(s=>[s.id,s.kind]))
   if(selectedSources.some(id=>!sourceKinds.has(id)))throw new Error('Unknown indication source')
-  const signalsSources=checkedSignalsSources(settings.strategySignalsSources)
+  const signalsSources=checkedSignalsSources(settings.strategySignalsSources??(stepMode?DEFAULT_SIGNALS_PICK:undefined))
   const lowRangeSources = selected(settings, "strategyLowRangeSources", LOW_RANGE_IDS, DEFAULT_LOW_RANGE_SOURCES)
   const maxWindowDrawdownPct=Number(settings.signalsMaxWindowDrawdownPct??3)
   if(!Number.isFinite(maxWindowDrawdownPct)||maxWindowDrawdownPct<0||maxWindowDrawdownPct>50)throw Error('Invalid Signals return drawdown limit')
