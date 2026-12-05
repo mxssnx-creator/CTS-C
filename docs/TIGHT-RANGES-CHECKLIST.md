@@ -1,0 +1,55 @@
+# Tight ranges: requirement checklist
+
+Requirements of the operator for the Micro, Minimal, Short and Low-Range work, each with its implementation, the test or measurement
+behind it and an honest status. "Done" means implemented and covered by a test; it does not mean profitable. The central finding is
+in the last section.
+
+Status: **done** (implemented and tested), **measured** (a number exists, the answer is not a profit), **pending** (not finished).
+
+## Geometry and exits
+
+| Requirement | Implementation | Test or evidence | Status |
+|---|---|---|---|
+| Static TP and SL ranges in steps of 0.1 % of the market price, from step 2; no TP ratios, system-wide | `core/step-geometry.ts`, `core/catalog.ts`, `strategyGeometry: "steps"` (the earlier model stays as `cost-ratio`) | `tests/step-geometry.test.ts` (grids, counts against an independent enumeration, distances) | done |
+| Micro TP 2-6 and SL 2-12 (step 1); Minimal TP 5-10 and SL 3-16; Short TP 8-14 and SL 4-20 | `strategyRangeTpSteps`, `strategyRangeSlSteps` per range | same, plus `docs/step-geometry.md` "Range grids" | done |
+| Low-Range as a fourth tight range | Micro's grid with a 15-minute hold; selectable, not a default (it scored below the default sources) | `docs/cross-project-review.md` | done |
+| Step 1 = 0.1 % of price as a setting with a slider | `stepUnitPct` (0.01-1 %), slider and number input in `components/terminal/step-geometry-controls.tsx` | `tests/step-geometry.test.ts`, `tests/run-x01.test.ts` (`--step-unit`) | done |
+| TP, SL and trailing distances calculated additionally to costs | `stepAddsCosts`: 0.11 % round trip added to every distance | `tests/step-geometry.test.ts` | done |
+| Overall SL limit of 2.5 times the TP (setting 0.5-4 in tenths, default 2.5) | `strategyMaxSlTpRatio`, applied to every geometry, range and exit mode | `tests/sl-tp-limit.test.ts` (form, flat settings, counts, lanes, open positions, Exec twins) | done |
+| Trailing for every range: types Fixed and Dynamic | `bracket-trail-fixed`, `bracket-trail-dynamic` in `strategyExitModes`, `core/exits.ts` | `tests/step-geometry.test.ts` (trailing semantics); invariant "bracket trailing never loses more than the stop plus its closing candle gap" in `scripts/fast-sim.ts` | done |
+| Trailing base distance 2-12 step 2, start 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1, default ratio 0.5 (half of the move from the open is given back) | `strategyTrailBaseSteps`, `strategyTrailStartSteps`, `strategyTrailRatios` | same | done |
+| Trailing improves the result | Fixed, trailing fixed and trailing dynamic stay within 0.03 PF of each other for every source (`docs/cross-project-review.md`) | source screen, walk-forward | **measured: no gain**; the x01 preset runs `fixed` only |
+
+## Sources, coordinations, windows
+
+| Requirement | Implementation | Test or evidence | Status |
+|---|---|---|---|
+| Check the other CTS projects and adopt their best indications and coordinations | `docs/cross-project-review.md`: 15 self-contained `mc-*` micro-contrarian sources (3 in the default selection), volatility-ranked universe, dynamic trailing | `tests/micro-contrarian-sources.test.ts`, `tests/universe.test.ts`; screens by `scripts/source-screen.ts`, `scripts/geometry-sweep.ts` | done; **no adopted source reaches PF 1** |
+| Highest-frequency, volatile symbols | `symbolSelection: volatility` (24-hour range, traded-value floor, tokenized stocks and squeezes excluded) | `tests/universe.test.ts`, `docs/volatility-universe.md` (rank correlation 0.65-0.73 between a symbol's move and its PF) | done |
+| Last-N windows with "last" negative | `DEFAULT_EXEC_WINDOWS`: negative last close at every stage, compact grid (2,592 paths) | `tests/exec-stage.test.ts`; `docs/step-geometry.md` "Measurements" | done; **unproven as an edge**: Real stage favors it, Base shows the opposite |
+| Config-wide last-N windows (standing rule of `CLAUDE.md`) measured causally before use | `scripts/pooled-window-check.ts`, `docs/config-wide-windows.md` | `tests/pooled-window-check.test.ts`: pooled windows lift PF by at most 0.06 and never the mean return; `stageWindowScope` is inert in `exec-branches` | measured: not adopted |
+| Axis and Block work well, best ratios, low drawdown | Axis admits on a positive last close (`axisOutcome: positive`, previous 8, last 3); Block add ratio 0.3 (the smallest that places adds on most symbols) | `docs/step-geometry.md` "Axis and Block", `tests/block-auto.test.ts`, `tests/coordination-sizing.test.ts` | done; **measured: Axis positive best of four, small samples; Block weakest, no edge** |
+| Optimal minimum-PF defaults, many orders and success | `rangeMinPF` per range (from 1.01), Auto PF fallback follows a lower range floor | `tests/range-min-pf.test.ts`, `tests/auto-pf.test.ts` | done; **measured: the floors are not what limits orders or PF.** Micro 1.05, Minimal 1.1 and Short 1.15 changed the Real closes of the walk-forward by 16 of 78,496 and the Exec PF from 0.273 to 0.248 (both polarities); the defaults keep the stage minimum 1.1 |
+
+## Performance, tests, simulation
+
+| Requirement | Implementation | Test or evidence | Status |
+|---|---|---|---|
+| Fix performance issues | compact default windows (2,592 paths instead of 6.4 million), engine memory guard at 75 % of the heap limit, probe-shared Base | `tests/memory-guard.test.ts` (incl. Live lanes never refused), `tests/exec-stage.test.ts`; table in `docs/step-geometry.md` "Window grid and memory" | done |
+| Simulations with 8 symbols, 1 day of prehistory, 1 day of trading | `node --import tsx scripts/fast-sim.ts --symbols 8 --prehist-hours 24 --sim-hours 24` | 23 engine invariants checked per run (cost = notional x round trip, gross = move x quantity, first fill is the entry, quantity and notional are sums of fills, stop and take-profit exits reached their distance, max-hold exits waited, lane samples within the window, every admission proof qualified) | pending: final run on the default selection |
+| Correct order amounts, stacking, partials, executions, updates | executor and engine tests | `tests/executor.test.ts`, `tests/coordination-sizing.test.ts`, `tests/runtime-loop.test.ts`, `tests/progression-integrity.test.ts`, `tests/live-mirror.test.ts` | done |
+| Exchange minimums respected | the executor rejects an order below the contract minimum; `scripts/min-notional.ts` lists what the sizes reach | `tests/min-notional.test.ts`; `docs/X01-LIVE-CHECKLIST.md` (entry 7 USDT: 78 of 80; Block add 2.10 USDT: 64 of 80) | done |
+| Test with 50 symbols on x02 at the minimum volume factor, unrestricted | `scripts/run-x02.mjs --symbols 50 --volume-factor 0.01` | `scripts/x02-diffs.mjs` (simulation against exchange by range), `tests/x02-diffs.test.ts` | pending |
+| Adjust the minimal defaults from the simulation-exchange diffs | cost model (maker, taker, slippage) and range floors | the diff report of the x02 run | pending |
+| x01 live run with 80 symbols | `research-data/x01-live-working-preset.json`, `docs/X01-LIVE-CHECKLIST.md` | the checklist gates | **not running**; no order has been sent |
+
+## The finding behind the statuses
+
+A tight range cannot be made profitable by selection or by windows. A random-walk entry scores
+`PF = (SL + o) / (TP + o) x (TP + o - c) / (SL + o + c)` and loses the round-trip cost `c` (0.11 %) on every trade; the tight
+ranges aim at 0.31-1.51 % moves. In this project's screens (144 sources, 154 and 507 configurations per symbol, 21 days of mainnet
+candles) and in the four sibling projects, no source, gate, window grid, hold time, exit mode or coordination produced a positive mean
+return per trade before the engine's own forward promotion: the average close stays at about -0.10 % to -0.14 %. The engine's
+promotion rule (a lane reaches real money only after a forward PF above its floor on closes it has not seen) is the protection, so the
+Live stage may stay empty. Whether the exchange's real fees and fills are kinder than the modeled 0.11 % is what the x02 comparison
+measures; until it says so, no default was changed to produce orders.

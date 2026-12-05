@@ -11,6 +11,7 @@
  *            geometry id, symbol, direction, coordination, opened, closed, net return %, reason. For offline checks of gates the engine does not have.
  */
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs'
+import {getHeapStatistics} from 'node:v8'
 import {readFile, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
 import {TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG} from '../core/engine'
@@ -95,6 +96,7 @@ async function main() {
     const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
+    engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting
     const configs = new Map(generateEngineCatalog(engine.settings).map(c => [c.id, c] as const)); catalogCount = configs.size
     let t0 = performance.now()
     for (let at = 0; at < prehistBars; at += 240) for (const s of symbols) engine.processCandles(s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240)), {allowExecution: false, eventLimit: 0})
@@ -169,6 +171,8 @@ async function main() {
       peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed); peakRss = Math.max(peakRss, process.memoryUsage().rss)
     }
     const winSimMs = performance.now() - t0; simMs += winSimMs
+    const guard = engine.laneGuardStatus()
+    if (guard && guard.blockedSpawns > 0) console.log(`WARNING window ${windows - 1 - w}: the memory guard refused ${guard.blockedSpawns} new lanes (heap ${guard.heapMB} of ${guard.limitMB} MB); this window's results are degraded`)
     const after = engine.snapshot({laneLimit: 200000, positionLimit: 0})
     // The engine's own counters must agree with the event stream for stages that emit every close.
     for (const st of after.stages) {
@@ -193,7 +197,7 @@ async function main() {
     let equity = 0, peak = 0, maxDd = 0
     for (const t of [...liveClosed].sort((a, b) => a.closedAt - b.closedAt)) { equity += t.netPnl; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
-      prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
+      prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
       stages: Object.fromEntries(after.stages.map(s => [s.stage, {lanes: s.currentLanes, enoughPct: +s.currentEnoughSamples.toFixed(0), qualified: s.currentQualified, closedInWindow: bucket(win.stage, s.stage).n, pfInWindow: +bucket(win.stage, s.stage).pf.toFixed(3)}]))})
   }
 

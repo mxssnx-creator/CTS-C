@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {presetFromArgs, restrictionFromArgs, universeFromArgs} from '../scripts/launcher-flags.mjs'
+import {presetFromArgs, restrictionFromArgs, universeFromArgs, warmPacingFromArgs} from '../scripts/launcher-flags.mjs'
 import {restrictionFromArgs as x01Restriction} from '../scripts/run-x01.mjs'
 
 const args = (...rest: string[]) => ['node', 'launcher.mjs', ...rest]
@@ -34,4 +34,13 @@ test('a preset file supplies the settings object and nothing else', () => {
     assert.throws(() => presetFromArgs(args('--preset', bad)), /settings object/)
     assert.throws(() => presetFromArgs(args('--preset', array)), /settings object/)
   } finally { rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('--warm-fast sets the history pacing for both launchers and an explicit variable wins', () => {
+  assert.deepEqual(warmPacingFromArgs(args('--execute'), {}), {}, 'no flag, no pacing: the runtime keeps its own')
+  assert.deepEqual(warmPacingFromArgs(args('--warm-fast'), {}), {
+    CTS_HISTORY_SLICE_MS: '300', CTS_HISTORY_BATCH_MAX: '64', CTS_HISTORY_BATCH_TARGET_MS: '40', CTS_HISTORY_SEQUENTIAL: '1',
+  })
+  assert.equal(warmPacingFromArgs(args('--warm-fast'), {CTS_HISTORY_BATCH_MAX: '16'}).CTS_HISTORY_BATCH_MAX, '16')
+  assert.equal(warmPacingFromArgs(args('--warm-fast'), {CTS_HISTORY_SEQUENTIAL: '0'}).CTS_HISTORY_SEQUENTIAL, '0')
 })

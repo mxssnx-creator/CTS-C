@@ -6,7 +6,7 @@ import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
-import { restrictionFromArgs, universeFromArgs, presetFromArgs, flagIn } from './launcher-flags.mjs'
+import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn } from './launcher-flags.mjs'
 
 export const STARTUP_REQUEST_TIMEOUT = 120_000
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
@@ -146,7 +146,7 @@ export async function runX02() {
   const origin = `http://127.0.0.1:${port}`
   const logPath = join(dataDir, 'runtime-server.log'), log = openSync(logPath, 'a', 0o600)
   chmodSync(logPath, 0o600)
-  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
+  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, ...warmPacingFromArgs(), CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
   const completion = childCompletion(child)
   closeSync(log)
   let stopping = false, lastReported = ''

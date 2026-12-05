@@ -70,6 +70,20 @@ export function universeFromArgs(argv = process.argv) {
 }
 
 /** --preset <file>: a saved settings preset (research-data/*.json, field `settings`). Its values take precedence over the other flags. */
+/**
+ * --warm-fast: larger history slices and batches, one cold symbol at a time (the pacing the 80-symbol x01 warm-up needs). Explicit
+ * CTS_HISTORY_* variables in the environment still win. Without the flag nothing is added and the runtime keeps its own pacing.
+ * @param {string[]} [argv]
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function warmPacingFromArgs(argv = process.argv, env = process.env) {
+  if (!argv.includes('--warm-fast')) return {}
+  return {
+    CTS_HISTORY_SLICE_MS: env.CTS_HISTORY_SLICE_MS ?? '300', CTS_HISTORY_BATCH_MAX: env.CTS_HISTORY_BATCH_MAX ?? '64',
+    CTS_HISTORY_BATCH_TARGET_MS: env.CTS_HISTORY_BATCH_TARGET_MS ?? '40', CTS_HISTORY_SEQUENTIAL: env.CTS_HISTORY_SEQUENTIAL ?? '1',
+  }
+}
+
 export function presetFromArgs(argv = process.argv) {
   const file = wordIn(argv, '--preset')
   if (file === undefined) return {}

@@ -43,7 +43,7 @@ them), the engine's own exit code on observed closes, and the full modeled cost.
 | Micro is the weakest range of every source. | All 15 sources of the working set score lower at Micro than at Minimal; Short is the highest for most (the sweep reclaim peaks at Minimal). |
 | Fixed and trailing exits score the same. | Fixed, trailing fixed and trailing dynamic stay within 0.03 PF of each other for every source, without a consistent order (RSI reversal Micro 0.630 / 0.632 / 0.632). Trailing triples the configuration count for no measured gain. |
 | DCA is the best coordination, Block the weakest by unit PF. | Walk-forward, Base stage, unit PF (return per position): DCA 0.66 - 0.68, Normal 0.56 - 0.57, Axis 0.555, Block 0.37. In cash PF the spread is small: DCA 0.575, Normal 0.563, Block 0.551. Main and Real agree on the order (DCA 0.68 - 0.80, Block 0.28 - 0.45 unit PF). |
-| A negative last close was the only gate that helped. | Of the gates compared (both polarities, range floors, last close positive or negative): Real stage PF 0.688 (13,747 closes) after a negative last close against 0.505 (17,480) after a positive one. Exec stage 0.689 against 0.304, but on 220 and 580 closes: too few to count as evidence. Every cell stays below 1 and the average close is still -0.10 % (the cost). |
+| A negative last close scored best at the Real stage of one walk-forward; Base shows the opposite. | Of the gates compared (both polarities, range floors, last close positive or negative): Real stage PF 0.688 (13,747 closes) after a negative last close against 0.505 (17,480) after a positive one. Exec stage 0.689 against 0.304, but on 220 and 580 closes: too few to count as evidence. On the 224,040 Base closes of a 7.2-day run the lane's own last close negative scored PF 0.572 and a positive one 0.623. Every cell stays below 1 and the average close is still -0.10 % (the cost). The setting is the operator's request and the default of a new connection, not an established edge (`docs/step-geometry.md`, "Measurements"). |
 | The 24-hour volatility ranking helps moderately. | Rank correlation between a symbol's average move and its PF is 0.65 – 0.73 over 12 symbols (`docs/volatility-universe.md`). |
 
 ## What was adopted
@@ -78,6 +78,6 @@ them), the engine's own exit code on observed closes, and the full modeled cost.
 The tight ranges cost 0.11 % per trade against distances of 0.3 – 1.4 %, and none of the four projects found a source whose entries
 beat that cost before selection. The configuration least likely to lose is therefore not the widest one, it is the one that
 (1) trades the most volatile liquid symbols, (2) uses the fade families, (3) keeps TP and SL as wide as the range allows inside the
-SL/TP cap, (4) asks for a negative last close and (5) promotes to real money only lanes whose forward PF beats the floor. Micro is the
+SL/TP cap, (4) asks for a negative last close (the operator's setting, unproven) and (5) promotes to real money only lanes whose forward PF beats the floor. Micro is the
 range where all of that is hardest; it is enabled by request and gated, and it is the first range to switch off if the x02
 comparison (`executionComparison`) shows a negative net result.

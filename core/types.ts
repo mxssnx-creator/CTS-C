@@ -208,11 +208,14 @@ export interface StageMetrics { stage: Stage; lanes: number; open: number; close
   executed?: ForwardMetrics
   execProfiles?: Partial<Record<ExecProfile["id"],ForwardMetrics>>
 }
+export interface LaneGuardStatus { engaged: boolean; blockedSpawns: number; heapMB: number; limitMB: number; engagedAt: number | null }
 export interface EngineSnapshot {
   settings: EngineSettings; catalogCount: number; symbolCount: number; processedCandles: number; updatedAt: number
   equity: number; peakEquity: number; maxDrawdownPct: number; stages: StageMetrics[]
   positions: (PaperPosition & { laneId: string; symbol: string; configId: string; stage: Stage; coordination: Coordination })[]
   trades: ClosedTrade[]; intents: ExecutionIntent[]; equityHistory: EngineState["equityHistory"]
   liveTrades: ClosedTrade[]
+  /** Present when the memory guard is armed: whether new child lanes are currently refused because the heap is nearly full. */
+  laneGuard?: LaneGuardStatus
   lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
 }

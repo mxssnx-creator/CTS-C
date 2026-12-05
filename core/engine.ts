@@ -11,14 +11,14 @@ import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
 import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
-import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
+import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
 import { advanceConfiguredSignal, advancePortedSources, historicalPortedSignals, marketReferenceBars, newSignalState } from "./replay"
 import { describeProfitFactor, POSITION_COST_PCT_DEFAULT } from "./metrics"
 import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import type { Candle, ClosedTrade, Coordination, Direction, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof } from "./types"
+import type { Candle, ClosedTrade, Coordination, Direction, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
 const LEGACY_STAGES = [...LAST_N_STAGES, "live"] as const
@@ -94,7 +94,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -321,6 +321,37 @@ export class TradingEngine {
   observeStageCloses(observer: (trade: Readonly<ClosedTrade>) => void) { this.stageCloseObserver = observer }
   private liveCloseObserver?:(trade:ClosedTrade)=>void
   observeLiveCloses(observer:(trade:ClosedTrade)=>void){this.liveCloseObserver=observer}
+  // Memory guard. A lane is about 3.7 KB, and every admitted parent spawns a child lane per window variant and coordination, so a wide
+  // Exec window grid can outgrow the heap and end the process (the earlier all-counts default exhausted a 3 GB heap on 8 symbols with 24
+  // hours of prehistory and trading). Armed with the heap limit, the engine stops creating NEW child and Base-Set lanes at 75 % of it and
+  // resumes below 60 %.
+  // Lanes that exist keep trading and settling; observation lanes (one per geometry, side and coordination) and Live lanes (the ones that place orders) are never refused.
+  private guardLimit = 0
+  private guardEngaged = false
+  private guardEngagedAt: number | null = null
+  private guardTick = 0
+  private guardBlocked = 0
+  private guardHeap = 0
+  setMemoryGuard(heapLimitBytes: number | undefined): void {
+    this.guardLimit = typeof heapLimitBytes === "number" && Number.isFinite(heapLimitBytes) && heapLimitBytes > 0 ? heapLimitBytes : 0
+    if (!this.guardLimit) { this.guardEngaged = false; this.guardEngagedAt = null; this.guardHeap = 0 } else this.measureHeap()
+  }
+  laneGuardStatus(): LaneGuardStatus | undefined {
+    return this.guardLimit ? { engaged: this.guardEngaged, blockedSpawns: this.guardBlocked, heapMB: Math.round(this.guardHeap / 1e6), limitMB: Math.round(this.guardLimit / 1e6), engagedAt: this.guardEngagedAt } : undefined
+  }
+  private measureHeap(): void {
+    this.guardHeap = process.memoryUsage().heapUsed
+    const ratio = this.guardHeap / this.guardLimit
+    if (!this.guardEngaged && ratio >= 0.75) { this.guardEngaged = true; this.guardEngagedAt = Date.now() }
+    else if (this.guardEngaged && ratio <= 0.6) this.guardEngaged = false
+  }
+  /** True while new lanes must not be created. Cheap: the heap is read once per 1,024 lane creations or refused spawns. */
+  private spawnBlocked(): boolean {
+    if (!this.guardLimit) return false
+    if ((++this.guardTick & 1023) === 0) this.measureHeap()
+    if (this.guardEngaged) this.guardBlocked++
+    return this.guardEngaged
+  }
   private state: EngineState
   private branches?: ParentBranches
   private geometry = new Map<string, StrategyConfig>()
@@ -1085,6 +1116,7 @@ export class TradingEngine {
       if (lane?.open || lane && (lane.lastTimestamp >= candle.timestamp || !this.validLineage(lane))) return
       if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) return
       const created = !lane
+      if (created && stage !== "live" && this.spawnBlocked()) return
       lane ??= this.lane(symbol,config,direction,coordination,stage)
       if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
           consumeBlockPause(lane,s.coordinations.block)) {
@@ -1210,6 +1242,7 @@ export class TradingEngine {
         const gate = windowMetrics(evidence,window.required,minPF,window.policy)
         if (!gate.qualified) continue
         const config = base ?? plan.baseConfig(geometry,window,true)
+        if (this.spawnBlocked()) continue
         const candidate = this.lane(symbol,config,direction,coordination,"base")
         const retention = this.sampleRetention(candidate)
         candidate.samples = frozenRetained(observation.samples,retention)
@@ -1586,7 +1619,7 @@ export class TradingEngine {
     const view={ settings: s, catalogCount: this.configs.length * (this.branches && !this.branches.exec ? lastNVariantCount(checkLastNGrid(s.catalog.strategyLastNGrid)) : 1), symbolCount: s.symbols.length, processedCandles: this.state.processedCandles, updatedAt: this.state.updatedAt,
       equity: this.state.equity, peakEquity: this.state.peakEquity, maxDrawdownPct: this.state.maxDrawdownPct, stages,
       positions, trades: this.recentTradeRows(),liveTrades:this.state.recentLiveTrades!, intents: this.state.intents, equityHistory: this.state.equityHistory, lanes,
-      ...(coordinationStats&&{coordinationStats}) }
+      ...(coordinationStats&&{coordinationStats}),...(this.guardLimit&&{laneGuard:this.laneGuardStatus()}) }
     return shared?view:structuredClone(view)
   }
 }

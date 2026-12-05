@@ -90,6 +90,91 @@ The lean selection belongs to the step geometry. The cost-ratio geometry (`strat
 research fixtures and library callers do not change. A saved Exec window that names no last outcome keeps its original meaning (a
 positive last close); only the windows of a new connection ask for a negative one.
 
+## Window grid and memory
+
+The Last-N windows multiply the work of the engine. A lane that qualifies at one stage spawns one lane per window variant and
+coordination at the next, so the number of **paths** (Base windows x the windows of Main x Real x Exec) decides the lane count, much
+more than the number of configurations does. A lane is about 3.7 KB of heap; a process needs roughly 100 MB plus that per lane.
+
+A new connection uses the compact grid `DEFAULT_EXEC_WINDOWS` (`core/last-n-grid.ts`): Base Long 10 / 30 x Short 4 / 8 x Last 1 / 2 / 3
+= 12 windows, and Short 4 / 8 x Last 1 / 2 / 3 = 6 windows at each of Main, Real and Exec, every last close **negative**:
+12 x 6 x 6 x 6 = **2,592 paths** per geometry and coordination. The grid with every count (`EXHAUSTIVE_EXEC_WINDOWS`, 100 Base windows
+and 40 per later stage, 6.4 million paths) stays selectable in the strategy lab. The strategy lab shows the path count of the chosen grid.
+
+Measured with `scripts/fast-sim.ts`: BTC and ETH, 12 hours of prehistory and 12 hours of trading, the default catalog (507
+configurations per symbol), one window grid per row (`--set strategyExecWindows=...`). Real and Exec had not started yet in 12 hours,
+so the later stages, where the variants multiply, are still empty in this table.
+
+| Grid (Base windows / windows per later stage) | Paths | Events | Candles per second | Peak heap |
+|---|---:|---:|---:|---:|
+| one path (the x01 preset): 1 / 1 | 1 | 9,600 | 474 | 104 MB |
+| wide Base only: 100 / 1 | 100 | 26,408 | 501 | 138 MB |
+| **default: 12 / 6** | 2,592 | 82,501 | 355 | 182 MB |
+| default plus inherited Long at the later stages: 12 / 12 | 20,736 | 154,351 | 302 | 287 MB |
+| one Base window, wide later stages: 1 / 40 | 64,000 | 164,586 | 303 | 273 MB |
+| every count: 100 / 40 | 6,400,000 | 583,562 | 137 | 617 MB |
+
+The Base counts are cheap because the Base stage evaluates one shared probe lane per geometry, side and coordination and builds the
+window variants from it lazily. The later stages are not: each variant needs its own lane and position. The earlier default (every
+count, negative last close) exhausted a 3 GB heap on 8 symbols with 24 hours of prehistory and 24 hours of trading (exit 134 after 216
+seconds). An 8-symbol walk-forward of the default plus inherited Long (20,736 paths, lean source selection, 6 windows of 72 h and 72 h) ended the
+same way at a 3 GB heap.
+
+**Memory guard.** A run that outgrows its heap degrades instead of aborting. At 75 % of the V8 heap limit the engine stops creating
+**new** lanes outside the Live stage and releases at 60 %; observation lanes and Live lanes are never refused, so a real order is never
+dropped by it. The state is `laneGuard` in the engine snapshot (`/api/terminal`, `engine.laneGuard`), in the readiness text of the
+runtime ("Memory guard engaged (X of Y MB heap): no new lanes are created, N refused") and in every window of the `fast-sim` report.
+`tests/memory-guard.test.ts` covers an absent guard, a far limit, engaging (refused spawns, kept observation lanes, the reported state), the Live exemption and releasing.
+
+## Measurements
+
+Recorded BingX mainnet one-minute candles, 21 days (`/home/user/sim/mainnet-21d`), the engine's own exit and cost code. The
+walk-forwards use 8 symbols (BTC, ETH, SOL, XRP, DOGE, LINK, ADA, LTC), 6 consecutive windows of 72 hours of prehistory and 72 hours
+of trading, a lean source selection (Signals and Inverse, fixed exit, 154 configurations per symbol) and the 0.11 % round-trip cost.
+The source screens of `docs/cross-project-review.md` use the same data.
+
+### Last close of the window (`lastOutcomes`)
+
+| Windows | Real closes | Real PF | Exec closes | Exec PF |
+|---|---:|---:|---:|---:|
+| negative last close at every stage | 13,747 | 0.688 | 220 | 0.689 |
+| positive last close | 17,480 | 0.505 | 580 | 0.304 |
+| both polarities | 78,496 | 0.516 | 3,526 | 0.273 |
+| negative, hold times x3 | 14,217 | 0.737 | 196 | 0.598 |
+| negative, `stageWindowScope` config or both | 13,747 | 0.688 | 220 | 0.689 |
+
+Read with care. The Exec samples (220 and 580) are too thin to rank anything, and every cell is below 1. A second measurement
+disagrees at the Base stage: of 224,040 Base closes (7.2 days, Normal coordination), the lane's own last close negative scored PF 0.572
+(-0.115 % per trade), a positive one 0.623 (-0.106 %). **A negative last close is the setting the operator asked for and the one the
+Real-stage walk-forward favored, not an established edge**; it stays the default of a new connection and the window grid keeps
+`lastOutcomes` selectable per stage. Tripling the hold times did not change the verdict (about 65 % of closes are time exits), so the
+hold factor keeps its default. The last row repeats the baseline to the last close: `stageWindowScope` does not act in `exec-branches`
+(`docs/config-wide-windows.md`).
+
+### Axis and Block (8 symbols, 6 windows of 24 h and 72 h, Base stage)
+
+| Setting | Normal PF | DCA PF | Block PF (cash PF) | Axis PF (closes) |
+|---|---:|---:|---:|---:|
+| Axis previous 8, last 3, outcome `any`, Block ratio 0.3, 3 steps (the earlier defaults) | 0.563 | 0.687 | 0.390 (0.551) | 0.506 (6,398) |
+| Axis negative, Block ratio 0.5, 1 step | 0.563 | 0.687 | 0.428 (0.557) | 0.377 (823) |
+| **Axis positive**, Block ratio 0.5, 2 steps | 0.563 | 0.687 | 0.366 (0.549) | **0.718** (650) |
+| Axis previous 16, last 5 (outcome `any`), Block ratio 0.3, Block auto on (window 8, 4 samples, PF 1.1) | 0.563 | 0.687 | 0.520 (0.548) | 0.488 (2,262) |
+| four other symbols (AVAX, DOT, NEAR, UNI), the Axis positive settings above | 0.635 | 0.785 | 0.417 (0.600) | 0.698 (736) |
+
+- **Axis**: a positive outcome of the reference lane scored best of the four settings on the first eight symbols (PF 0.72 against
+  0.38 - 0.51) and again on the second set of four (0.70 against Normal's 0.64). That is why `axisOutcome` defaults to `positive`, with
+  `axisPrevious` 8 and `axisLast` 3 (the earlier default was `any`). Its samples are small (650 and 736 Base closes; 12 Real closes in the
+  second set) and no Axis lane reached Exec in either run: this is a direction, not a measurement of a profit.
+- **Block** is the weakest coordination by return per position at every ratio and step count tried (PF 0.37 - 0.52), and its cash PF
+  (weighted by size) is about the same as Normal's (0.55 against 0.56). With Block auto on (each increase level is judged on its own
+  recent closes and used only above a PF floor of 1.1) the Block lanes reach Normal's PF at Main and Real (0.600 against 0.608; 0.442
+  against 0.443) and no more. Block does not add edge; it changes the size of a position, so the ratio is a sizing choice
+  (`docs/X01-LIVE-CHECKLIST.md`, forced minimums).
+- **DCA** is the best coordination at Base, Main and Real by return per position (0.69, 0.81 and 0.62 against Normal's 0.56, 0.60
+  and 0.43 in the first run), while its cash PF is within 0.02 of Normal's at Base and Main (0.575 against 0.563; 0.597 against 0.599).
+- One window of the second symbol set closed 207 Exec trades at PF 3.1 (Normal) and 3.6 (DCA). They all fall in one window of 72 hours
+  and no other window or symbol set repeats them: treat it as an outlier, not as a result.
+
 ## Settings
 
 | Setting | Meaning |
@@ -131,6 +216,15 @@ range's grid. They stay within about 0.07 percentage points of the research valu
 - `tests/sl-tp-limit.test.ts` — the limit across the settings form, flat settings, counts, the engine's lanes and open positions, and the
   Exec profile twins.
 - `tests/range-min-pf.test.ts`, `tests/run-x01.test.ts` — the per-range floor and the launcher flags.
+- `tests/memory-guard.test.ts`, `tests/exec-stage.test.ts` — the lane guard (engaging, releasing, Live lanes never refused) and the window grids
+  (the default's 2,592 paths, the exhaustive 6.4 million).
+- `tests/pooled-window-check.test.ts`, `tests/min-notional.test.ts`, `tests/x02-diffs.test.ts`, `tests/launcher-flags.test.ts` — the
+  causal window check, the exchange-minimum helper, the simulation-against-exchange report and the shared launcher flags.
 - `scripts/fast-sim.ts` — 8 symbols, 1 day of prehistory, 1 day of simulation (`--windows N` for walk-forward over 21 days of recorded
-  data); prints the stage, coordination, range and exit tables and checks the engine invariants.
-- `scripts/geometry-sweep.ts` — the whole grid against recorded 1-minute candles for choosing defaults.
+  data); prints the stage, coordination, range and exit tables and checks 23 engine invariants (cost, gross and net arithmetic, fills,
+  stop and take-profit reach, max-hold waits, lane samples within the window, admission proofs). `--dump-ndjson` writes every close for
+  `scripts/pooled-window-check.ts`.
+- `scripts/geometry-sweep.ts`, `scripts/source-screen.ts` — the whole grid and every source against recorded 1-minute candles for
+  choosing defaults.
+- `scripts/min-notional.ts` — what the sizes reach against the exchange's minimum order (public data); `scripts/x02-diffs.mjs` — the
+  simulation against the exchange fills of a running x02 runtime, by range.
