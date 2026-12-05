@@ -124,7 +124,7 @@ same way at a 3 GB heap.
 **new** lanes outside the Live stage and releases at 60 %; observation lanes and Live lanes are never refused, so a real order is never
 dropped by it. The state is `laneGuard` in the engine snapshot (`/api/terminal`, `engine.laneGuard`), in the readiness text of the
 runtime ("Memory guard engaged (X of Y MB heap): no new lanes are created, N refused") and in every window of the `fast-sim` report.
-`tests/memory-guard.test.ts` covers an absent guard, a far limit, engaging (refused spawns, kept observation lanes, the reported state), the Live exemption and releasing.
+`tests/memory-guard.test.ts` covers an absent guard, a far limit, engaging (refused spawns, kept observation lanes, the reported state), the Live exemption, releasing, and the runtime arming itself and showing the state in its readiness text.
 
 ## Measurements
 

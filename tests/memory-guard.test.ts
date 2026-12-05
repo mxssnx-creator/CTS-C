@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
+import { TerminalRuntime } from "../core/runtime"
+import { StateStore } from "../core/store"
 import type { Candle, EngineSettings } from "../core/types"
 
 // A steadily rising tape: every Trend entry qualifies its parents, so each window variant of each stage becomes a child lane.
@@ -86,4 +88,17 @@ test("the guard releases when the heap falls below 60 % of its limit and can be 
   assert.equal(engine.laneGuardStatus()!.engaged, false, "released at once when the limit is raised")
   engine.setMemoryGuard(undefined)
   assert.equal(engine.laneGuardStatus(), undefined)
+})
+
+test("the runtime arms its engine with the heap limit of the process and says so in its readiness status when the guard engages", () => {
+  const store = new StateStore(":memory:"), runtime = new TerminalRuntime("bingx-x02", store)
+  try {
+    const armed = runtime.engine.laneGuardStatus()
+    assert.ok(armed && armed.limitMB > 0 && armed.engaged === false, "armed with the V8 heap limit, not engaged")
+    assert.equal(runtime.snapshot().engine.laneGuard?.engaged, false)
+    runtime.engine.setMemoryGuard(process.memoryUsage().heapUsed / 2)
+    const shown = runtime.snapshot()
+    assert.equal(shown.engine.laneGuard?.engaged, true)
+    assert.match(String(shown.readiness.status), /^Memory guard engaged \(\d+ of \d+ MB heap\): no new lanes are created, \d+ refused$/)
+  } finally { runtime.shutdown(); store.close() }
 })

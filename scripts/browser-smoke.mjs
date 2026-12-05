@@ -135,13 +135,23 @@ try{
  assert.ok(await page.getByRole('checkbox',{name:'Parabolic SAR + DCA execution profile',exact:true}).isChecked())
  await page.getByLabel('Exec → Live minimum PF',{exact:true}).fill('1.15')
  await page.getByText('Independent Last-N Sets',{exact:true}).click()
+ // The buttons of a group toggle and the last selected one cannot be removed. A test that needs an exact selection therefore adds what it
+ // needs first and removes the rest afterwards, so it holds whatever window grid a connection starts with.
+ const pressed=group=>group.getByRole('button').evaluateAll(buttons=>buttons.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.textContent.trim()))
+ const choose=async(group,names,on=true)=>{for(const name of names){const button=group.getByRole('button',{name,exact:true});if(((await button.getAttribute('aria-pressed'))==='true')!==on)await button.click()}}
+ const thirty=page.getByRole('button',{name:'30',exact:true})
  const execLong=page.getByRole('group',{name:/^Exec Long/})
- await execLong.getByRole('button',{name:'No Long',exact:true}).click()
+ // A new connection starts on the compact grid: no Long block after Base, Short 4 and 8, Last 1 to 3, and a negative last close.
+ assert.deepEqual(await pressed(execLong),['No Long'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Short/}).filter({has:thirty})),['4','8'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1','2','3'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
+ await choose(execLong,['Base Long'])
+ await choose(execLong,['No Long'],false)
  for(const stage of ['Real','Exec']){
-  const thirty=page.getByRole('button',{name:'30',exact:true})
   const short=page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})
-  await short.getByRole('button',{name:'30',exact:true}).click()
-  await page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}).getByRole('button',{name:'negative',exact:true}).click()
+  await choose(short,['4','8','12','16','30'])
+  await choose(page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}),['positive','negative'])
  }
  await page.getByRole('button',{name:'Prepare Signals preset',exact:true}).click()
  await page.getByLabel('Signals source configurations',{exact:true}).selectOption(['sig-ema-cross-s','sig-coord-v2-r80-n3-i3-bzikk5k'])
@@ -158,6 +168,7 @@ try{
  for(const stage of ['real','exec']){
   assert.deepEqual(savedWindows[stage].short,[4,8,12,16,30])
   assert.deepEqual(savedWindows[stage].shortOutcomes,['positive','negative'])
+  assert.deepEqual(savedWindows[stage].lastOutcomes,['negative'],'the negative last close of a new connection survives a save')
  }
  assert.deepEqual([signals.strategyTrendDcaEnabled,signals.strategySarDcaEnabled],['true','true'])
  await page.getByLabel('Filter Signals sources',{exact:true}).fill('unmatched-no-source')
