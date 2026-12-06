@@ -6,8 +6,7 @@ x01 is the BingX **mainnet** account: real money. The launcher refuses to start 
 node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --symbols 50 --volume-factor 0.35 --warm-fast
 ```
 
-State on 6 December 2026: the x01 runtime is **not running**, and this build has never sent an order from it (the runtime's `intents`
-table has 0 rows). Nothing below is a claim about live results. Start x01 only after the gates of the next section are ticked.
+This document is a prelaunch checklist, not a live runtime or profitability report. Check the authenticated terminal status for the current x01 connection state. The 50-symbol forward replay is documented in `docs/X01-50-FAST-SIM-20261206.md`; its Live sample was negative and did not establish profitable strategies. Start live execution only when the gates of the next section are satisfied.
 
 ## Gates before the real-money start
 
