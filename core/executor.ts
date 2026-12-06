@@ -374,7 +374,6 @@ export class DemoExecutor {
     const now = this.now()
     if (intent.kind !== "close" && (now - intent.timestamp > (this.options.maxIntentAgeMs ?? 180_000) || intent.timestamp > now + 10_000)) throw new Error("Entry/add intent is stale or future-dated; no order submitted")
     if (!(intent.price > 0) || !Number.isFinite(intent.price)) throw new Error("Intent has no valid price")
-    if(intent.maxOrderNotional!==undefined&&(!Number.isFinite(intent.maxOrderNotional)||intent.maxOrderNotional<0))throw new Error('Invalid order notional cap')
     if (intent.kind !== "close") {
       if (!(intent.requestedQuantity > 0) || !Number.isFinite(intent.requestedQuantity) || !(intent.stopLossPct > 0) || !Number.isFinite(intent.stopLossPct)) throw new Error("Positive finite quantity and stop-loss distance are required")
       const existingGap = this.lots().some((lot) => lot.connectionId === intent.connectionId && lot.symbol === normalizeSymbol(intent.symbol) && lot.direction === intent.direction && ((lot.quantity > EPSILON && (lot.protection === "error" || lot.protection === "unknown"))||(lot.externalClosure?.confirmedAt&&lot.protection!=='closed')))
@@ -396,10 +395,6 @@ export class DemoExecutor {
       quantityAtPrecision(Math.ceil(baseMinimum*10**contract.quantityPrecision/quantum-1e-9)*quantum/10**contract.quantityPrecision*allocation,contract.quantityPrecision,'up')
     if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,Math.abs(requested)*1e-9))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
     if(intent.kind==='add'&&(openingQuantity+EPSILON<contract.minQuantity||openingQuantity*intent.price+EPSILON<contract.minNotional))throw new Error('Scaled addition is below the exchange minimum; its intended ratio cannot be placed')
-    // Reject excessive new risk before touching an existing lot's protective orders.
-    if(intent.kind!=='close'&&intent.maxOrderNotional&&openingQuantity*intent.price>intent.maxOrderNotional+EPSILON)throw new Error('Exchange-normalized size exceeds the configured order notional cap')
-    // Open exposure counts every owned lot, so new entries and adds cannot push the account past the ceiling. Closes are never blocked.
-    if(intent.kind!=='close'&&intent.maxOpenNotional){const exposure=this.lots().reduce((sum,row)=>row.quantity>EPSILON?sum+row.quantity*row.averageEntry:sum,0);if(exposure+openingQuantity*intent.price>intent.maxOpenNotional+EPSILON)throw new Error('Open exposure would exceed the configured limit')}
     if(intent.kind!=='close'){
       const tick=10**-contract.pricePrecision
       if(intent.price*intent.stopLossPct/100+Number.EPSILON<tick)throw new Error('Stop-loss distance is below one exchange price tick; select a larger step or ratio')

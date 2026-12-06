@@ -10,6 +10,13 @@ import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromAr
 
 const CONNECTION = 'bingx-x01'
 export { restrictionFromArgs }
+/** Presets select strategy settings; balance-based volume sizing is the only order-size control. */
+export function mergeX01LaunchSettings(preset, runSettings) {
+  const settings = { ...preset, ...runSettings }
+  delete settings.maxOrderNotional
+  delete settings.maxOpenNotional
+  return settings
+}
 const flag = (name, fallback) => flagIn(process.argv, name, fallback)
 const word = name => wordIn(process.argv, name)
 function writeObservation(directory, status) {
@@ -23,11 +30,10 @@ export async function runX01() {
   for (const file of ['.env.local', '.env']) if (existsSync(file)) loadEnvFile(file)
   if (!process.env.CTS_ADMIN_PASSWORD || process.env.CTS_ADMIN_PASSWORD.length < 12) throw new Error('CTS_ADMIN_PASSWORD of at least 12 characters is required')
   if (!(process.env.BINGX_X01_KEY && process.env.BINGX_X01_SECRET)) throw new Error('BINGX_X01_KEY and BINGX_X01_SECRET are required; x01 never reuses other credentials')
-  const symbolCount = flag('--symbols', 60), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), maxOrderNotional = flag('--max-order-notional', 5), volumeFactor = flag('--volume-factor', .15)
+  const symbolCount = flag('--symbols', 50), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), volumeFactor = flag('--volume-factor', .35)
   if (!Number.isInteger(symbolCount) || symbolCount < 1 || symbolCount > 500) throw new Error('--symbols must be 1..500')
   if (!validWarmupCount(historyCandles)) throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
-  if (!(maxOrderNotional > 0 && maxOrderNotional <= 10)) throw new Error('--max-order-notional must be above 0 and at most 10 USDT')
-  // Requested entry = baseNotional x volumeFactor / 5. Mainnet contracts require at least 2 USDT, so a smaller factor is lifted to the minimum on every entry.
+  // Requested entry = verified wallet balance x volumeFactor / 5. Exchange minimums and quantity precision still apply.
   if (!(volumeFactor > 0 && volumeFactor <= 100)) throw new Error('--volume-factor must be above 0 and at most 100')
   // Relate stays off unless asked: --relate loss|wins [--relate-steps N] [--relate-ratio X] [--relate-max-multiplier M]. The server validates the values.
   const relateMode = word('--relate')
@@ -41,8 +47,9 @@ export async function runX01() {
   const restriction = restrictionFromArgs()
   // The symbols are the most volatile liquid contracts by default (24-hour range); --symbol-selection exchange keeps the contract order.
   const universe = universeFromArgs()
-  // --preset <file>: a saved settings preset (research-data/*.json, field settings). Its values take precedence over the flags above.
+  // --preset <file>: saved strategy settings (research-data/*.json); explicit run limits below take precedence.
   const preset = presetFromArgs()
+  const initialSettings = mergeX01LaunchSettings(preset, { symbolCount, historyCandles, volumeFactor, ...relate, ...restriction, ...universe })
   const dataDir = resolve(process.env.CTS_DATA_DIR || '.data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 }); chmodSync(dataDir, 0o700)
   const port = Number(process.env.PORT || '3001')
@@ -68,8 +75,8 @@ export async function runX01() {
     if (!canContinue()) return
     await authenticate({ timeoutMs: STARTUP_REQUEST_TIMEOUT })
     if (!canContinue()) return
-    // Volume factor and per-order cap are explicit run choices; every other saved setting is kept.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...relate, ...restriction, ...universe, ...preset }, { sleep, canContinue })
+    // The verified account wallet balance supplies baseNotional; volumeFactor sizes entries and there are no order/exposure caps.
+    await saveInitialSettings(request, initialSettings, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {

@@ -3,10 +3,10 @@
 x01 is the BingX **mainnet** account: real money. The launcher refuses to start without both `--execute` and `--real-money`.
 
 ```bash
-node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --warm-fast
+node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --symbols 50 --volume-factor 0.35 --warm-fast
 ```
 
-State on 5 December 2026: the x01 runtime is **not running**, and this build has never sent an order from it (the runtime's `intents`
+State on 6 December 2026: the x01 runtime is **not running**, and this build has never sent an order from it (the runtime's `intents`
 table has 0 rows). Nothing below is a claim about live results. Start x01 only after the gates of the next section are ticked.
 
 ## Gates before the real-money start
@@ -14,34 +14,35 @@ table has 0 rows). Nothing below is a claim about live results. Start x01 only a
 - [ ] `npm run check` is green on the branch (typecheck, tests, build, runtime smoke) and the CI jobs of the pull request pass.
 - [ ] The x02 demo run with 50 symbols and the minimum volume factor completed: warm-up finished, `laneGuard.engaged` is false, every
   open position has its stop and take-profit, and `node scripts/x02-diffs.mjs` was read (simulation against exchange fills, by range).
-- [ ] The preset below is the one launched. A preset overrides the launcher flags.
+- [ ] The preset below is the one launched; explicit run choices override its saved symbol count and sizing.
 - [ ] The forced-minimum table below was re-run on the day of the start (`node --import tsx scripts/min-notional.ts`): the universe and the prices change daily.
 
 ## Preset in effect (`research-data/x01-live-working-preset.json`)
 
 | Setting | Value | Note |
 | --- | --- | --- |
-| Symbols | 80, ranked by 24-hour range (`symbolSelection: volatility`) | traded-value floor 1 M USDT, tokenized stocks and squeezes excluded. 120 only after steady state at 80. |
+| Symbols | 50, ranked by 24-hour range (`symbolSelection: volatility`) | traded-value floor 1 M USDT, tokenized stocks and squeezes excluded. |
 | Warm-up per symbol | 21 days (30,240 candles), `--warm-fast` | maximum 42 days. |
 | Geometry | `steps`, one step = 0.1 % of price, costs added (0.11 %) | `docs/step-geometry.md`. |
 | Ranges | Micro, Minimal, Short | TP and SL steps: Micro 2, 3, 4, 6 and 2, 4, 8; Minimal 5, 7, 10 and 3, 6, 10; Short 8, 11, 14 and 4, 8, 12. |
 | Stop limit | 2.5 times the take-profit (`strategyMaxSlTpRatio`) | |
 | Sources | Tactic `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25`; Inverse `inverse-failed-break-20`; Signals `sig-rsi-reversal-s` | the fade families scored best (`docs/cross-project-review.md`). |
 | Exit | `fixed` only: **174 configurations** per symbol | trailing scored the same as fixed and triples the engine's work. |
-| Exec windows | one path per stage: Base long 10, short 4, last 1; Main, Real and Exec short 4, last 1; every last close **negative** | the compact default grid of a new connection is wider (`docs/step-geometry.md`, "Window grid and memory"); the preset keeps one path so 80 symbols stay light. |
+| Exec windows | one path per stage: Base long 10, short 4, last 1; Main, Real and Exec short 4, last 1; every last close **negative** | the compact default grid of a new connection is wider (`docs/step-geometry.md`, "Window grid and memory"); the preset keeps one path so 50 symbols stay light. |
 | Gate mode | `exec-branches`, min PF 1.1 per stage, Auto PF on | the Auto PF floor binds; a plain Exec min PF above 1.1 changes nothing while Auto PF is on. |
-| Volume factor | 0.35, no order cap (`maxOrderNotional: 0`) | entry = 100 x 0.35 / 5 = 7 USDT at maximum verified leverage, never capped by price. |
-| Block add ratio | 0.3 | adds 2.10 USDT. See the table below. |
+| Volume factor | 0.35 | Live base notional tracks the verified USDT wallet balance; an entry is balance x 0.35 / 5 (7 USDT at a 100 USDT balance). Exchange minimums and quantity precision still apply. |
+| Order/exposure caps | none | The executor applies no per-order or aggregate notional ceiling. |
+| Block add ratio | 0.3 | add sizing is 30% of the captured entry budget (2.10 USDT at a 100 USDT wallet balance). See the table below. |
 | Live entry mode | `independent` | the simulation ran `real-mirror`; judge the first live entries with that difference in mind. |
 
-## Forced minimums (public data of 5 December 2026, the 80-symbol universe)
+## Forced minimums (public data of 5 December 2026, the prior 80-symbol universe)
 
 `node --import tsx scripts/min-notional.ts` (no credentials). The executor enforces the exchange minimum on every order: a size below it
 is rejected and never sent, which the simulation does not model.
 
 | Check | Result |
 | --- | --- |
-| Entry of 7.00 USDT meets the contract minimum | 78 of 80. Below it: AAVE-USDT (7.19 USDT) and ETH-USDT (12.71 USDT). |
+| Entry of 7.00 USDT meets the contract minimum | 78 of 80. Below it: AAVE-USDT (7.19 USDT) and ETH-USDT (12.71 USDT); the 10 USDT cap therefore excludes ETH-USDT. |
 | Minimum order over the 80 symbols | median 2.00 USDT, 90th percentile 3.24 USDT, largest 12.71 USDT. |
 | Block add at ratio 0.2 (1.40 USDT) | 0 of 80: every add would be rejected. |
 | Block add at ratio 0.3 (2.10 USDT, the preset) | 64 of 80. |
@@ -63,12 +64,12 @@ choice, not a source of edge.
 - [ ] Protection (stop and take-profit) present for every owned position.
 - [ ] No order or position outside the `ctsc_` set changed: compare the account's open orders and positions before and after the start.
 
-## Load and cycle times at 80 symbols
+## Load and cycle times at 50 symbols
 
 - [ ] Dispatch cycle p95 under 1 ms.
-- [ ] A kline cycle completes within the minute for all 80 symbols (`CTS_KLINE_INTERVAL_MS` paces it).
+- [ ] A kline cycle completes within the minute for all 50 symbols (`CTS_KLINE_INTERVAL_MS` paces it).
 - [ ] `laneGuard.engaged` stays false (`/api/terminal`, `engine.laneGuard`); heap and CPU are flat after warm-up.
-- [ ] 120 symbols only after the lines above hold for a full day at 80.
+- [ ] Increase beyond 50 symbols only after the lines above hold for a full day at 50.
 
 ## Differences against the validated simulation
 

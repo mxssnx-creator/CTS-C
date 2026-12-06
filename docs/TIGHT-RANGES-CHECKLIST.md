@@ -36,12 +36,12 @@ Status: **done** (implemented and tested), **measured** (a number exists, the an
 | Requirement | Implementation | Test or evidence | Status |
 |---|---|---|---|
 | Fix performance issues | compact default windows (2,592 paths instead of 6.4 million), engine memory guard at 75 % of the heap limit, probe-shared Base | `tests/memory-guard.test.ts` (incl. Live lanes never refused), `tests/exec-stage.test.ts`; table in `docs/step-geometry.md` "Window grid and memory" | done |
-| Simulations with 8 symbols, 1 day of prehistory, 1 day of trading | `node --import tsx scripts/fast-sim.ts --symbols 8 --prehist-hours 24 --sim-hours 24` | 23 engine invariants checked per run (cost = notional x round trip, gross = move x quantity, first fill is the entry, quantity and notional are sums of fills, stop and take-profit exits reached their distance, max-hold exits waited, lane samples within the window, every admission proof qualified) | pending: final run on the default selection |
+| x01-settings replay with 50 symbols, 1 day of prehistory, 1 day forward | `docs/X01-50-FAST-SIM-20261206.md`; `node --import tsx scripts/fast-sim.ts --symbols 50 --prehist-hours 24 --sim-hours 24 --preset research-data/x01-live-working-preset.json` | 23 invariants passed; p95 66.7 ms per 30-candle batch, peak heap 917 MB, guard disengaged. Live return PF 0.904 / cash PF 0.682 over 19 closes: **not a profitable result**. | measured; short sample only |
 | Correct order amounts, stacking, partials, executions, updates | executor and engine tests | `tests/executor.test.ts`, `tests/coordination-sizing.test.ts`, `tests/runtime-loop.test.ts`, `tests/progression-integrity.test.ts`, `tests/live-mirror.test.ts` | done |
 | Exchange minimums respected | the executor rejects an order below the contract minimum; `scripts/min-notional.ts` lists what the sizes reach | `tests/min-notional.test.ts`; `docs/X01-LIVE-CHECKLIST.md` (entry 7 USDT: 78 of 80; Block add 2.10 USDT: 64 of 80) | done |
 | Test with 50 symbols on x02 at the minimum volume factor, unrestricted | `scripts/run-x02.mjs --symbols 50 --volume-factor 0.01` | `scripts/x02-diffs.mjs` (simulation against exchange by range), `tests/x02-diffs.test.ts` | pending |
 | Adjust the minimal defaults from the simulation-exchange diffs | cost model (maker, taker, slippage) and range floors | the diff report of the x02 run | pending |
-| x01 live run with 80 symbols | `research-data/x01-live-working-preset.json`, `docs/X01-LIVE-CHECKLIST.md` | the checklist gates | **not running**; no order has been sent |
+| x01 live run with 50 symbols | `research-data/x01-live-working-preset.json`, `docs/X01-LIVE-CHECKLIST.md` | the checklist gates | **not running**; no order has been sent |
 
 ## The finding behind the statuses
 

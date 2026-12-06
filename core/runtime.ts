@@ -2,7 +2,7 @@ import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from 
 import { randomUUID } from 'node:crypto'
 import { getHeapStatistics } from 'node:v8'
 import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
-import { connectionClient, connectionCredentials,type BingxClient,type ClientOptions } from './bingx'
+import { connectionClient, connectionCredentials,type Balance,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
 import { planExecutionIntents } from './runtime-policy'
 import { closedHistory, planHistory, validateHistory, type HistoryPlan } from './history'
@@ -37,6 +37,12 @@ const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',8,1,256)
 const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',10,1,200)
 /** Opt-in: finish one cold symbol before starting the next, and serve live catch-up first. Off keeps the round-robin default. */
 const HISTORY_SEQUENTIAL=process.env.CTS_HISTORY_SEQUENTIAL==='1'
+/** Use the verified wallet balance as the live base so the volume factor scales with account size. */
+export function sizingNotionalFromBalance(balance:Balance):number{
+  if(!Number.isFinite(balance.balance)||balance.balance<=0||balance.balance>1e9)throw new Error('A positive verified USDT wallet balance is required for live sizing')
+  return balance.balance
+}
+const sameSizingNotional=(current:number,next:number)=>Math.abs(current-next)<Math.max(.01,Math.abs(current)*.001)
 export function historyBatchSize(processed:number,ms:number,max=HISTORY_BATCH_MAX,targetMs=HISTORY_BATCH_TARGET_MS) {
   return Math.max(1,Math.min(max,processed*2,Math.floor(targetMs*processed/Math.max(1,ms))))
 }
@@ -100,6 +106,8 @@ export class TerminalRuntime {
   }
   private validateLiveIntent(intent:import('./types').ExecutionIntent){
     if(!this.control.exchangeExecution||!this.engine.isLiveIntentEligible(intent.positionId))throw new Error('Entry/add signal is no longer active or its qualification changed; no exchange order submitted')
+    const account=this.store.get<{balance:number;updatedAt:number}>('account')
+    if(!account||!Number.isFinite(account.balance)||account.balance<=0||Date.now()-account.updatedAt>60_000)throw new Error('A fresh verified USDT wallet balance is required for volume-factor sizing; no exchange order submitted')
   }
   private ensureLease() {
     if(this.leaseLost)throw new Error('Execution ownership was lost; restart this process to reload durable state')
@@ -193,6 +201,7 @@ export class TerminalRuntime {
     this.executor = new DemoExecutor(this.store,this.createClient(this.connectionId),{connectionId:this.connectionId,beforeSubmit:()=>this.ensureLease(),validateIntent:(intent)=>this.validateLiveIntent(intent)})
     const [balance,contracts,quotes] = await Promise.all([this.client.balance(),this.client.contracts(),this.client.quotes()])
     this.ensureLease()
+    const liveBaseNotional=sizingNotionalFromBalance(balance)
     this.store.set('account',{...balance,updatedAt:Date.now(),source:connectionInfo(this.connectionId).environment})
     const available=new Set(quotes.filter(q=>q.price>0).map(q=>q.symbol))
     const priority=['BTC-USDT','ETH-USDT','SOL-USDT','XRP-USDT','BCH-USDT','DOGE-USDT']
@@ -209,7 +218,7 @@ export class TerminalRuntime {
     this.ensureLease()
     const settings=this.engine.settings
     // Removed symbols remain managed until their owned paper positions close.
-    this.engine.updateSettings({...settings,symbols})
+    this.engine.updateSettings({...settings,symbols,baseNotional:liveBaseNotional})
     const symbolFees:NonNullable<EngineSettings['symbolFees']>={},feeReadFailures:string[]=[]
     for(const symbol of symbols)if(settings.symbolFees?.[symbol])symbolFees[symbol]=settings.symbolFees[symbol]
     try{
@@ -376,6 +385,8 @@ export class TerminalRuntime {
     this.accountTask=Promise.resolve().then(()=>this.client.balance()).then(balance=>this.serial(async()=>{
       if(generation!==this.accountGeneration||this.leaseLost||!this.leased||!this.control.running)return
       this.ensureLease()
+      const liveBaseNotional=sizingNotionalFromBalance(balance)
+      if(!sameSizingNotional(this.engine.settings.baseNotional,liveBaseNotional))this.engine.updateSettings({...this.engine.settings,baseNotional:liveBaseNotional})
       this.store.set('account',{...balance,updatedAt:Date.now(),source:connectionInfo(this.connectionId).environment})
       this.accountError=null
     })).catch(error=>{

@@ -140,6 +140,14 @@ test("shared Block distributes its fixed notional budget and additive Block incr
   }
 })
 
+test("wallet balance changes resize future entries without creating new evidence cohorts",()=>{
+ const engine=new TradingEngine(settings()),identity=(engine as unknown as {coordinationIds:Record<string,string>}).coordinationIds
+ const before={...identity}
+ engine.updateSettings({baseNotional:200})
+ assert.deepEqual((engine as unknown as {coordinationIds:Record<string,string>}).coordinationIds,before)
+ assert.equal(engine.settings.baseNotional,200)
+})
+
 test("execution intents follow owned entry and close, persist IDs, and acknowledgements are idempotent", () => {
   const cfg = settings({ stageLastN: { base: 1, main: 1, real: 1 } }), engine = new TradingEngine(cfg)
   engine.processCandles("BTC-USDT", candles(500), { allowExecution: true })

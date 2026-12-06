@@ -164,15 +164,16 @@ export async function runX02() {
     if(!Number.isInteger(symbolCount)||symbolCount<1||symbolCount>500)throw new Error('--symbols must be 1..500')
     const historyIndex=process.argv.indexOf('--history-candles'),historyCandles=historyIndex<0?DEFAULT_WARMUP_CANDLES:Number(process.argv[historyIndex+1])
     if(!validWarmupCount(historyCandles))throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
-    // Run choices (the same flags as the x01 launcher): --volume-factor (default .01: every entry is lifted to the exchange minimum lot),
-    // --max-order-notional (default 10, 0 = no cap), the strategy restriction flags (--ranges, --range-tp, --exit-modes, ...), --symbol-selection,
+    // Run choices (the same flags as the x01 launcher): --volume-factor (default .01, applied to the verified wallet balance / 5),
+    // the strategy restriction flags (--ranges, --range-tp, --exit-modes, ...), --symbol-selection,
     // --min-quote-volume and --preset <file> (settings, applied last). Without restriction flags the full saved catalog runs. Everything else is kept.
     const volumeFactor = flagIn(process.argv, '--volume-factor', .01)
     if (!(volumeFactor > 0 && volumeFactor <= 100)) throw new Error('--volume-factor must be above 0 and at most 100')
-    const maxOrderNotional = flagIn(process.argv, '--max-order-notional', 10)
-    if (!(Number.isFinite(maxOrderNotional) && maxOrderNotional >= 0)) throw new Error('--max-order-notional must be 0 (no cap) or a positive USDT amount')
     const restriction = restrictionFromArgs(), universe = universeFromArgs(), preset = presetFromArgs()
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor, maxOrderNotional, ...restriction, ...universe, ...preset }, { sleep, canContinue })
+    const initialSettings = { symbolCount, historyCandles, volumeFactor, ...restriction, ...universe, ...preset }
+    delete initialSettings.maxOrderNotional
+    delete initialSettings.maxOpenNotional
+    await saveInitialSettings(request, initialSettings, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x02' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: message => console.error(message), publish: s => {

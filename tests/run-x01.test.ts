@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {restrictionFromArgs} from '../scripts/run-x01.mjs'
+import {mergeX01LaunchSettings, restrictionFromArgs} from '../scripts/run-x01.mjs'
 import {DEFAULTS, validateConfiguration} from '../core/settings-schema'
 
 const args = (...rest: string[]) => ['node', 'run-x01.mjs', ...rest]
 
 test('no restriction flags leave every setting to the preset and the defaults', () => {
   assert.deepEqual(restrictionFromArgs(args('--execute', '--real-money', '--symbols', '80')), {})
+})
+
+test('x01 explicit run choices override the preset and retired caps are stripped', () => {
+  const merged = mergeX01LaunchSettings(
+    {symbolCount: 80, volumeFactor: 0.5, maxOrderNotional: 10, maxOpenNotional: 100, strategyIndicationTypes: ['Signals']},
+    {symbolCount: 50, volumeFactor: 0.35, maxOrderNotional: 5},
+  )
+  assert.equal(merged.symbolCount, 50)
+  assert.equal(merged.volumeFactor, 0.35)
+  assert.equal('maxOrderNotional' in merged, false)
+  assert.equal('maxOpenNotional' in merged, false)
+  assert.deepEqual(merged.strategyIndicationTypes, ['Signals'])
 })
 
 test('step geometry flags describe whole steps for each range, the trailing grid and the range floors', () => {

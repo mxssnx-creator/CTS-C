@@ -13,7 +13,11 @@ import { DEFAULT_EXIT_MODES, type EngineSettings, type ExitMode } from './types'
  * exactly the way it runs.
  */
 export function applyFlatSettings(current: EngineSettings, rawInput: Record<string, unknown>, control: { symbolCount: number; historyCandles: number; symbolSelection?: string; symbolMinQuoteVolume?: number }): { settings: EngineSettings; input: Record<string, unknown> } {
-  let input = validateConfiguration(rawInput, { partial: true })
+  // Saved presets may still contain these retired limits. Ignore them so old settings cannot restore caps.
+  const withoutLegacyCaps = { ...rawInput }
+  delete withoutLegacyCaps.maxOrderNotional
+  delete withoutLegacyCaps.maxOpenNotional
+  let input = validateConfiguration(withoutLegacyCaps, { partial: true })
     const flat=flatEngineSettings(current,control)
     if(input.strategyGeometry!==undefined&&input.strategyGeometry!==flat.strategyGeometry&&input.strategyExitModes===undefined){
       // A geometry change keeps the exit modes both geometries know and otherwise falls back to that geometry's defaults.
@@ -48,7 +52,7 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
       if(key==='symbolCount'){if(!Number.isInteger(value)||Number(value)<1||Number(value)>500)throw new Error('Symbol count must be1..500');continue}
       const ratios:Record<string,'normal'|'axis'|'block'|'dca'|'relate'>={normalVolumeRatio:'normal',axisVolumeRatio:'axis',blockVolumeFactor:'block',dcaVolumeRatio:'dca',relateVolumeRatio:'relate'}
       if(ratios[key]){next.volumeRatios! [ratios[key]]=Number(value);continue}
-      if(key==='volumeFactor'||key==='baseNotional'||key==='maxOrderNotional'||key==='maxOpenNotional'){next[key]=Number(value);continue}
+      if(key==='volumeFactor'||key==='baseNotional'){next[key]=Number(value);continue}
       if(key==='variantBlockEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.block.enabled=value;continue}
       if(key==='variantDcaEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.dca.enabled=value;continue}
       if(key==='axisPrevEnabled'){if(typeof value!=='boolean')throw new Error('Boolean required');next.coordinations.axis.enabled=value;continue}

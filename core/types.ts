@@ -48,9 +48,6 @@ export interface EngineSettings {
   microStageWindowScope?: StageWindowScope | "inherit"
   connectionId: string; symbols: string[]; initialEquity: number; baseNotional: number; volumeFactor: number
   volumeRatios?:Partial<Record<Coordination,number>>
-  maxOrderNotional?:number
-  /** Ceiling in USDT on the notional of all open owned lots, entries and adds together. 0 disables. */
-  maxOpenNotional?:number
   symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>
   stageLastN: { base: number; main: number; real: number }
   stageMinPF: { base: number; main: number; real: number }
@@ -123,7 +120,7 @@ export interface PaperPosition {
   exitMode: ExitMode; maxHoldMinutes: number; notional: number
   trailingBasis?: "peak" | "entry"
   trailingReferencePrice?: number
-  trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;/** Price of the last dynamic bracket-trailing stop update. */trailingAnchor?:number;exitPolicyVersion?:number;maxOrderNotional?:number
+  trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;/** Price of the last dynamic bracket-trailing stop update. */trailingAnchor?:number;exitPolicyVersion?:number
   /** Bracket trailing: the peak move that arms the trail, and the dynamic give-back ratio. */
   trailStartPct?:number;trailRatio?:number
 }
@@ -180,8 +177,6 @@ export interface ExecutionIntent {
   timestamp: number; price: number; notional: number; takeProfitPct: number; stopLossPct: number; exitMode: ExitMode
   source: "real-qualified" | "exec-qualified"; status: "pending" | "acknowledged" | "rejected"
   exchangeOrderId?: string; error?: string
-  maxOrderNotional?:number
-  maxOpenNotional?:number
   qualificationId?:string
   minimumAddRatio?:number
   entryAllocationRatio?:number

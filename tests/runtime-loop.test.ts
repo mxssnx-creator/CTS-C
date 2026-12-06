@@ -72,11 +72,11 @@ async function isolated(work: (runtime: TerminalRuntime) => Promise<void>) {
     runtime.control.running = true
     runtime.control.exchangeExecution = true
     runtime.control.warmed = [...runtime.engine.settings.symbols]
-    getStore().set("account", { equity: 1000, updatedAt: Date.now() })
+    getStore().set("account", { asset:"USDT",balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0,updatedAt: Date.now() })
     let count = 0
     internal.client = {
       quotes: async () => runtime.engine.settings.symbols.map((symbol) => ({ symbol, price: 100 + (++count) / 1000, timestamp: Date.now() })),
-      balance: async () => ({ equity: 1000 }),
+      balance: async () => ({ asset:"USDT",balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0 }),
       candles: async () => { throw new Error("Already-warmed symbols should not fetch history") },
     }
     await work(runtime)
@@ -320,14 +320,14 @@ test('a malformed late history candle is rejected before any earlier slice mutat
 test("slow account reads cannot block quotes, duplicate refreshes, or history processing",async()=>{
  await isolated(async runtime=>{
   const internal=runtime as any,blocked=deferred<any>();let calls=0,quotes=0
-  getStore().set('account',{equity:1000,updatedAt:0})
+  getStore().set('account',{asset:'USDT',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0,updatedAt:0})
   internal.client.balance=()=>{calls++;return blocked.promise}
   internal.executor={process:async()=>[]}
   const tick=runtime.engine.processTick.bind(runtime.engine);runtime.engine.processTick=(...args)=>{quotes++;return tick(...args)}
   await within(internal.tick());const task=internal.accountTask;assert.ok(task)
   const seen=quotes;await within(internal.tick());assert.ok(quotes>seen);assert.equal(calls,1)
-  blocked.resolve({equity:1234});await task;assert.equal(getStore().get<any>('account').equity,1234);assert.equal(internal.accountTask,undefined)
-  getStore().set('account',{equity:1000,updatedAt:0});internal.client.balance=async()=>{calls++;throw Error('Temporary account read failure')}
+  blocked.resolve({asset:'USDT',balance:1234,equity:1234,availableMargin:1234,unrealizedPnl:0});await task;assert.equal(getStore().get<any>('account').equity,1234);assert.equal(internal.accountTask,undefined)
+  getStore().set('account',{asset:'USDT',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0,updatedAt:0});internal.client.balance=async()=>{calls++;throw Error('Temporary account read failure')}
   await within(internal.tick());await internal.accountTask;const failedCalls=calls
   await within(internal.tick());assert.equal(calls,failedCalls,'failed refresh observes its retry delay');assert.match(internal.accountError,/Account refresh/)
  })
@@ -336,7 +336,7 @@ test("slow account reads cannot block quotes, duplicate refreshes, or history pr
 test("a delayed account response cannot write after shutdown and replacement ownership",async()=>{
  await isolated(async runtime=>{
   const internal=runtime as any,blocked=deferred<any>()
-  getStore().set('account',{equity:1000,updatedAt:0});internal.client.balance=()=>blocked.promise;internal.executor={process:async()=>[]}
+  getStore().set('account',{asset:'USDT',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0,updatedAt:0});internal.client.balance=()=>blocked.promise;internal.executor={process:async()=>[]}
   await within(internal.tick());const task=internal.accountTask;assert.ok(task);runtime.shutdown()
   const replacement=new TerminalRuntime(),next=replacement as any
   try{next.ensureLease();getStore().set('account',{equity:2222,updatedAt:123});blocked.resolve({equity:9999});await task;assert.equal(getStore().get<any>('account').equity,2222);assert.equal(getStore().ownsLease(next.owner),true)}
@@ -569,7 +569,7 @@ test('explicit observed-study symbols survive native startup and invalid scopes 
   try {
    const internal=runtime as any,chosen=['ZZZ-USDT','ALT-USDT'];let reads=0;
    const symbols=['BTC-USDT','ETH-USDT',...chosen];
-   const client={balance:async()=>{reads++;return{equity:1000,available:1000}},contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async()=>({maker:.0002,taker:.0005})};
+   const client={balance:async()=>{reads++;return{asset:'USDT',balance:900,equity:1000,availableMargin:1000,unrealizedPnl:0}},contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async()=>({maker:.0002,taker:.0005})};
    internal.createClient=()=>client;internal.client=client;
    runtime.control.running=false;runtime.control.exchangeExecution=false;runtime.control.symbolCount=2;
    runtime.engine.updateSettings({symbols:chosen,catalog:{...runtime.engine.settings.catalog,microTradeStream:false}});
@@ -577,6 +577,7 @@ test('explicit observed-study symbols survive native startup and invalid scopes 
    await runtime.warmObservedHistory(chosen[0],[{timestamp:end,open:100,high:100,low:100,close:100,volume:1}]);
    await runtime.start({symbols:chosen});
    assert.deepEqual(runtime.engine.settings.symbols,chosen);
+   assert.equal(runtime.engine.settings.baseNotional,900,'live volume sizing follows the verified USDT wallet balance');
    assert.equal(runtime.engine.lastProcessedAt(chosen[0]),end,'startup preserves the exact observed-history generation');
    runtime.stop();reads=0;
    await assert.rejects(runtime.start({symbols:[chosen[0],chosen[0]]}),/Explicit symbols/);
@@ -598,7 +599,7 @@ test('startup ranks the universe by 24-hour volatility, drops squeezes and token
    const internal=runtime as any
    const stats:Record<string,[number,number]>={'BTC-USDT':[2,9e9],'ETH-USDT':[3,5e9],'SOL-USDT':[5,1e9],'XRP-USDT':[4,2e8],'AAA-USDT':[30,4e6],'BBB-USDT':[18,2e6],'CCC-USDT':[90,8e7],'NCSKNVDA2USD-USDT':[22,3e7]}
    const symbols=Object.keys(stats);let tickerCalls=0,tickerDown=false
-   const client={balance:async()=>({equity:1000,available:1000}),contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async()=>({maker:.0002,taker:.0005}),
+   const client={balance:async()=>({asset:'USDT',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0}),contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async()=>({maker:.0002,taker:.0005}),
     tickers24h:async()=>{tickerCalls++;if(tickerDown)throw new Error('ticker unavailable');return symbols.map(symbol=>({symbol,lastPrice:100,lowPrice:100,highPrice:100*(1+stats[symbol][0]/100),quoteVolume:stats[symbol][1]}))}};
    internal.createClient=()=>client;internal.client=client;
    runtime.control.running=false;runtime.control.exchangeExecution=false;runtime.control.symbolCount=3;

@@ -80,7 +80,7 @@ const OWN_PARSED_STATE = Symbol("engine-owned JSON state")
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   connectionId: "bingx-x02", symbols: ["BTC-USDT", "ETH-USDT", "SOL-USDT"], initialEquity: 10_000,
   baseNotional: 100, volumeFactor: .01, stageLastN: { base: 20, main: 8, real: 8 },
-  volumeRatios:{normal:1,axis:1,block:1,dca:1,relate:1},maxOrderNotional:0,maxOpenNotional:0,
+  volumeRatios:{normal:1,axis:1,block:1,dca:1,relate:1},
   stageGateMode:'continuous-ancestors',
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
@@ -145,8 +145,6 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     settings.rangeMinPF = {...settings.rangeMinPF}
   }
   for(const coordination of COORDINATIONS)finite(settings.volumeRatios![coordination]!,`${coordination} volume ratio`,.001,100)
-  finite(settings.maxOrderNotional??0,'maximum order notional',0,1e9)
-  finite(settings.maxOpenNotional??0,'maximum open notional',0,1e9)
   for (const stage of ["base", "main", "real"] as const) { finite(settings.stageLastN[stage], `${stage} lastN`, 1, settings.maxSamples, true); finite(settings.stageMinPF[stage], `${stage} PF`, 0, 999) }
   if(settings.stageBlocks)for(const [stage,policy]of Object.entries(settings.stageBlocks)){
     if(!["base","main","real"].includes(stage))throw new Error("Invalid block stage");checkBlockPolicy(policy);
@@ -620,7 +618,8 @@ export class TradingEngine {
     this.volumeWeights=relationalVolumeSettings(s.catalog.relationalVolumeRatios,true)
     this.fixedVolumeWeight=!this.volumeWeights.enabled||VOLUME_BUCKETS.every(bucket=>Object.keys(this.volumeWeights[bucket]).length===0)
       ? normalizedVolumeFactor(this.volumeWeights,{}) : undefined
-    const budgetKey = (coordination: Coordination, parameters: unknown) => [s.baseNotional,s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,s.maxOrderNotional??0,parameters]
+    // Account balance changes alter future ticket sizes, not strategy identity or evidence cohorts.
+    const budgetKey = (coordination: Coordination, parameters: unknown) => [s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters]
     this.profileDcaEconomicsId = hashId(JSON.stringify(budgetKey("dca",PROFILE_DCA_SIZING)))
     for (const coordination of COORDINATIONS) {
       let parameters = coordination === "normal" ? null : s.coordinations[coordination]
@@ -629,7 +628,7 @@ export class TradingEngine {
         parameters = manual
       }
       this.economicsIds[coordination] = hashId(JSON.stringify(budgetKey(coordination,parameters)))
-      this.coordinationIds[coordination] = hashId(JSON.stringify([s.baseNotional, s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,s.maxOrderNotional??0, parameters, s.stageLastN, s.stageMinPF,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
+      this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
   }
@@ -910,7 +909,7 @@ export class TradingEngine {
       exitMode, maxHoldMinutes: lane.config.maxHoldMinutes ?? 240, notional,
       trailingBasis: (lane.config.catalogVersion ?? 2)>=3?"peak":"entry",
       ...(isFixedTrailing(exitMode) ? { trailingReferencePrice: candle.close } : {}),
-      trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,maxOrderNotional:s.maxOrderNotional,
+      trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,
       ...(lane.config.trailStartPct!==undefined?{trailStartPct:lane.config.trailStartPct}:{}),...(lane.config.trailRatio!==undefined?{trailRatio:lane.config.trailRatio}:{}),
     }
     if (lane.coordination === "dca" && dca.auto?.enabled && !mirror) position.dcaProbePrices = []
@@ -1059,7 +1058,7 @@ export class TradingEngine {
     const intent: ExecutionIntent = { id, kind, positionId: position.id, requestedQuantity,
       connectionId: this.state.settings.connectionId, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction,
       timestamp: candle.timestamp, price: candle.close, notional: requestedQuantity * candle.close,
-      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,maxOrderNotional:position.maxOrderNotional,maxOpenNotional:this.state.settings.maxOpenNotional,qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
+      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
       ...(((lane.coordination==='block'&&position.sizing?.block.behavior!=='rounds')||lane.coordination==='dca')?{minimumAddRatio:lane.coordination==='block'?position.sizing?.block.ratio:position.sizing?.dca.multiplier}:{}),
       ...(position.parentPositionId ? lane.config.branch?.windows ? {execPositionId:position.parentPositionId} : {realPositionId:position.parentPositionId} : {}),
       source: lane.config.branch?.windows ? "exec-qualified" : "real-qualified", status: "pending" }

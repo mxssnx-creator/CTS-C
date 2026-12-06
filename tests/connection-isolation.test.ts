@@ -29,7 +29,7 @@ test('settings are strict and independent across account state stores and restar
  const demo=new TerminalRuntime('bingx-x02',demoStore),main=new TerminalRuntime('bingx-x01',mainStore)
  try{
   assert.throws(()=>main.saveFlatSettings({strategyTpFactor:1.2}),/step lists/,'static steps take no TP factor')
-  main.saveFlatSettings({stageGateMode:"processed-sets",symbolCount:35,axisVolumeRatio:2,blockVolumeFactor:.3,strategyGeometry:'cost-ratio',strategyExitModes:['fixed','trailing','trailing-only'],strategyTpFactor:1.2,strategySlFactor:.8,strategyTrailRatio:.5,holdTimeFactor:2,maxOrderNotional:10})
+  main.saveFlatSettings({stageGateMode:"processed-sets",symbolCount:35,axisVolumeRatio:2,blockVolumeFactor:.3,strategyGeometry:'cost-ratio',strategyExitModes:['fixed','trailing','trailing-only'],strategyTpFactor:1.2,strategySlFactor:.8,strategyTrailRatio:.5,holdTimeFactor:2})
   assert.equal(main.engine.settings.stageGateMode,'processed-sets');assert.equal(demo.engine.settings.stageGateMode,'exec-branches');assert.equal(demo.engine.settings.volumeRatios!.axis,1);assert.equal(main.engine.settings.volumeRatios!.axis,2)
   assert.equal(demo.control.symbolCount,100);assert.equal(main.control.symbolCount,35)
   assert.equal(main.control.running,false);assert.equal(demo.control.running,false)
@@ -50,7 +50,7 @@ test('50-symbol startup uses one account commission read without duplicate endpo
  const store=new StateStore(':memory:'),oldKey=process.env.BINGX_X02_KEY,oldSecret=process.env.BINGX_X02_SECRET
  process.env.BINGX_X02_KEY='test';process.env.BINGX_X02_SECRET='test';let reads=0
  const symbols=Array.from({length:50},(_,i)=>`A${i}-USDT`)
- const client={configured:true,balance:async()=>({equity:1000}),contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async(...args:unknown[])=>{reads++;assert.equal(args.length,0);return {maker:.0002,taker:.0005}}}
+ const client={configured:true,balance:async()=>({asset:'VST',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0}),contracts:async()=>symbols.map(symbol=>({symbol})),quotes:async()=>symbols.map(symbol=>({symbol,price:100,timestamp:Date.now()})),commission:async(...args:unknown[])=>{reads++;assert.equal(args.length,0);return {maker:.0002,taker:.0005}}}
  const runtime=new TerminalRuntime('bingx-x02',store,()=>client as any)
  try{runtime.control.symbolCount=50;await runtime.start();assert.equal(reads,1);assert.equal(runtime.engine.settings.symbols.length,50);assert.equal(Object.keys(runtime.engine.settings.symbolFees!).length,50);assert.deepEqual(runtime.control.feeReadFailures,[]);assert.equal(store.intents().length,0)}
  finally{runtime.shutdown();store.close();if(oldKey===undefined)delete process.env.BINGX_X02_KEY;else process.env.BINGX_X02_KEY=oldKey;if(oldSecret===undefined)delete process.env.BINGX_X02_SECRET;else process.env.BINGX_X02_SECRET=oldSecret}
@@ -59,7 +59,7 @@ test('50-symbol startup uses one account commission read without duplicate endpo
 test('a temporary commission failure retains the last verified economics and reports its source',async()=>{
  const store=new StateStore(':memory:'),oldKey=process.env.BINGX_X02_KEY,oldSecret=process.env.BINGX_X02_SECRET
  process.env.BINGX_X02_KEY='test';process.env.BINGX_X02_SECRET='test'
- const client={configured:true,balance:async()=>({equity:1000}),contracts:async()=>[{symbol:'BTC-USDT'}],quotes:async()=>[{symbol:'BTC-USDT',price:100,timestamp:Date.now()}],commission:async()=>{throw Error('Temporary read failure')}}
+ const client={configured:true,balance:async()=>({asset:'VST',balance:1000,equity:1000,availableMargin:1000,unrealizedPnl:0}),contracts:async()=>[{symbol:'BTC-USDT'}],quotes:async()=>[{symbol:'BTC-USDT',price:100,timestamp:Date.now()}],commission:async()=>{throw Error('Temporary read failure')}}
  const runtime=new TerminalRuntime('bingx-x02',store,()=>client as any)
  try{
   runtime.saveFlatSettings({symbolCount:1});runtime.engine.updateSettings({symbolFees:{'BTC-USDT':{makerFeePct:.02,takerFeePct:.05}},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Trend']}})
