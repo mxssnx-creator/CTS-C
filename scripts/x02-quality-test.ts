@@ -97,7 +97,7 @@ async function diagnostic(){
   for(const direction of ['long','short'] as const){
    const price=(await client.quotes()).find(q=>q.symbol===contract.symbol)!.price,id='diagnostic-'+randomUUID()
    const size=5.5*Math.max(contract.minQuantity,contract.minNotional/price)
-   const entry:ExecutionIntent={id:id+'-entry',connectionId:'bingx-x02',positionId:id,laneId:id,configId:'procedural-diagnostic',symbol:contract.symbol,direction,kind:'entry',requestedQuantity:size,notional:size*price,price,timestamp:Date.now(),takeProfitPct:2,stopLossPct:1,exitMode:'fixed',minimumAddRatio:.2,maxOrderNotional:25,source:'real-qualified',status:'pending'}
+   const entry:ExecutionIntent={id:id+'-entry',connectionId:'bingx-x02',positionId:id,laneId:id,configId:'procedural-diagnostic',symbol:contract.symbol,direction,kind:'entry',requestedQuantity:size,notional:size*price,price,timestamp:Date.now(),takeProfitPct:2,stopLossPct:1,exitMode:'fixed',minimumAddRatio:.2,source:'real-qualified',status:'pending'}
    async function verifyProtection(positionId:string){
      const lot=executor.lots().find(l=>l.executionIntent.positionId===positionId)
      if(!lot?.quantity||lot.protection!=='active')throw Error('No active protection for the native diagnostic lot')
@@ -185,9 +185,9 @@ function sample(final=false){
  return s
 }
 try{
- const settings=flat??{stageGateMode:'processed-sets',liveEntryMode:'real-mirror',prevPosWindow:20,mainEvalPosCount:8,realEvalPosCount:8,baseProfitFactor:1.1,mainProfitFactor:1.1,realProfitFactor:1.1,baseNotional:100,volumeFactor:.001,maxOrderNotional:25,strategyIndicationTypes:[...INDICATIONS],strategyEnabledRanges:['Micro','Low-Range','Minimal','Short'],strategyTpSteps:[2,8,12],strategySlRatios:[1],strategyExitModes:['fixed','trailing','trailing-only'],strategySignalTimeframes:[1],signalsMaxWindowDrawdownPct:3,microTradeStream:true,variantBlockEnabled:true,variantDcaEnabled:true,axisPrevEnabled:true,blockBehavior:'rounds',blockSize:3,blockVolumeRatio:.2,blockPauseRounds:1,blockMaxMultiplier:3}
+ const settings=flat??{stageGateMode:'processed-sets',liveEntryMode:'real-mirror',prevPosWindow:20,mainEvalPosCount:8,realEvalPosCount:8,baseProfitFactor:1.1,mainProfitFactor:1.1,realProfitFactor:1.1,baseNotional:100,volumeFactor:.001,strategyIndicationTypes:[...INDICATIONS],strategyEnabledRanges:['Micro','Low-Range','Minimal','Short'],strategyTpSteps:[2,8,12],strategySlRatios:[1],strategyExitModes:['fixed','trailing','trailing-only'],strategySignalTimeframes:[1],signalsMaxWindowDrawdownPct:3,microTradeStream:true,variantBlockEnabled:true,variantDcaEnabled:true,axisPrevEnabled:true,blockBehavior:'rounds',blockSize:3,blockVolumeRatio:.2,blockPauseRounds:1,blockMaxMultiplier:3}
  if(flat&&settings.stageGateMode!=='exec-branches')throw Error('A supplied x02 strategy settings file must use Exec branches')
- runtime.saveFlatSettings({...settings,symbolCount,historyCandles,maxOrderNotional:Math.min(25,Number(settings.maxOrderNotional)||25)})
+ runtime.saveFlatSettings({...settings,symbolCount,historyCandles})
  const {maker,taker}=baseline[2]
  runtime.engine.updateSettings({symbols:manifest.symbols,symbolFees:Object.fromEntries(manifest.symbols.map(symbol=>[symbol,{makerFeePct:Math.max(0,maker*100),takerFeePct:taker*100}]))})
  for(const d of manifest.datasets){

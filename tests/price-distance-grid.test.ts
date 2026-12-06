@@ -5,11 +5,11 @@ import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
 import { LAST_N_STAGES } from "../core/last-n-grid"
 import { STOP_DISTANCE_PCTS, TRAIL_DISTANCE_PCTS } from "../core/protection-grid"
 import { DEFAULTS, configurationCount, hydrate, validateConfiguration } from "../core/settings-schema"
-import { EXIT_MODES, type Candle } from "../core/types"
+import { LEGACY_EXIT_MODES, type Candle } from "../core/types"
 
 test("all exact protection distances and both trailing types have their own catalog IDs and Auto PF", () => {
-  const settings = validateConfiguration({ ...DEFAULTS, stageGateMode:"parent-branches", strategyEnabledRanges: ["Short"], strategyTpSteps: [12],
-    strategyIndicationTypes: ["Trend"], strategyExitModes: [...EXIT_MODES], strategyPriceDistancesEnabled: true,
+  const settings = validateConfiguration({ ...DEFAULTS, strategyGeometry: "cost-ratio", stageGateMode:"parent-branches", strategyEnabledRanges: ["Short"], strategyTpSteps: [12],
+    strategyIndicationTypes: ["Trend"], strategyExitModes: [...LEGACY_EXIT_MODES], strategyPriceDistancesEnabled: true,
     strategyLastNGrid: { base: [8, 12] }, autoPfEnabled: true })
   const rows = generateStrategyCatalog("offline", settings)
   assert.equal(rows.length, 2 * 21 * (1 + 25 * 4))

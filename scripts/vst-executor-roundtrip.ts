@@ -45,7 +45,7 @@ async function main() {
       const quantity = Math.ceil(Math.max(contract.minQuantity, contract.minNotional / price) * scale - 1e-9) / scale
       const entry: ExecutionIntent = { id: `${runId}-${direction}-entry`, kind: "entry", connectionId: "x02", laneId: runId, configId: "diagnostic",
         positionId: `${runId}-${direction}`, symbol: contract.symbol, direction, requestedQuantity: quantity, timestamp: Date.now(), price,
-        notional: quantity * price, takeProfitPct, stopLossPct, exitMode: "fixed",minimumAddRatio:blockRatio,maxOrderNotional:50, source: "real-qualified", status: "pending" }
+        notional: quantity * price, takeProfitPct, stopLossPct, exitMode: "fixed",minimumAddRatio:blockRatio, source: "real-qualified", status: "pending" }
       intents.push(entry)
       await drive(entry)
       let lot = executor.lots().find((row) => row.direction === direction)!

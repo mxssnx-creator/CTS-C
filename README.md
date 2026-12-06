@@ -135,7 +135,7 @@ PF divides positive net percentage outcomes by the absolute sum of negative outc
 
 The studio exposes range, step, ratio, exit, indication, gate, sizing, cost, Axis, Block, DCA, and Relate settings. Validated settings JSON can be exported and imported; an import updates the draft and requires the normal Save action. Changes generate new economic identities where needed, so incompatible configurations cannot borrow historical samples. Open positions retain their captured sizing and exit terms.
 
-Initial paper sizing is `baseNotional × (volumeFactor ÷ 5) × coordination ratio`. The default is `100 × (0.01 ÷ 5) = 0.20 USDT` before coordination adjustments. The executor normalizes the entry so that its smallest planned relative add can meet exchange minimums, then applies the same actual-entry scale to adds. Invalid small adds and orders above the notional cap are rejected before canceling existing protection. Confirmed receipts determine actual fills. The default universe targets 100 available contracts with a fixed initial symbol priority.
+Initial paper sizing is `baseNotional × (volumeFactor ÷ 5) × coordination ratio`. The default is `100 × (0.01 ÷ 5) = 0.20 USDT` before coordination adjustments. Live sizing uses the verified wallet balance for `baseNotional`. The executor normalizes entries to exchange minimums, then applies the same actual-entry scale to adds; exact-ratio adds that cannot meet the minimum are rejected before canceling existing protection. Confirmed receipts determine actual fills. There are no per-order or aggregate notional caps. The default universe targets 100 available contracts with a fixed initial symbol priority.
 
 ## x02 execution
 
@@ -164,7 +164,7 @@ npm run build
 node scripts/run-x02.mjs --execute
 ```
 
-The supervisor launches its own production server on `127.0.0.1`, signs in, saves **50 symbols, 1,440 warmup candles, volume factor 0.01, and a 10 USDT per-order cap** (`--symbols N` overrides the count), then enables x02 VST execution through the normal qualification gates. Other saved strategy settings remain in use. Run one server for that port/state directory.
+The supervisor launches its own production server on `127.0.0.1`, signs in, saves **50 symbols, 1,440 warmup candles, and volume factor 0.01** (`--symbols N` overrides the count), then enables x02 VST execution through the normal qualification gates. Live sizing uses the verified USDT wallet balance multiplied by volume factor / 5; no per-order or aggregate notional cap is applied. Other saved strategy settings remain in use. Run one server for that port/state directory.
 
 Large saved states can take longer to initialize: startup requests allow 120 seconds. A known ownership conflict before settings are changed may wait up to 60 seconds for the previous lease to expire; ambiguous trading actions are never blindly retried. Restored symbols recover the oldest missing closed candles first in chunks up to the configured history size, even after a longer interruption. A gap, stale response, or changed cursor prevents that symbol from being marked warm until the missing data are available. A detected live quote gap also sends that symbol back through recovery; historical replay does not submit new entries.
 

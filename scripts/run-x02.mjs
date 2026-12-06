@@ -6,6 +6,7 @@ import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
+import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn } from './launcher-flags.mjs'
 
 export const STARTUP_REQUEST_TIMEOUT = 120_000
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
@@ -145,7 +146,7 @@ export async function runX02() {
   const origin = `http://127.0.0.1:${port}`
   const logPath = join(dataDir, 'runtime-server.log'), log = openSync(logPath, 'a', 0o600)
   chmodSync(logPath, 0o600)
-  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
+  const child = spawn(process.execPath, ['scripts/start-server.mjs'], { env: { ...process.env, ...warmPacingFromArgs(), CTS_DATA_DIR: dataDir, CTS_HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore', log, log] })
   const completion = childCompletion(child)
   closeSync(log)
   let stopping = false, lastReported = ''
@@ -163,8 +164,16 @@ export async function runX02() {
     if(!Number.isInteger(symbolCount)||symbolCount<1||symbolCount>500)throw new Error('--symbols must be 1..500')
     const historyIndex=process.argv.indexOf('--history-candles'),historyCandles=historyIndex<0?DEFAULT_WARMUP_CANDLES:Number(process.argv[historyIndex+1])
     if(!validWarmupCount(historyCandles))throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
-    // Keep all other saved configuration and ownership state. A fresh database uses engine defaults.
-    await saveInitialSettings(request, { symbolCount, historyCandles, volumeFactor: .01,maxOrderNotional:10 }, { sleep, canContinue })
+    // Run choices (the same flags as the x01 launcher): --volume-factor (default .01, applied to the verified wallet balance / 5),
+    // the strategy restriction flags (--ranges, --range-tp, --exit-modes, ...), --symbol-selection,
+    // --min-quote-volume and --preset <file> (settings, applied last). Without restriction flags the full saved catalog runs. Everything else is kept.
+    const volumeFactor = flagIn(process.argv, '--volume-factor', .01)
+    if (!(volumeFactor > 0 && volumeFactor <= 100)) throw new Error('--volume-factor must be above 0 and at most 100')
+    const restriction = restrictionFromArgs(), universe = universeFromArgs(), preset = presetFromArgs()
+    const initialSettings = { symbolCount, historyCandles, volumeFactor, ...restriction, ...universe, ...preset }
+    delete initialSettings.maxOrderNotional
+    delete initialSettings.maxOpenNotional
+    await saveInitialSettings(request, initialSettings, { sleep, canContinue })
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x02' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: message => console.error(message), publish: s => {

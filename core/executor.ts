@@ -32,6 +32,8 @@ export interface ExecutorVenue {
   fills(orderId: string, startTs: number, endTs: number): Promise<VenueFill[]>
   ensureMaximumLeverage?(symbol:string,direction:'long'|'short',beforeWrite?:()=>void):Promise<number>
 }
+/** Fixed TP/SL and TP/SL with a trailing stop keep a resting take-profit order; trailing exits are engine-driven closes. */
+const hasTakeProfitOrder=(mode:ExecutionIntent["exitMode"])=>mode==="fixed"||mode==="bracket-trail-fixed"||mode==="bracket-trail-dynamic"
 interface Payload { intent: ExecutionIntent; order: OrderInput; role?: "protection" | "residual"; parentId?: string; generation?: string }
 interface Receipt { outcome: OrderOutcome; appliedQuantity: number; appliedNotional: number; feeQuantity?: number; feeError?: string }
 class ExecutionDeferred extends Error {}
@@ -372,7 +374,6 @@ export class DemoExecutor {
     const now = this.now()
     if (intent.kind !== "close" && (now - intent.timestamp > (this.options.maxIntentAgeMs ?? 180_000) || intent.timestamp > now + 10_000)) throw new Error("Entry/add intent is stale or future-dated; no order submitted")
     if (!(intent.price > 0) || !Number.isFinite(intent.price)) throw new Error("Intent has no valid price")
-    if(intent.maxOrderNotional!==undefined&&(!Number.isFinite(intent.maxOrderNotional)||intent.maxOrderNotional<0))throw new Error('Invalid order notional cap')
     if (intent.kind !== "close") {
       if (!(intent.requestedQuantity > 0) || !Number.isFinite(intent.requestedQuantity) || !(intent.stopLossPct > 0) || !Number.isFinite(intent.stopLossPct)) throw new Error("Positive finite quantity and stop-loss distance are required")
       const existingGap = this.lots().some((lot) => lot.connectionId === intent.connectionId && lot.symbol === normalizeSymbol(intent.symbol) && lot.direction === intent.direction && ((lot.quantity > EPSILON && (lot.protection === "error" || lot.protection === "unknown"))||(lot.externalClosure?.confirmedAt&&lot.protection!=='closed')))
@@ -394,12 +395,10 @@ export class DemoExecutor {
       quantityAtPrecision(Math.ceil(baseMinimum*10**contract.quantityPrecision/quantum-1e-9)*quantum/10**contract.quantityPrecision*allocation,contract.quantityPrecision,'up')
     if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,Math.abs(requested)*1e-9))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
     if(intent.kind==='add'&&(openingQuantity+EPSILON<contract.minQuantity||openingQuantity*intent.price+EPSILON<contract.minNotional))throw new Error('Scaled addition is below the exchange minimum; its intended ratio cannot be placed')
-    // Reject excessive new risk before touching an existing lot's protective orders.
-    if(intent.kind!=='close'&&intent.maxOrderNotional&&openingQuantity*intent.price>intent.maxOrderNotional+EPSILON)throw new Error('Exchange-normalized size exceeds the configured order notional cap')
     if(intent.kind!=='close'){
       const tick=10**-contract.pricePrecision
       if(intent.price*intent.stopLossPct/100+Number.EPSILON<tick)throw new Error('Stop-loss distance is below one exchange price tick; select a larger step or ratio')
-      if(intent.exitMode==='fixed'&&intent.price*intent.takeProfitPct/100+Number.EPSILON<tick)throw new Error('Take-profit distance is below one exchange price tick')
+      if(hasTakeProfitOrder(intent.exitMode)&&intent.price*intent.takeProfitPct/100+Number.EPSILON<tick)throw new Error('Take-profit distance is below one exchange price tick')
     }
     if (owned && (owned.laneId !== intent.laneId || owned.symbol !== symbol || owned.direction !== intent.direction)) throw new Error("Execution intent does not own this lot")
     if (owned && intent.kind === "entry") throw new Error("This position already owns a lot; use a qualified add intent")
@@ -462,7 +461,7 @@ export class DemoExecutor {
     const configuration = lot.executionIntent
     const inputs = protectionOrders({ symbol: lot.symbol, direction: lot.direction === "long" ? "LONG" : "SHORT", quantity: lot.quantity.toFixed(contract.quantityPrecision), clientOrderId: generation,
       stopLoss: Number((lot.averageEntry * (1 - sign * configuration.stopLossPct / 100)).toFixed(contract.pricePrecision)),
-      takeProfit: configuration.exitMode === "fixed" && configuration.takeProfitPct > 0 ? Number((lot.averageEntry * (1 + sign * configuration.takeProfitPct / 100)).toFixed(contract.pricePrecision)) : undefined })
+      takeProfit: hasTakeProfitOrder(configuration.exitMode) && configuration.takeProfitPct > 0 ? Number((lot.averageEntry * (1 + sign * configuration.takeProfitPct / 100)).toFixed(contract.pricePrecision)) : undefined })
     if (inputs.some((order) => !this.findRow(order.clientOrderId))) {
       await this.assertInventory(intent)
       this.protectionState(lot.id, "pending")

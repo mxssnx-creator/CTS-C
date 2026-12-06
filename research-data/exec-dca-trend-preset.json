@@ -1,5 +1,6 @@
 {
   "stageGateMode": "exec-branches",
+  "strategyGeometry": "cost-ratio",
   "strategyTrendDcaEnabled": false,
   "strategySarDcaEnabled": false,
   "strategyRsiContinuationDcaEnabled": false,
@@ -45,6 +46,6 @@
     "base": { "long": [10], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
     "main": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
     "real": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
-    "exec": { "long": ["none"], "short": [4, 8, 12], "last": [1], "lastOutcomes": ["positive", "negative"] }
+    "exec": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] }
   }
 }

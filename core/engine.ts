@@ -7,17 +7,18 @@ import { dcaStepVerdict, observeDcaStep, settleDcaSteps, validateDcaAuto } from 
 import {normalizedVolumeFactor,relationalVolumeSettings,SYSTEM_VOLUME_DIVISOR,VOLUME_BUCKETS} from "../shared/cts-volume/ratios";
 import { strategyProcessing, strategyTrailing } from "./strategy-processing"
 import { createHash } from "node:crypto"
-import { generateEngineCatalog } from "./catalog"
+import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
+import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
-import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
+import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
 import { advanceConfiguredSignal, advancePortedSources, historicalPortedSignals, marketReferenceBars, newSignalState } from "./replay"
 import { describeProfitFactor, POSITION_COST_PCT_DEFAULT } from "./metrics"
 import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import type { Candle, ClosedTrade, Coordination, Direction, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof } from "./types"
+import type { Candle, ClosedTrade, Coordination, Direction, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
 const LEGACY_STAGES = [...LAST_N_STAGES, "live"] as const
@@ -30,7 +31,7 @@ const contextIndex=(direction:Direction,coordination:Coordination,stage:Stage)=>
 const DIRTY_EPOCH=Symbol("dirtyEpoch"),LANE_CONTEXT=Symbol("laneContext"),CONTEXT_GENERATION=Symbol("contextGeneration")
 type LaneBookkeeping=LaneState&{[DIRTY_EPOCH]?:number;[LANE_CONTEXT]?:LaneContext;[CONTEXT_GENERATION]?:number}
 let tokenSequence=0
-const exitScratch={peak:0,stop:0,trailingActive:false,reason:undefined as ReturnType<typeof observedExit>["reason"]}
+const exitScratch={peak:0,stop:0,trailingActive:false,anchor:0,reason:undefined as ReturnType<typeof observedExit>["reason"]}
 type SignalRoute = {config: StrategyConfig; slot: number}
 type PortedSignalGroup = {minutes: number; ids: string[]; routes: SignalRoute[]; usesReferences: boolean}
 type SignalFrame = {routes: SignalRoute[]; ordinary: SignalRoute[]; ported: PortedSignalGroup[]}
@@ -79,7 +80,7 @@ const OWN_PARSED_STATE = Symbol("engine-owned JSON state")
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   connectionId: "bingx-x02", symbols: ["BTC-USDT", "ETH-USDT", "SOL-USDT"], initialEquity: 10_000,
   baseNotional: 100, volumeFactor: .01, stageLastN: { base: 20, main: 8, real: 8 },
-  volumeRatios:{normal:1,axis:1,block:1,dca:1,relate:1},maxOrderNotional:0,
+  volumeRatios:{normal:1,axis:1,block:1,dca:1,relate:1},
   stageGateMode:'continuous-ancestors',
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
@@ -89,6 +90,11 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
     dca: { enabled: true, steps: 2, distancePct: 1, multiplier: 2 }, relate: DEFAULT_RELATE },
 }
+/**
+ * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
+ * that research fixtures and library callers rely on.
+ */
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -129,8 +135,16 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     finite(settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec PF", 1.01, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1.01, 999)
   }
+  if (settings.rangeMinPF !== undefined) {
+    const map = settings.rangeMinPF as unknown
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Range PF must map ranges to numbers")
+    for (const [range, value] of Object.entries(map)) {
+      if (!(STRATEGY_RANGES as readonly string[]).includes(range)) throw new Error(`Unknown range ${range} for the range PF`)
+      finite(value as number, `${range} PF`, settings.stageGateMode === "exec-branches" ? 1.01 : 0, 999)
+    }
+    settings.rangeMinPF = {...settings.rangeMinPF}
+  }
   for(const coordination of COORDINATIONS)finite(settings.volumeRatios![coordination]!,`${coordination} volume ratio`,.001,100)
-  finite(settings.maxOrderNotional??0,'maximum order notional',0,1e9)
   for (const stage of ["base", "main", "real"] as const) { finite(settings.stageLastN[stage], `${stage} lastN`, 1, settings.maxSamples, true); finite(settings.stageMinPF[stage], `${stage} PF`, 0, 999) }
   if(settings.stageBlocks)for(const [stage,policy]of Object.entries(settings.stageBlocks)){
     if(!["base","main","real"].includes(stage))throw new Error("Invalid block stage");checkBlockPolicy(policy);
@@ -305,6 +319,37 @@ export class TradingEngine {
   observeStageCloses(observer: (trade: Readonly<ClosedTrade>) => void) { this.stageCloseObserver = observer }
   private liveCloseObserver?:(trade:ClosedTrade)=>void
   observeLiveCloses(observer:(trade:ClosedTrade)=>void){this.liveCloseObserver=observer}
+  // Memory guard. A lane is about 3.7 KB, and every admitted parent spawns a child lane per window variant and coordination, so a wide
+  // Exec window grid can outgrow the heap and end the process (the earlier all-counts default exhausted a 3 GB heap on 8 symbols with 24
+  // hours of prehistory and trading). Armed with the heap limit, the engine stops creating NEW child and Base-Set lanes at 75 % of it and
+  // resumes below 60 %.
+  // Lanes that exist keep trading and settling; observation lanes (one per geometry, side and coordination) and Live lanes (the ones that place orders) are never refused.
+  private guardLimit = 0
+  private guardEngaged = false
+  private guardEngagedAt: number | null = null
+  private guardTick = 0
+  private guardBlocked = 0
+  private guardHeap = 0
+  setMemoryGuard(heapLimitBytes: number | undefined): void {
+    this.guardLimit = typeof heapLimitBytes === "number" && Number.isFinite(heapLimitBytes) && heapLimitBytes > 0 ? heapLimitBytes : 0
+    if (!this.guardLimit) { this.guardEngaged = false; this.guardEngagedAt = null; this.guardHeap = 0 } else this.measureHeap()
+  }
+  laneGuardStatus(): LaneGuardStatus | undefined {
+    return this.guardLimit ? { engaged: this.guardEngaged, blockedSpawns: this.guardBlocked, heapMB: Math.round(this.guardHeap / 1e6), limitMB: Math.round(this.guardLimit / 1e6), engagedAt: this.guardEngagedAt } : undefined
+  }
+  private measureHeap(): void {
+    this.guardHeap = process.memoryUsage().heapUsed
+    const ratio = this.guardHeap / this.guardLimit
+    if (!this.guardEngaged && ratio >= 0.75) { this.guardEngaged = true; this.guardEngagedAt = Date.now() }
+    else if (this.guardEngaged && ratio <= 0.6) this.guardEngaged = false
+  }
+  /** True while new lanes must not be created. Cheap: the heap is read once per 1,024 lane creations or refused spawns. */
+  private spawnBlocked(): boolean {
+    if (!this.guardLimit) return false
+    if ((++this.guardTick & 1023) === 0) this.measureHeap()
+    if (this.guardEngaged) this.guardBlocked++
+    return this.guardEngaged
+  }
   private state: EngineState
   private branches?: ParentBranches
   private geometry = new Map<string, StrategyConfig>()
@@ -573,7 +618,8 @@ export class TradingEngine {
     this.volumeWeights=relationalVolumeSettings(s.catalog.relationalVolumeRatios,true)
     this.fixedVolumeWeight=!this.volumeWeights.enabled||VOLUME_BUCKETS.every(bucket=>Object.keys(this.volumeWeights[bucket]).length===0)
       ? normalizedVolumeFactor(this.volumeWeights,{}) : undefined
-    const budgetKey = (coordination: Coordination, parameters: unknown) => [s.baseNotional,s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,s.maxOrderNotional??0,parameters]
+    // Account balance changes alter future ticket sizes, not strategy identity or evidence cohorts.
+    const budgetKey = (coordination: Coordination, parameters: unknown) => [s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters]
     this.profileDcaEconomicsId = hashId(JSON.stringify(budgetKey("dca",PROFILE_DCA_SIZING)))
     for (const coordination of COORDINATIONS) {
       let parameters = coordination === "normal" ? null : s.coordinations[coordination]
@@ -582,7 +628,7 @@ export class TradingEngine {
         parameters = manual
       }
       this.economicsIds[coordination] = hashId(JSON.stringify(budgetKey(coordination,parameters)))
-      this.coordinationIds[coordination] = hashId(JSON.stringify([s.baseNotional, s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,s.maxOrderNotional??0, parameters, s.stageLastN, s.stageMinPF,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
+      this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
   }
@@ -618,7 +664,7 @@ export class TradingEngine {
     }
     if (this.branches?.exec && config && symbol && stage === "base") {
       return hashId(JSON.stringify(["base-observations",this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
-        coordination === "axis" ? this.state.settings.stageMinPF.base : null]))
+        coordination === "axis" ? this.stageWindowPolicy(config,"base").minPF : null]))
     }
     let identity=this.processedSets&&stage!=='base'?this.processedCoordinationIds[coordination]:this.coordinationIds[coordination]
     if(stage==='live'&&!this.processedSets&&this.realMirror)identity+=':real-mirror-v1'
@@ -695,13 +741,18 @@ export class TradingEngine {
     if (Object.isFrozen(lane.samples)) Object.freeze(samples)
     return {config: lane.config, samples, closedCount: lane.closedCount, timedSampleCount: Math.max(0, (times?.length ?? 0) - start)}
   }
+  /** The PF floor of the range of this configuration, when the range has its own. It replaces the stage minimum. */
+  private rangeFloor(config: StrategyConfig | undefined): number | undefined {
+    return config?.range ? this.state.settings.rangeMinPF?.[config.range] : undefined
+  }
   private stageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage) {
     const settings = this.state.settings
+    const rangeMin = this.rangeFloor(config)
     const ownBlocks = config?.branch?.windows?.[source]
-    if (ownBlocks) return { required: blockRequired(ownBlocks), minPF: source === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[source], blocks: ownBlocks }
-    if (source === "exec") return { required: 1, minPF: settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, blocks: undefined }
+    if (ownBlocks) return { required: blockRequired(ownBlocks), minPF: rangeMin ?? (source === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[source]), blocks: ownBlocks }
+    if (source === "exec") return { required: 1, minPF: rangeMin ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, blocks: undefined }
     const own = config?.stageLastN?.[source]
-    return { required: own ?? settings.stageLastN[source], minPF: settings.stageMinPF[source],
+    return { required: own ?? settings.stageLastN[source], minPF: rangeMin ?? settings.stageMinPF[source],
       blocks: own === undefined ? settings.stageBlocks?.[source] : undefined }
   }
   private stageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
@@ -858,7 +909,8 @@ export class TradingEngine {
       exitMode, maxHoldMinutes: lane.config.maxHoldMinutes ?? 240, notional,
       trailingBasis: (lane.config.catalogVersion ?? 2)>=3?"peak":"entry",
       ...(isFixedTrailing(exitMode) ? { trailingReferencePrice: candle.close } : {}),
-      trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,maxOrderNotional:s.maxOrderNotional,
+      trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,
+      ...(lane.config.trailStartPct!==undefined?{trailStartPct:lane.config.trailStartPct}:{}),...(lane.config.trailRatio!==undefined?{trailRatio:lane.config.trailRatio}:{}),
     }
     if (lane.coordination === "dca" && dca.auto?.enabled && !mirror) position.dcaProbePrices = []
     if (lane.coordination === "block" && block.auto?.enabled && !mirror) {
@@ -956,7 +1008,7 @@ export class TradingEngine {
     const trailingEnabled = Boolean(acceptedExec) || strategyTrailing(this.state.settings.catalog,lane.config)
     const exit=observedExitInto(exitScratch,open,candle.close,candle.timestamp,trailingEnabled,open.trailingBasis??((lane.config.catalogVersion??2)>=3?"peak":"entry"))
     open.peak=exit.peak
-    if((open.exitPolicyVersion??3)>=4){open.trailingActive=exit.trailingActive;if(exit.trailingActive)open.trailingStopPrice=exit.stop}
+    if((open.exitPolicyVersion??3)>=4){open.trailingActive=exit.trailingActive;if(exit.trailingActive){open.trailingStopPrice=exit.stop;if(open.exitMode==='bracket-trail-dynamic')open.trailingAnchor=exit.anchor}}
     const reason=exit.reason
     if (reason) return { type: "closed", laneId: lane.id, timestamp: candle.timestamp, stage: lane.stage, trade: this.close(lane, candle, reason) }
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return
@@ -1006,7 +1058,7 @@ export class TradingEngine {
     const intent: ExecutionIntent = { id, kind, positionId: position.id, requestedQuantity,
       connectionId: this.state.settings.connectionId, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction,
       timestamp: candle.timestamp, price: candle.close, notional: requestedQuantity * candle.close,
-      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,maxOrderNotional:position.maxOrderNotional,qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
+      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
       ...(((lane.coordination==='block'&&position.sizing?.block.behavior!=='rounds')||lane.coordination==='dca')?{minimumAddRatio:lane.coordination==='block'?position.sizing?.block.ratio:position.sizing?.dca.multiplier}:{}),
       ...(position.parentPositionId ? lane.config.branch?.windows ? {execPositionId:position.parentPositionId} : {realPositionId:position.parentPositionId} : {}),
       source: lane.config.branch?.windows ? "exec-qualified" : "real-qualified", status: "pending" }
@@ -1063,6 +1115,7 @@ export class TradingEngine {
       if (lane?.open || lane && (lane.lastTimestamp >= candle.timestamp || !this.validLineage(lane))) return
       if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) return
       const created = !lane
+      if (created && stage !== "live" && this.spawnBlocked()) return
       lane ??= this.lane(symbol,config,direction,coordination,stage)
       if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
           consumeBlockPause(lane,s.coordinations.block)) {
@@ -1129,7 +1182,7 @@ export class TradingEngine {
     }
     const baseSampleCounts = plan.baseSampleCounts(geometry)
     const windows = plan.baseWindows(geometry)
-    const minPF = s.stageMinPF.base
+    const minPF = this.rangeFloor(geometry) ?? s.stageMinPF.base
     const baseChoices = plan.baseChoices(geometry)
     const resumeBase = (coordination: Coordination, afterCount = 0) => {
       // A restored or busy probe cannot stall a Base Set with its own history.
@@ -1188,6 +1241,7 @@ export class TradingEngine {
         const gate = windowMetrics(evidence,window.required,minPF,window.policy)
         if (!gate.qualified) continue
         const config = base ?? plan.baseConfig(geometry,window,true)
+        if (this.spawnBlocked()) continue
         const candidate = this.lane(symbol,config,direction,coordination,"base")
         const retention = this.sampleRetention(candidate)
         candidate.samples = frozenRetained(observation.samples,retention)
@@ -1564,7 +1618,7 @@ export class TradingEngine {
     const view={ settings: s, catalogCount: this.configs.length * (this.branches && !this.branches.exec ? lastNVariantCount(checkLastNGrid(s.catalog.strategyLastNGrid)) : 1), symbolCount: s.symbols.length, processedCandles: this.state.processedCandles, updatedAt: this.state.updatedAt,
       equity: this.state.equity, peakEquity: this.state.peakEquity, maxDrawdownPct: this.state.maxDrawdownPct, stages,
       positions, trades: this.recentTradeRows(),liveTrades:this.state.recentLiveTrades!, intents: this.state.intents, equityHistory: this.state.equityHistory, lanes,
-      ...(coordinationStats&&{coordinationStats}) }
+      ...(coordinationStats&&{coordinationStats}),...(this.guardLimit&&{laneGuard:this.laneGuardStatus()}) }
     return shared?view:structuredClone(view)
   }
 }

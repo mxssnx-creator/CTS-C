@@ -13,7 +13,7 @@ Normal, so return-PF cannot change. Only the cash result and the drawdown move. 
 
 The defaults are N = 5, X = 0.2 and a cap of 2: a loss series sizes the orders 1.0, 1.2, 1.4, 1.6, 1.8, 2.0 times base
 and, if the sixth order also loses, starts again at 1.0. With X = 0.4, N = 4 and a cap of 2.6 the orders are 1.0, 1.4, 1.8,
-2.2, 2.6. Order notional is capped separately by `maxOrderNotional`.
+2.2, 2.6. Live base sizing follows the verified USDT wallet balance multiplied by the configured volume factor; there is no separate per-order notional cap.
 
 ## When a relation may be raised
 

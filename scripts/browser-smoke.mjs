@@ -73,9 +73,18 @@ try{
  await page.getByRole('button',{name:'Activity',exact:true}).click();await page.getByRole('heading',{name:'Event stream'}).waitFor()
  await page.getByRole('button',{name:'Connections',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Verify & start x02'}).isEnabled(),false)
  await page.getByLabel('Trading connection',{exact:true}).selectOption('bingx-x01');await page.getByRole('heading',{name:'X01 execution control',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Verify & start x01 mainnet'}).isEnabled(),false)
- await page.getByRole('button',{name:'Strategy lab',exact:true}).click();await page.getByLabel('Exec → Live minimum PF',{exact:true}).fill('1.2');await page.getByRole('button',{name:'Save configuration',exact:true}).click();await page.getByText('Strategy configuration saved to x01.',{exact:true}).waitFor()
+ await page.getByRole('button',{name:'Strategy lab',exact:true}).click();await page.getByLabel('Exec → Live minimum PF',{exact:true}).fill('1.2')
+ // A new connection runs on the static step geometry: the step, the stop limit and the range floors are saved with the rest.
+ assert.equal(await page.getByLabel('Step 1 = % of market price',{exact:true}).inputValue(),'0.1')
+ assert.equal(await page.getByLabel('Max SL ÷ TP ratio',{exact:true}).inputValue(),'2.5')
+ await page.getByLabel('Step 1 = % of market price',{exact:true}).fill('0.12')
+ await page.getByLabel('Max SL ÷ TP ratio',{exact:true}).fill('1.8')
+ await page.getByLabel('Micro minimum PF',{exact:true}).fill('1.05')
+ await page.getByRole('button',{name:'Save configuration',exact:true}).click();await page.getByText('Strategy configuration saved to x01.',{exact:true}).waitFor()
  const x01=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x01')).json()).settings
  assert.equal(x01.execMinPF,'1.2')
+ assert.deepEqual([x01.strategyGeometry,x01.stepUnitPct,x01.strategyMaxSlTpRatio],['steps','0.12','1.8'])
+ assert.equal(JSON.parse(x01.rangeMinPF).Micro,1.05)
  assert.equal(x01.strategyExecSingleEntry,'true')
  assert.equal((await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings.mainEvalPosCount,'7')
  await page.getByLabel('Trading connection',{exact:true}).selectOption('bingx-x02');await page.getByLabel('Main completed samples',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('input[type=number]')!==null)
@@ -126,13 +135,23 @@ try{
  assert.ok(await page.getByRole('checkbox',{name:'Parabolic SAR + DCA execution profile',exact:true}).isChecked())
  await page.getByLabel('Exec → Live minimum PF',{exact:true}).fill('1.15')
  await page.getByText('Independent Last-N Sets',{exact:true}).click()
+ // The buttons of a group toggle and the last selected one cannot be removed. A test that needs an exact selection therefore adds what it
+ // needs first and removes the rest afterwards, so it holds whatever window grid a connection starts with.
+ const pressed=group=>group.getByRole('button').evaluateAll(buttons=>buttons.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.textContent.trim()))
+ const choose=async(group,names,on=true)=>{for(const name of names){const button=group.getByRole('button',{name,exact:true});if(((await button.getAttribute('aria-pressed'))==='true')!==on)await button.click()}}
+ const thirty=page.getByRole('button',{name:'30',exact:true})
  const execLong=page.getByRole('group',{name:/^Exec Long/})
- await execLong.getByRole('button',{name:'No Long',exact:true}).click()
+ // A new connection starts on the compact grid: no Long block after Base, Short 4 and 8, Last 1 to 3, and a negative last close.
+ assert.deepEqual(await pressed(execLong),['No Long'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Short/}).filter({has:thirty})),['4','8'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1','2','3'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
+ await choose(execLong,['Base Long'])
+ await choose(execLong,['No Long'],false)
  for(const stage of ['Real','Exec']){
-  const thirty=page.getByRole('button',{name:'30',exact:true})
   const short=page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})
-  await short.getByRole('button',{name:'30',exact:true}).click()
-  await page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}).getByRole('button',{name:'negative',exact:true}).click()
+  await choose(short,['4','8','12','16','30'])
+  await choose(page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}),['positive','negative'])
  }
  await page.getByRole('button',{name:'Prepare Signals preset',exact:true}).click()
  await page.getByLabel('Signals source configurations',{exact:true}).selectOption(['sig-ema-cross-s','sig-coord-v2-r80-n3-i3-bzikk5k'])
@@ -149,6 +168,7 @@ try{
  for(const stage of ['real','exec']){
   assert.deepEqual(savedWindows[stage].short,[4,8,12,16,30])
   assert.deepEqual(savedWindows[stage].shortOutcomes,['positive','negative'])
+  assert.deepEqual(savedWindows[stage].lastOutcomes,['negative'],'the negative last close of a new connection survives a save')
  }
  assert.deepEqual([signals.strategyTrendDcaEnabled,signals.strategySarDcaEnabled],['true','true'])
  await page.getByLabel('Filter Signals sources',{exact:true}).fill('unmatched-no-source')
@@ -170,7 +190,7 @@ try{
  const dca=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings
  assert.deepEqual([dca.historyCandles,dca.dcaDistancePct,dca.dcaMultiplier],['14400','0.25','0.5'])
  assert.deepEqual([dca.strategyTrendDcaEnabled,dca.strategySarDcaEnabled],['false','false'])
- assert.deepEqual(JSON.parse(dca.strategyExecWindows).exec.short,[4,8,12])
+ assert.deepEqual(JSON.parse(dca.strategyExecWindows).exec.short,[4])
  const replay=page.getByRole('region',{name:'Historical replay study'})
  await replay.getByLabel('VST demo market feed',{exact:true}).uncheck()
  await replay.getByLabel('Completed candles').selectOption('500')

@@ -133,23 +133,23 @@ test('paper/exchange comparisons persist exact position pairs across restart and
  assert.throws(()=>executor.recordSimulatedClose('x02',{...simulated,netReturnPct:5}),/changed/)
 })
 
-test('notional cap includes exchange minimums and rejects additions before canceling protection',async t=>{
+test('orders are sized by volume factor with no per-order or aggregate notional ceilings',async t=>{
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
- const tooSmall=intent({id:'min-cap',requestedQuantity:.0001,maxOrderNotional:.5})
- assert.equal(status(await executor.process([tooSmall]),tooSmall.id),'rejected');assert.equal(venue.submitted.length,0)
- assert.equal(status(await executor.process([intent()]),'entry-1'),'acknowledged')
- const added=intent({id:'capped-add',kind:'add',maxOrderNotional:100})
- assert.equal(status(await executor.process([added]),added.id),'rejected')
- assert.equal(venue.canceled.length,0);assert.equal(executor.lots()[0].protection,'active')
- const close=intent({id:'cap-close',kind:'close',maxOrderNotional:.1})
+ const first=intent({id:'entry-a',positionId:'position-a'})
+ assert.equal(status(await executor.process([first]),first.id),'acknowledged')
+ const second=intent({id:'entry-b',positionId:'position-b'})
+ assert.equal(status(await executor.process([second]),second.id),'acknowledged','a second $200 ticket is not blocked by a $250 aggregate ceiling')
+ const added=intent({id:'uncapped-add',kind:'add',positionId:'position-a',requestedQuantity:2})
+ assert.equal(status(await executor.process([added]),added.id),'acknowledged','an add is not blocked by a per-order ceiling')
+ const close=intent({id:'uncapped-close',kind:'close',positionId:'position-a'})
  assert.equal(status(await executor.process([close]),close.id),'acknowledged');assert.equal(executor.lots()[0].quantity,0)
 })
 
-test('Block round allocation multiplies the normalized base quantity and still observes the cap',async t=>{
+test('Block round allocation multiplies the normalized base quantity without a notional cap',async t=>{
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
- const entry=intent({requestedQuantity:.0014,entryAllocationRatio:1.4,maxOrderNotional:2})
+ const entry=intent({requestedQuantity:.0014,entryAllocationRatio:1.4})
  assert.equal(status(await executor.process([entry]),entry.id),'acknowledged')
  assert.equal(Number(venue.markets()[0].quantity),.014,'minimum base .01 must be multiplied by 1.4')
  assert.equal(executor.lots()[0].quantity,.014)
@@ -203,7 +203,7 @@ test('execution PF uses actual net returns of closed lots and keeps losing quali
 test('exchange minimum normalization preserves Block entry/add proportions using one captured scale',async t=>{
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
- const entry=intent({requestedQuantity:.001,minimumAddRatio:.2,maxOrderNotional:10})
+ const entry=intent({requestedQuantity:.001,minimumAddRatio:.2})
  assert.equal(status(await executor.process([entry]),entry.id),'acknowledged')
  assert.equal(executor.lots()[0].quantity,.05)
  const add={...entry,id:'proportional-add',kind:'add' as const,requestedQuantity:.0002}
@@ -219,7 +219,7 @@ test('a final partial entry uses its actual scale and refuses an impossible smal
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
  venue.submit=async input=>({status:'accepted',clientOrderId:input.clientOrderId,order:makeOrder(input,{status:'CANCELED',filledQuantity:.025}),recovered:false})
- const entry=intent({requestedQuantity:.001,minimumAddRatio:.2,maxOrderNotional:10})
+ const entry=intent({requestedQuantity:.001,minimumAddRatio:.2})
  assert.equal(status(await executor.process([entry]),entry.id),'acknowledged');assert.equal(executor.lots()[0].entryQuantityScale,25)
  const add={...entry,id:'partial-small-add',kind:'add' as const,requestedQuantity:.0002}
  assert.equal(status(await executor.process([add]),add.id),'rejected');assert.equal(venue.canceled.length,0);assert.equal(executor.lots()[0].protection,'active')
@@ -228,7 +228,7 @@ test('a final partial entry uses its actual scale and refuses an impossible smal
 test('relative sizing stays exact when the exchange minimum falls between lot steps',async t=>{
  const store=new StateStore(':memory:');t.after(()=>store.close())
  const venue=new Venue(),executor=new DemoExecutor(store,venue)
- const entry=intent({price:103,requestedQuantity:.001,minimumAddRatio:.2,maxOrderNotional:10})
+ const entry=intent({price:103,requestedQuantity:.001,minimumAddRatio:.2})
  assert.equal(status(await executor.process([entry]),entry.id),'acknowledged')
  assert.equal(Number(venue.markets()[0].quantity),.05)
  const add={...entry,id:'fractional-step-add',kind:'add' as const,requestedQuantity:.0002}

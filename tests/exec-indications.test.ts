@@ -34,7 +34,9 @@ test("native RSI, SAR, Trend and Breakout signals produce qualified Exec entries
     const batch = new TradingEngine(runtime.engine.settings)
     batch.processCandles(symbol,warmup,{eventLimit:0})
     await runtime.warmObservedHistory(symbol,warmup)
-    assert.deepEqual(runtime.engine.snapshot(),batch.snapshot())
+    // `laneGuard` is the runtime's heap telemetry (its engine is armed with the V8 limit, the batch engine is not): it is not simulated state
+    const { laneGuard: _telemetry, ...warmed } = runtime.engine.snapshot()
+    assert.deepEqual(warmed,batch.snapshot())
     assert.deepEqual(runtime.engine.pendingIntents(),[])
     runtime.shutdown()
     resumed=new TerminalRuntime("bingx-x02",store)

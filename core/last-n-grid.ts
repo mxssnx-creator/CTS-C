@@ -15,13 +15,35 @@ export const EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
 export const EXEC_LONG_MODES = ["none", "inherit"] as const
 export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
+export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1.1
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; lastOutcomes?: readonly Polarity[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
-const shortLast = { short: DEFAULT_SHORT_COUNTS, last: EXEC_LAST_COUNTS }
-const inherited = { ...shortLast, long: EXEC_LONG_MODES }
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...shortLast, long: EXEC_LONG_COUNTS }, main: inherited, real: inherited, exec: inherited }
+/**
+ * Windows of a new connection: a compact grid with a NEGATIVE last close at every stage. On the tight ranges a lane whose latest close
+ * was a loss was the better entry in one walk-forward over 21 days of mainnet candles (8 symbols, 6 windows of 72 h prehistory and 72 h
+ * trading): Real stage PF 0.69 after a negative last close against 0.51 after a positive one, Exec 0.69 against 0.30 (`docs/step-geometry.md`).
+ * A saved configuration that names no outcome keeps the meaning it was written with (positive, `execLastOutcomes`), so lane ids and
+ * restored checkpoints do not change under it.
+ *
+ * The grid is small on purpose. Every admitted parent spawns a lane per window variant and coordination at the next stage, and a lane is
+ * about 3.7 KB, so the variants multiply from stage to stage. With the all-counts grid (`EXHAUSTIVE_EXEC_WINDOWS`: 100 Base windows and 40
+ * per later stage, 6.4 million paths) the default catalog exhausted a 3 GB heap on 8 symbols (24 h prehistory, 24 h trading). On 2 symbols
+ * and 12 hours, before Real and Exec had started, it already made 7 times the events at 137 candles per second and 617 MB of heap, against
+ * 355 candles per second and 182 MB for this grid (12 Base windows and 6 per later stage, 2,592 paths). The Base counts are cheap (the
+ * probe lane is shared), the later stages are not (`docs/step-geometry.md`, "Window grid and memory").
+ */
+const COMPACT_SHORT_COUNTS = [4, 8] as const
+const COMPACT_LAST_COUNTS = [1, 2, 3] as const
+const COMPACT_LONG_COUNTS = [10, 30] as const
+const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
+/** Every count of every stage with a negative last close (the grid of earlier releases). Select it explicitly; mind the memory guard. */
+const exhaustiveShortLast = { short: DEFAULT_SHORT_COUNTS, last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const exhaustiveInherited = { ...exhaustiveShortLast, long: EXEC_LONG_MODES }
+export const EXHAUSTIVE_EXEC_WINDOWS: ExecWindows = { base: { ...exhaustiveShortLast, long: EXEC_LONG_COUNTS }, main: exhaustiveInherited, real: exhaustiveInherited, exec: exhaustiveInherited }
 
 export function stageShortCounts(stage: EvaluationStage): readonly number[] {
   return stage === "real" || stage === "exec" ? EXTENDED_SHORT_COUNTS : DEFAULT_SHORT_COUNTS
@@ -63,12 +85,17 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
 export function execPathCount(windows: ExecWindows): number {
   return EXEC_EVALUATION_STAGES.reduce((count, stage) => {
     const w = windows[stage]
-    return count * w.long.length * w.short.length * execShortOutcomes(w).length * w.last.length * (w.lastOutcomes?.length ?? 1)
+    return count * w.long.length * w.short.length * execShortOutcomes(w).length * w.last.length * execLastOutcomes(w).length
   }, 1)
 }
 
 export function execShortOutcomes(windows: ShortLast): readonly Polarity[] {
   return windows.shortOutcomes ?? POSITIVE_EXEC_OUTCOME
+}
+
+/** Outcomes of the last window; a stage that names none keeps the original meaning, a positive last close. */
+export function execLastOutcomes(windows: ShortLast): readonly Polarity[] {
+  return windows.lastOutcomes ?? POSITIVE_EXEC_OUTCOME
 }
 
 export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive"): BlockPolicy {

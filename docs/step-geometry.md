@@ -1,0 +1,230 @@
+# Static step geometry
+
+Take-profit, stop-loss and trailing distances are whole numbers of **steps**. **One step is a share of the market price, 0.1 % by
+default** (setting `stepUnitPct`, slider and number input in the strategy settings, 0.01–1 %). Nothing is a ratio of the take-profit
+any more, and every distance is calculated **additionally to costs**: the modeled round-trip cost (maker/taker fees plus slippage,
+0.11 % at the defaults) is added on top of each distance, so a take-profit of step 2 is `2 × 0.1 % + 0.11 % = 0.31 %`. Switch
+`stepAddsCosts` off to use the bare step counts.
+
+The earlier model (TP = n × cost, SL = ratio × TP) is kept as the `cost-ratio` geometry for saved settings that name it. New runtimes,
+the settings form, the launcher and the Exec reference profiles use steps.
+
+## Range grids
+
+| Range | Take-profit steps | Stop-loss steps | TP distance (with costs) | SL distance (with costs) |
+|---|---|---|---|---|
+| Micro | 2–6, step 1 | 2–12, step 1 | 0.31–0.71 % | 0.31–1.31 % |
+| Minimal | 5–10, step 1 | 3–16, step 1 | 0.61–1.11 % | 0.41–1.71 % |
+| Short | 8–14, step 1 | 4–20, step 1 | 0.91–1.51 % | 0.51–2.11 % |
+| Low-Range | as Micro | as Micro | | |
+| Normal | 12–20, step 2 | 6–30, step 2 | | |
+| Long | 20–30, step 2 | 10–40, step 2 | | |
+| Wide | 30–40, step 2 | 15–60, step 5 | | |
+
+Micro, Minimal and Short are the operator's high-frequency ranges; Normal, Long and Wide keep a coarser ladder. Each range owns its
+grid (`strategyRangeTpSteps`, `strategyRangeSlSteps`), so ranges may repeat a step value. Every TP × SL pair is its own configuration.
+
+## Overall limit on the stop
+
+`strategyMaxSlTpRatio` (0.5–4 in tenths, **default 2.5**): the stop may not be wider than this multiple of its take-profit, both with
+costs. A take-profit of 1 % carries a stop of at most 2.5 %. The limit applies to every geometry, range and exit mode; a pair above it is
+never generated, and a configuration that survives keeps its id whatever the limit is. In Micro a 0.31 % take-profit (step 2) admits
+stops up to step 6 (0.71 %); a 0.71 % take-profit (step 6) admits every stop in the grid. The strategy settings show how many TP and SL
+pairs of each range pass.
+
+## Trailing
+
+Trailing is available in every range and keeps the take-profit and stop-loss in force (a bracket). Distances are in steps:
+
+| Parameter | Domain | Default |
+|---|---|---|
+| Base distance (`strategyTrailBaseSteps`) | 2–12, step 2 (0.2–1.2 % + costs) | 4 |
+| Start (`strategyTrailStartSteps`) | 2–8, step 2 (0.2–0.8 % + costs) | 2 |
+| Dynamic ratio (`strategyTrailRatios`) | 0.2–0.6, step 0.1 | 0.5 |
+
+Exit modes (`strategyExitModes`):
+
+- `fixed` — the plain bracket, no trailing.
+- `bracket-trail-fixed` (**Fixed**) — once the peak move from the entry reaches the start, the stop follows every new peak at the
+  constant base distance until the position ends. It never moves back and never sits looser than the initial stop.
+- `bracket-trail-dynamic` (**Dynamic**) — once armed the stop is placed at the peak less a range, and moves only in steps. The range is
+  the larger of the base distance and `ratio ×` the move from the entry to the peak. The stop is updated only after the price advanced
+  past the anchor (the peak at the last update) by `ratio ×` the range. With the default ratio of 0.5, half of the move away from the
+  open is given back and the stop is updated when price has covered half of the range (the Signal dynamic trailing of CTS-K-N).
+
+Variants that cannot behave differently from the plain bracket are not generated: a start at or above the take-profit, and a base
+distance so far beyond the stop that the trailing stop could not rise above the initial stop before the target fills.
+
+## Configuration identity
+
+`v5_<type>_<range>_tp<step>_sl<step>_<mode>_<hash>` with the mode `fx` (fixed), `tf-s<start>b<base>` (trailing fixed) or
+`td-s<start>b<base>r<ratio×10>` (trailing dynamic). The hash covers the distances, the cost, the hold time and the indication so a
+changed unit or cost gives a new id. The earlier ids start with `v4_`; both can exist in one installation, never in one catalog.
+
+## Size of the grid
+
+Per indication type, full domain at the default limit of 2.5: Micro 2,031, Minimal 8,920, Short 16,643 configurations (27,594). The
+default selection is a lean subset (83 configurations per source, see the next section); choose any subset of each grid in the settings.
+
+## Default selection
+
+New connections run the selection of `core/default-selection.ts`, chosen from the measurements in `docs/cross-project-review.md`:
+
+| | Default | Why |
+|---|---|---|
+| Ranges | Micro, Minimal, Short | the high-frequency ranges; Low-Range, Normal, Long and Wide stay selectable |
+| Types | Tactic, Inverse, Signals | the classic crossover types scored lowest at the tight ranges (Micro 0.44 - 0.49) |
+| Tactic sources | `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25` | the fades of an exhausted move scored best |
+| Inverse source | `inverse-failed-break-20` | frequent, Micro 0.59 / Minimal 0.65 / Short 0.72 |
+| Signals source | `sig-rsi-reversal-s` | frequent, 0.63 / 0.66 / 0.65 |
+| Steps | Micro TP 2, 3, 4, 6 / SL 2, 4, 8; Minimal 5, 7, 10 / 3, 6, 10; Short 8, 11, 14 / 4, 8, 12 | inside the stop limit 2.5 |
+| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | trailing base 4, start 2, ratio 0.5 |
+| Exec windows | a **negative last close** at every stage | Real stage PF 0.69 against 0.51 after a positive one |
+
+That is 498 configurations per symbol: 83 per source (29 fixed, 27 trailing fixed, 27 trailing dynamic; Micro 174, Minimal 162,
+Short 162 in total). The fixed exit alone is 174, which is what the x01 live preset runs, because trailing scored the same as the fixed
+exit in every measurement and triples the work of the engine.
+
+The lean selection belongs to the step geometry. The cost-ratio geometry (`strategyGeometry: "cost-ratio"`, or any settings that name
+`strategyTpSteps` or `strategySlRatios`) keeps the selection it was written with (all ranges but Low-Range, the four classic types), so
+research fixtures and library callers do not change. A saved Exec window that names no last outcome keeps its original meaning (a
+positive last close); only the windows of a new connection ask for a negative one.
+
+## Window grid and memory
+
+The Last-N windows multiply the work of the engine. A lane that qualifies at one stage spawns one lane per window variant and
+coordination at the next, so the number of **paths** (Base windows x the windows of Main x Real x Exec) decides the lane count, much
+more than the number of configurations does. A lane is about 3.7 KB of heap; a process needs roughly 100 MB plus that per lane.
+
+A new connection uses the compact grid `DEFAULT_EXEC_WINDOWS` (`core/last-n-grid.ts`): Base Long 10 / 30 x Short 4 / 8 x Last 1 / 2 / 3
+= 12 windows, and Short 4 / 8 x Last 1 / 2 / 3 = 6 windows at each of Main, Real and Exec, every last close **negative**:
+12 x 6 x 6 x 6 = **2,592 paths** per geometry and coordination. The grid with every count (`EXHAUSTIVE_EXEC_WINDOWS`, 100 Base windows
+and 40 per later stage, 6.4 million paths) stays selectable in the strategy lab. The strategy lab shows the path count of the chosen grid.
+
+Measured with `scripts/fast-sim.ts`: BTC and ETH, 12 hours of prehistory and 12 hours of trading, the default catalog (507
+configurations per symbol), one window grid per row (`--set strategyExecWindows=...`). Real and Exec had not started yet in 12 hours,
+so the later stages, where the variants multiply, are still empty in this table.
+
+| Grid (Base windows / windows per later stage) | Paths | Events | Candles per second | Peak heap |
+|---|---:|---:|---:|---:|
+| one path (the x01 preset): 1 / 1 | 1 | 9,600 | 474 | 104 MB |
+| wide Base only: 100 / 1 | 100 | 26,408 | 501 | 138 MB |
+| **default: 12 / 6** | 2,592 | 82,501 | 355 | 182 MB |
+| default plus inherited Long at the later stages: 12 / 12 | 20,736 | 154,351 | 302 | 287 MB |
+| one Base window, wide later stages: 1 / 40 | 64,000 | 164,586 | 303 | 273 MB |
+| every count: 100 / 40 | 6,400,000 | 583,562 | 137 | 617 MB |
+
+The Base counts are cheap because the Base stage evaluates one shared probe lane per geometry, side and coordination and builds the
+window variants from it lazily. The later stages are not: each variant needs its own lane and position. The earlier default (every
+count, negative last close) exhausted a 3 GB heap on 8 symbols with 24 hours of prehistory and 24 hours of trading (exit 134 after 216
+seconds). An 8-symbol walk-forward of the default plus inherited Long (20,736 paths, lean source selection, 6 windows of 72 h and 72 h) ended the
+same way at a 3 GB heap.
+
+**Memory guard.** A run that outgrows its heap degrades instead of aborting. At 75 % of the V8 heap limit the engine stops creating
+**new** lanes outside the Live stage and releases at 60 %; observation lanes and Live lanes are never refused, so a real order is never
+dropped by it. The state is `laneGuard` in the engine snapshot (`/api/terminal`, `engine.laneGuard`), in the readiness text of the
+runtime ("Memory guard engaged (X of Y MB heap): no new lanes are created, N refused") and in every window of the `fast-sim` report.
+`tests/memory-guard.test.ts` covers an absent guard, a far limit, engaging (refused spawns, kept observation lanes, the reported state), the Live exemption, releasing, and the runtime arming itself and showing the state in its readiness text.
+
+## Measurements
+
+Recorded BingX mainnet one-minute candles, 21 days (`/home/user/sim/mainnet-21d`), the engine's own exit and cost code. The
+walk-forwards use 8 symbols (BTC, ETH, SOL, XRP, DOGE, LINK, ADA, LTC), 6 consecutive windows of 72 hours of prehistory and 72 hours
+of trading, a lean source selection (Signals and Inverse, fixed exit, 154 configurations per symbol) and the 0.11 % round-trip cost.
+The source screens of `docs/cross-project-review.md` use the same data.
+
+### Last close of the window (`lastOutcomes`)
+
+| Windows | Real closes | Real PF | Exec closes | Exec PF |
+|---|---:|---:|---:|---:|
+| negative last close at every stage | 13,747 | 0.688 | 220 | 0.689 |
+| positive last close | 17,480 | 0.505 | 580 | 0.304 |
+| both polarities | 78,496 | 0.516 | 3,526 | 0.273 |
+| negative, hold times x3 | 14,217 | 0.737 | 196 | 0.598 |
+| negative, `stageWindowScope` config or both | 13,747 | 0.688 | 220 | 0.689 |
+
+Read with care. The Exec samples (220 and 580) are too thin to rank anything, and every cell is below 1. A second measurement
+disagrees at the Base stage: of 224,040 Base closes (7.2 days, Normal coordination), the lane's own last close negative scored PF 0.572
+(-0.115 % per trade), a positive one 0.623 (-0.106 %). **A negative last close is the setting the operator asked for and the one the
+Real-stage walk-forward favored, not an established edge**; it stays the default of a new connection and the window grid keeps
+`lastOutcomes` selectable per stage. Tripling the hold times did not change the verdict (about 65 % of closes are time exits), so the
+hold factor keeps its default. The last row repeats the baseline to the last close: `stageWindowScope` does not act in `exec-branches`
+(`docs/config-wide-windows.md`).
+
+### Axis and Block (8 symbols, 6 windows of 24 h and 72 h, Base stage)
+
+| Setting | Normal PF | DCA PF | Block PF (cash PF) | Axis PF (closes) |
+|---|---:|---:|---:|---:|
+| Axis previous 8, last 3, outcome `any`, Block ratio 0.3, 3 steps (the earlier defaults) | 0.563 | 0.687 | 0.390 (0.551) | 0.506 (6,398) |
+| Axis negative, Block ratio 0.5, 1 step | 0.563 | 0.687 | 0.428 (0.557) | 0.377 (823) |
+| **Axis positive**, Block ratio 0.5, 2 steps | 0.563 | 0.687 | 0.366 (0.549) | **0.718** (650) |
+| Axis previous 16, last 5 (outcome `any`), Block ratio 0.3, Block auto on (window 8, 4 samples, PF 1.1) | 0.563 | 0.687 | 0.520 (0.548) | 0.488 (2,262) |
+| four other symbols (AVAX, DOT, NEAR, UNI), the Axis positive settings above | 0.635 | 0.785 | 0.417 (0.600) | 0.698 (736) |
+
+- **Axis**: a positive outcome of the reference lane scored best of the four settings on the first eight symbols (PF 0.72 against
+  0.38 - 0.51) and again on the second set of four (0.70 against Normal's 0.64). That is why `axisOutcome` defaults to `positive`, with
+  `axisPrevious` 8 and `axisLast` 3 (the earlier default was `any`). Its samples are small (650 and 736 Base closes; 12 Real closes in the
+  second set) and no Axis lane reached Exec in either run: this is a direction, not a measurement of a profit.
+- **Block** is the weakest coordination by return per position at every ratio and step count tried (PF 0.37 - 0.52), and its cash PF
+  (weighted by size) is about the same as Normal's (0.55 against 0.56). With Block auto on (each increase level is judged on its own
+  recent closes and used only above a PF floor of 1.1) the Block lanes reach Normal's PF at Main and Real (0.600 against 0.608; 0.442
+  against 0.443) and no more. Block does not add edge; it changes the size of a position, so the ratio is a sizing choice
+  (`docs/X01-LIVE-CHECKLIST.md`, forced minimums).
+- **DCA** is the best coordination at Base, Main and Real by return per position (0.69, 0.81 and 0.62 against Normal's 0.56, 0.60
+  and 0.43 in the first run), while its cash PF is within 0.02 of Normal's at Base and Main (0.575 against 0.563; 0.597 against 0.599).
+- One window of the second symbol set closed 207 Exec trades at PF 3.1 (Normal) and 3.6 (DCA). They all fall in one window of 72 hours
+  and no other window or symbol set repeats them: treat it as an outlier, not as a result.
+
+## Settings
+
+| Setting | Meaning |
+|---|---|
+| `strategyGeometry` | `steps` (default) or `cost-ratio` |
+| `stepUnitPct`, `stepAddsCosts` | the step and whether costs are added |
+| `strategyRangeTpSteps`, `strategyRangeSlSteps` | per-range selections |
+| `strategyMaxSlTpRatio` | the overall stop limit |
+| `strategyTrailBaseSteps`, `strategyTrailStartSteps`, `strategyTrailRatios` | trailing grid (all ranges) |
+| `strategyExitModes` | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` |
+| `rangeMinPF` | optional minimum PF per range (see below) |
+
+Launcher (`scripts/run-x01.mjs`): `--range-tp "Micro:2,3,4;Minimal:5,6"`, `--range-sl "Micro:4,6"`, `--exit-modes fixed,bracket-trail-fixed`,
+`--trail-base 2,4`, `--trail-start 2,4`, `--trail-ratios 0.5`, `--step-unit 0.1`, `--range-min-pf Micro=1.05,Minimal=1.1`,
+`--geometry steps|cost-ratio`. The earlier `--tp-steps` and `--sl-ratios` select the cost-ratio geometry.
+
+## Minimum PF by range
+
+`rangeMinPF` gives a range its own gate: its lanes qualify at that PF instead of the stage minimum (from 1.01; a floor of 1 gates
+nothing). A range left empty keeps the stage minimum. Micro makes many small closes, so a lower floor keeps it active while Short
+can stay stricter.
+
+Auto PF's fallback (1.10 by default) is a floor of its own, so a range floor below it would never be reached. For a range with its
+own floor the fallback of that range's configurations drops to the range floor when the floor is lower, and weak recent history of a
+lane still raises its burden on top of it (`fallback + adjustment × (fallback − historic PF)`, capped). A floor at or above the
+fallback is applied by the stage gate and leaves the Auto PF policy unchanged. Other ranges keep the global fallback.
+
+## Exec reference profiles
+
+The Exec reference profiles (Trend + DCA, Parabolic SAR + DCA and the others) carry their research distances as static steps
+(`stepCatalogs`), converted at the reference cost: TP step = the cost multiple, SL step = `(ratio × TP − 0.11) / 0.1`, rounded to the
+range's grid. They stay within about 0.07 percentage points of the research values. A saved cost-ratio runtime keeps the original
+`catalogs`.
+
+## How it is verified
+
+- `tests/step-geometry.test.ts` — grids, counts against an independent enumeration, distances with costs, the trailing semantics, the
+  SL / TP limit.
+- `tests/sl-tp-limit.test.ts` — the limit across the settings form, flat settings, counts, the engine's lanes and open positions, and the
+  Exec profile twins.
+- `tests/range-min-pf.test.ts`, `tests/run-x01.test.ts` — the per-range floor and the launcher flags.
+- `tests/memory-guard.test.ts`, `tests/exec-stage.test.ts` — the lane guard (engaging, releasing, Live lanes never refused) and the window grids
+  (the default's 2,592 paths, the exhaustive 6.4 million).
+- `tests/pooled-window-check.test.ts`, `tests/min-notional.test.ts`, `tests/x02-diffs.test.ts`, `tests/launcher-flags.test.ts` — the
+  causal window check, the exchange-minimum helper, the simulation-against-exchange report and the shared launcher flags.
+- `scripts/fast-sim.ts` — 8 symbols, 1 day of prehistory, 1 day of simulation (`--windows N` for walk-forward over 21 days of recorded
+  data); prints the stage, coordination, range and exit tables and checks 23 engine invariants (cost, gross and net arithmetic, fills,
+  stop and take-profit reach, max-hold waits, lane samples within the window, admission proofs). `--dump-ndjson` writes every close for
+  `scripts/pooled-window-check.ts`.
+- `scripts/geometry-sweep.ts`, `scripts/source-screen.ts` — the whole grid and every source against recorded 1-minute candles for
+  choosing defaults.
+- `scripts/min-notional.ts` — what the sizes reach against the exchange's minimum order (public data); `scripts/x02-diffs.mjs` — the
+  simulation against the exchange fills of a running x02 runtime, by range.
