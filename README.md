@@ -135,7 +135,7 @@ PF divides positive net percentage outcomes by the absolute sum of negative outc
 
 The studio exposes range, step, ratio, exit, indication, gate, sizing, cost, Axis, Block, DCA, and Relate settings. Validated settings JSON can be exported and imported; an import updates the draft and requires the normal Save action. Changes generate new economic identities where needed, so incompatible configurations cannot borrow historical samples. Open positions retain their captured sizing and exit terms.
 
-Initial paper sizing is `baseNotional × (volumeFactor ÷ 5) × coordination ratio`. The default is `100 × (0.01 ÷ 5) = 0.20 USDT` before coordination adjustments. The executor normalizes the entry so that its smallest planned relative add can meet exchange minimums, then applies the same actual-entry scale to adds. Invalid small adds and orders above the notional cap are rejected before canceling existing protection. Confirmed receipts determine actual fills. The default universe targets 100 available contracts with a fixed initial symbol priority.
+Initial paper sizing is `baseNotional × (volumeFactor ÷ 5) × coordination ratio`. The default is `100 × (0.01 ÷ 5) = 0.20 USDT` before coordination adjustments. Live sizing uses the verified wallet balance for `baseNotional`. The executor normalizes entries to exchange minimums, then applies the same actual-entry scale to adds; exact-ratio adds that cannot meet the minimum are rejected before canceling existing protection. Confirmed receipts determine actual fills. There are no per-order or aggregate notional caps. The default universe targets 100 available contracts with a fixed initial symbol priority.
 
 ## x02 execution
 

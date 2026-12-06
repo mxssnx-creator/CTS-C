@@ -37,12 +37,11 @@ table has 0 rows). Nothing below is a claim about live results. Start x01 only a
 
 ## Forced minimums (public data of 5 December 2026, the prior 80-symbol universe)
 
-`node --import tsx scripts/min-notional.ts` (no credentials). The executor enforces the exchange minimum on every order: a size below it
-is rejected and never sent, which the simulation does not model.
+`node --import tsx scripts/min-notional.ts` (no credentials). Entry quantities round up to the exchange minimum, so small balances can produce an entry larger than the requested balance × factor / 5. Exact-ratio Block and DCA adds that cannot satisfy the venue minimum are rejected. The replay does not model this normalization.
 
 | Check | Result |
 | --- | --- |
-| Entry of 7.00 USDT meets the contract minimum | 78 of 80. Below it: AAVE-USDT (7.19 USDT) and ETH-USDT (12.71 USDT); the 10 USDT cap therefore excludes ETH-USDT. |
+| Entry of 7.00 USDT meets the contract minimum | 78 of the prior 80 symbols. AAVE-USDT (7.19 USDT) and ETH-USDT (12.71 USDT) are normalized up to their venue minimums; without an order cap those entries can exceed the requested factor-based amount. |
 | Minimum order over the 80 symbols | median 2.00 USDT, 90th percentile 3.24 USDT, largest 12.71 USDT. |
 | Block add at ratio 0.2 (1.40 USDT) | 0 of 80: every add would be rejected. |
 | Block add at ratio 0.3 (2.10 USDT, the preset) | 64 of 80. |
