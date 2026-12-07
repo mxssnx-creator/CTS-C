@@ -3,7 +3,7 @@
 x01 is the BingX **mainnet** account: real money. The launcher refuses to start without both `--execute` and `--real-money`.
 
 ```bash
-node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --symbols 60 --volume-factor 0.01 --history-candles 60480 --warm-fast
+node scripts/run-x01.mjs --execute --real-money --preset research-data/x01-live-working-preset.json --symbols 60 --volume-factor 0.01 --history-candles 129600 --warm-fast
 ```
 
 This document is a prelaunch checklist, not a live runtime or profitability report. Check the authenticated terminal status for the current x01 connection state. The 50-symbol forward replay is documented in `docs/X01-50-FAST-SIM-20261206.md`; its Live sample was negative and did not establish profitable strategies. Start live execution only when the gates of the next section are satisfied.
@@ -21,7 +21,7 @@ This document is a prelaunch checklist, not a live runtime or profitability repo
 | Setting | Value | Note |
 | --- | --- | --- |
 | Symbols | 60, ranked by 24-hour range (`symbolSelection: volatility`) | traded-value floor 1 M USDT, tokenized stocks and squeezes excluded. |
-| Warm-up per symbol | 42 days (60,480 candles), `--warm-fast` | default and maximum. |
+| Warm-up per symbol | 90 days (129,600 candles), `--warm-fast` | default and maximum; historical paging is capped per request and resumes without gaps. |
 | Geometry | `steps`, one step = 0.1 % of price, costs added (0.11 %) | `docs/step-geometry.md`. |
 | Ranges | Micro, Minimal, Short | TP and SL steps: Micro 2, 3, 4, 6 and 2, 4, 8; Minimal 5, 7, 10 and 3, 6, 10; Short 8, 11, 14 and 4, 8, 12. |
 | Stop limit | 2.5 times the take-profit (`strategyMaxSlTpRatio`) | |

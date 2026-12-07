@@ -35,13 +35,13 @@ test('initial history requires its full requested span while incremental recover
  assert.doesNotThrow(()=>validateHistory('BTC-USDT',rows,{cursor:cutoff-60000,count:100,cutoff}))
 })
 
-test('the default forty-two-day prehistory uses the same bounds as the launchers and settings',()=>{
+test('the default ninety-day prehistory uses the same bounds as the launchers and settings',()=>{
  const cutoff=1700000040000
- assert.equal(DEFAULTS.historyCandles,42*1440)
+ assert.equal(DEFAULTS.historyCandles,90*1440)
  assert.equal(DEFAULT_WARMUP_CANDLES,DEFAULTS.historyCandles)
  // Paging backwards from the cutoff must cover exactly the default window, with no gap or overlap.
  let cursor:number|null=null,covered=0
- for(let page=0;page<20;page++){
+ for(let page=0;page<40;page++){
   const plan=planHistory(DEFAULT_WARMUP_CANDLES,cursor,cutoff)
   covered+=plan.count
   cursor=plan.cutoff
