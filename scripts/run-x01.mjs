@@ -80,7 +80,7 @@ export async function runX01() {
     if (!canContinue()) return
     await request('/api/terminal', { action: 'start-x01' }, { timeoutMs: STARTUP_REQUEST_TIMEOUT })
     await observeRuntime({ request, isRunning: () => childIsRunning(child), isStopping: () => stopping, sleep, warn: m => console.error(m), publish: s => {
-      const status = { checkedAt: new Date().toISOString(), environment: 'BingX mainnet', runtime: s.readiness, connection: s.connections.find(c => c.id === CONNECTION), symbols: s.engine.symbolCount, configurations: s.engine.catalogCount, processedCandles: s.engine.processedCandles, stages: s.stages, execution: s.execution.summary }
+      const status = { checkedAt: new Date().toISOString(), environment: 'BingX mainnet', runtime: s.readiness, connection: s.connections.find(c => c.id === CONNECTION), symbols: s.engine.symbolCount, historyCandles: Number(s.settings.historyCandles), laneGuard: s.engine.laneGuard ?? null, configurations: s.engine.catalogCount, processedCandles: s.engine.processedCandles, stages: s.stages, execution: s.execution.summary }
       writeObservation(dataDir, status)
       const key = JSON.stringify([s.readiness.status, Math.floor(s.engine.processedCandles / 10000), s.execution.summary.ownedLots])
       if (key !== lastReported) { console.log(JSON.stringify({ at: status.checkedAt, status: s.readiness.status, symbols: status.symbols, configurations: status.configurations, processedCandles: status.processedCandles, ownedExchangeLots: s.execution.summary.ownedLots })); lastReported = key }
