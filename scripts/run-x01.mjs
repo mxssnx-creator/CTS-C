@@ -30,7 +30,7 @@ export async function runX01() {
   for (const file of ['.env.local', '.env']) if (existsSync(file)) loadEnvFile(file)
   if (!process.env.CTS_ADMIN_PASSWORD || process.env.CTS_ADMIN_PASSWORD.length < 12) throw new Error('CTS_ADMIN_PASSWORD of at least 12 characters is required')
   if (!(process.env.BINGX_X01_KEY && process.env.BINGX_X01_SECRET)) throw new Error('BINGX_X01_KEY and BINGX_X01_SECRET are required; x01 never reuses other credentials')
-  const symbolCount = flag('--symbols', 50), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), volumeFactor = flag('--volume-factor', .35)
+  const symbolCount = flag('--symbols', 60), historyCandles = flag('--history-candles', DEFAULT_WARMUP_CANDLES), volumeFactor = flag('--volume-factor', .01)
   if (!Number.isInteger(symbolCount) || symbolCount < 1 || symbolCount > 500) throw new Error('--symbols must be 1..500')
   if (!validWarmupCount(historyCandles)) throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
   // Requested entry = verified wallet balance x volumeFactor / 5. Exchange minimums and quantity precision still apply.

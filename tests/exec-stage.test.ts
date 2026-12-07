@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
-import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
+import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
 import { StateStore } from "../core/store"
 import type { Candle, EngineSettings, ClosedTrade } from "../core/types"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
@@ -39,7 +39,7 @@ const settings: Partial<EngineSettings> = {
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   // The default of a new connection is compact (12 Base windows, 6 per later stage); the all-counts grid is an explicit choice.
   assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
-  assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 6_400_000)
+  assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 7_680_000)
   for (const stage of ["base", "main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["negative"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
@@ -54,6 +54,43 @@ test("Exec policies use separate chronological blocks and reject an incomplete o
   assert.equal(evaluateBlocks(blockPrefix(samples.slice(0,5)),short,1.1).state,"insufficient")
   assert.equal(evaluateBlocks(blockPrefix([2,-1.9,1,1,1,1]),short,1.1).minimal.state,"failed")
   assert.equal(windowMetrics(undefined, 5, 1.1, short).qualified,false)
+})
+
+test("the requested Last-N grid keeps Exec and Real identical and treats zero as a disabled block", () => {
+  const windows = checkExecWindows(REQUESTED_EXEC_WINDOWS)
+  assert.deepEqual(windows.real, windows.exec, "Exec evaluates the same window choices as Real")
+  assert.deepEqual(windows.base.long, [10,20,30,40,50,60])
+  assert.deepEqual(windows.base.short, [4,8,12,16])
+  assert.deepEqual(windows.base.shortOutcomesByCount, {4:["negative"],8:["positive","negative"]})
+  assert.deepEqual(windows.base.last, [1,2,3,4,5])
+  for (const stage of ["main","real","exec"] as const) {
+    assert.deepEqual(windows[stage].short, [0])
+    assert.deepEqual(windows[stage].last, [0,1,2,3,4,5])
+    assert.deepEqual(windows[stage].lastOutcomes, ["negative"])
+  }
+  assert.equal(execPathCount(windows), 18_750, "empty short+last policies are omitted instead of bypassing a gate")
+  const plan = new ParentBranches({strategyExecWindows:windows},true)
+  const geometry = generateStrategyCatalog("requested",settings.catalog)[0]
+  const base = plan.variants(geometry,undefined,"base")
+  assert.equal(base.length,150)
+  assert.ok(base.every(config=>config.branch?.windows?.base && config.branch.windows.base.long>0))
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===4).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="positive"))
+  assert.ok(base.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short>=12).every(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
+  const child = plan.variants(base[0],"normal","main")
+  assert.equal(child.length,5)
+  assert.ok(child.every(config=>plan.restore(config,geometry,()=>true)===config))
+
+  const wideMain = checkExecWindows({...windows,main:{...windows.main,short:[0,10,15,20,25]}})
+  assert.deepEqual(wideMain.main.short,[0,10,15,20,25])
+  const wideExec = checkExecWindows({...windows,exec:{...windows.exec,short:[10,20,30,40]}})
+  assert.deepEqual(wideExec.exec.short,[10,20,30,40])
+  assert.throws(()=>checkExecWindows({...windows,main:{...windows.main,short:[30]}}),/distinct Exec window choices/)
+
+  const empty = checkExecWindows({...windows,main:{...windows.main,short:[0],last:[0]}})
+  assert.equal(execPathCount(empty),0)
+  assert.deepEqual(new ParentBranches({strategyExecWindows:empty},true).variants(base[0],"normal","main"),[])
 })
 
 test("positive and negative outcomes make independent paths and preserve the full-window PF", () => {

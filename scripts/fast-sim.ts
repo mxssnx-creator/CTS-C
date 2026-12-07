@@ -19,6 +19,7 @@ import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
+import {execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -52,6 +53,59 @@ const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].so
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
 const baseId = (id: string) => id.split('.')[0]
+const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string}) =>
+  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}`
+function configuredWindowRows(windows: ExecWindows) {
+  const rows = new Map<string, any>()
+  for (const stage of ['base','main','real','exec'] as const) {
+    const w=windows[stage]
+    for (const longChoice of w.long) for (const short of w.short) for (const minimal of w.last) {
+      const long = typeof longChoice === 'number' ? longChoice : longChoice === 'none' ? 0 : 'inherit'
+      if (long !== 'inherit' && long + short + minimal === 0) continue
+      for (const shortPolarity of execShortOutcomesForCount(w,short)) for (const minimalPolarity of execLastOutcomes(w)) {
+        const policy={long,short,minimal,shortPolarity,minimalPolarity}
+        const key=windowKey(stage,policy as any)
+        rows.set(key,{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0})
+      }
+    }
+  }
+  return rows
+}
+function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<TradingEngine['snapshot']>) {
+  const rows=configuredWindowRows(engine.settings.catalog.strategyExecWindows as ExecWindows)
+  const byId=new Map(snapshot.lanes.map(lane=>[lane.id,lane]))
+  for (const lane of Object.values((engine as any).state.lanes) as any[]) {
+    if (!['base','main','real','exec'].includes(lane.stage)) continue
+    const policy=lane.config?.branch?.windows?.[lane.stage]
+    if (!policy) continue
+    const key=windowKey(lane.stage,policy)
+    let row=rows.get(key)
+    if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,configured:false,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};rows.set(key,row)}
+    row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
+    const summary=byId.get(lane.id)
+    row.qualifiedLanes+=Number(Boolean(summary?.qualified))
+    if(summary){row.gateSamples+=summary.count;row.gateProfit+=summary.profit??0;row.gateLoss+=summary.loss??0;row.gateUnknownLanes+=Number(summary.pfState==='unknown')}
+    const forward=lane.stage==='exec'?lane.executed:lane.postStage
+    if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+  }
+  return [...rows.values()].map(row=>({
+    ...row,
+    winPct:row.closed?100*row.wins/row.closed:0,
+    profitFactor:row.closed?describeProfitFactor(row.profit,row.loss,row.closed).profitFactor:null,
+    pfState:row.closed?describeProfitFactor(row.profit,row.loss,row.closed).pfState:'empty',
+    gateProfitFactor:row.gateSamples?describeProfitFactor(row.gateProfit,row.gateLoss,row.gateSamples).profitFactor:null,
+    gatePfState:row.gateUnknownLanes?'unknown':row.gateSamples?describeProfitFactor(row.gateProfit,row.gateLoss,row.gateSamples).pfState:'empty',
+    postProfitFactor:row.postClosed?describeProfitFactor(row.postProfit,row.postLoss,row.postClosed).profitFactor:null,
+    postPfState:row.postClosed?describeProfitFactor(row.postProfit,row.postLoss,row.postClosed).pfState:'empty',
+  })).sort((a,b)=>a.stage.localeCompare(b.stage)||String(a.long).localeCompare(String(b.long),undefined,{numeric:true})||a.short-b.short||a.minimal-b.minimal||a.shortPolarity.localeCompare(b.shortPolarity)||a.minimalPolarity.localeCompare(b.minimalPolarity))
+}
+function allAvailableStageMetrics(stages: ReturnType<TradingEngine['snapshot']>['stages']) {
+  return stages.filter(row=>['base','main','real','exec'].includes(row.stage)).map(row=>({
+    stage:row.stage,closed:row.closed,profitFactor:row.profitFactor,pfState:row.pfState,netPnl:row.netPnl,
+    postClosed:row.postStage?.closed??null,postProfitFactor:row.postStage?.profitFactor??null,postPfState:row.postStage?.pfState??'empty',
+    executedClosed:row.executed?.closed??null,executedProfitFactor:row.executed?.profitFactor??null,executedPfState:row.executed?.pfState??'empty',
+  }))
+}
 const table = (title: string, rows: [string, ReturnType<Acc['row']>][], sortBy: 'key' | 'closes' = 'key') => {
   console.log(`\n${title}`)
   console.log('  ' + 'key'.padEnd(46) + ['closes', 'win%', 'PF', 'cashPF', 'net', 'avgRet%', 'hold', 'entries', 'adds'].map(h => h.padStart(9)).join(''))
@@ -118,7 +172,7 @@ async function main() {
         else if (e.type === 'execution') counters.execution++
         if (e.type === 'closed' && e.trade) {
           counters.closed++
-          const t = e.trade, cfg = configs.get(baseId(t.configId)) ?? (engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined, fam = familyOf(cfg), range = cfg?.range ?? '?'
+          const t = e.trade, cfg = ((engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined) ?? configs.get(baseId(t.configId)), fam = familyOf(cfg), range = cfg?.range ?? '?'
           if (t.stage === 'live') win.trades.push(t) // only Live closes are replayed afterwards; everything else is accumulated, so a day of Base closes is not kept in memory
           if (ndjsonFile && t.stage === ndjsonStage && (!ndjsonCoord || t.coordination === ndjsonCoord)) {
             ndjson.push([baseId(t.configId), t.symbol, t.direction, t.coordination, t.openedAt, t.closedAt, t.netReturnPct.toFixed(5), t.reason].join('\t'))
@@ -198,7 +252,8 @@ async function main() {
     for (const t of [...liveClosed].sort((a, b) => a.closedAt - b.closedAt)) { equity += t.netPnl; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
       prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
-      stages: Object.fromEntries(after.stages.map(s => [s.stage, {lanes: s.currentLanes, enoughPct: +s.currentEnoughSamples.toFixed(0), qualified: s.currentQualified, closedInWindow: bucket(win.stage, s.stage).n, pfInWindow: +bucket(win.stage, s.stage).pf.toFixed(3)}]))})
+      stages: Object.fromEntries(after.stages.map(s => [s.stage, {lanes: s.currentLanes, enoughPct: +s.currentEnoughSamples.toFixed(0), qualified: s.currentQualified, closedInWindow: bucket(win.stage, s.stage).n, pfInWindow: +bucket(win.stage, s.stage).pf.toFixed(3)}])),
+      allAvailableStages: allAvailableStageMetrics(after.stages), lastNConfigs: allAvailableWindowRows(engine,after)})
   }
 
   const simSeconds = simMs / 1000
@@ -210,6 +265,14 @@ async function main() {
   table('By stage / range / exit family', [...all.stageRangeFam].map(([k, a]) => [k, a.row()]))
   table('By stage / direction', [...all.stageDir].map(([k, a]) => [k, a.row()]))
   table('By stage / indication type', [...all.stageType].map(([k, a]) => [k, a.row()]))
+  for(const w of windowReports as any[]){
+    console.log(`\nAll-available stage and post-stage PF (window ${w.window}, includes ${prehistBars/60}h prehistory + scored window)`)
+    console.log('  stage     closes       PF         net   post closes   post PF   executed   exec PF')
+    for(const s of w.allAvailableStages)console.log(`  ${s.stage.padEnd(8)}${String(s.closed).padStart(8)}${String(s.profitFactor??'n/a').padStart(10)}${s.netPnl.toFixed(4).padStart(13)}${String(s.postClosed??'').padStart(13)}${String(s.postProfitFactor??'n/a').padStart(10)}${String(s.executedClosed??'').padStart(10)}${String(s.executedProfitFactor??'n/a').padStart(10)}`)
+    console.log(`\nDetailed Last-N policies across all available samples (window ${w.window}; siblings share market paths)`)
+    console.log('  stage long short last shortPol lastPol lanes closes allPF gatePF     net qualified postCl postPF')
+    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
+  }
   table('Live and exec by exit reason (range / family / reason)', [...all.liveReason].filter(([k]) => k.startsWith('live/') || k.startsWith('exec/')).map(([k, a]) => [k, a.row()]))
   const configRows = [...all.config].filter(([, a]) => a.n >= minCloses).map(([k, a]) => [k, a.row()] as [string, ReturnType<Acc['row']>])
   table(`Best live/exec configurations (>= ${minCloses} closes, by PF)`, configRows.sort((a, b) => b[1].pf - a[1].pf).slice(0, top))

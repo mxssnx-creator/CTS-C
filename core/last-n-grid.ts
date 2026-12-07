@@ -8,16 +8,17 @@ export type EvaluationStage = typeof EXEC_EVALUATION_STAGES[number]
 export type LastNGrid = Partial<Record<LegacyEvaluationStage, readonly number[]>>
 export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
-export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50] as const
+export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
-export const EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
+export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
+const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
 export const EXEC_LONG_MODES = ["none", "inherit"] as const
 export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
 export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1.1
-type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; lastOutcomes?: readonly Polarity[] }
+type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
 /**
@@ -41,12 +42,29 @@ const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNT
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
 /** Every count of every stage with a negative last close (the grid of earlier releases). Select it explicitly; mind the memory guard. */
-const exhaustiveShortLast = { short: DEFAULT_SHORT_COUNTS, last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const exhaustiveShortLast = { short: DEFAULT_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const exhaustiveInherited = { ...exhaustiveShortLast, long: EXEC_LONG_MODES }
 export const EXHAUSTIVE_EXEC_WINDOWS: ExecWindows = { base: { ...exhaustiveShortLast, long: EXEC_LONG_COUNTS }, main: exhaustiveInherited, real: exhaustiveInherited, exec: exhaustiveInherited }
 
+/** Expanded research grid requested for x01 stage qualification. Production defaults stay compact. */
+const REQUESTED_SHORT_OUTCOMES: Partial<Record<number, readonly Polarity[]>> = {
+  4: NEGATIVE_EXEC_OUTCOME,
+  8: ["positive", "negative"],
+}
+const requestedLast = { short: [0], last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const requestedChild = { ...requestedLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+export const REQUESTED_EXEC_WINDOWS: ExecWindows = {
+  base: { long: EXEC_LONG_COUNTS, short: DEFAULT_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS,
+    shortOutcomesByCount: REQUESTED_SHORT_OUTCOMES, lastOutcomes: NEGATIVE_EXEC_OUTCOME },
+  main: requestedChild, real: requestedChild, exec: requestedChild,
+}
+
 export function stageShortCounts(stage: EvaluationStage): readonly number[] {
-  return stage === "real" || stage === "exec" ? EXTENDED_SHORT_COUNTS : DEFAULT_SHORT_COUNTS
+  if (stage === "base") return DEFAULT_SHORT_COUNTS
+  const counts = stage === "main" ? [0, ...DEFAULT_SHORT_COUNTS, 10, 15, 20, 25]
+    : stage === "real" ? [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25]
+    : [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25, 40]
+  return [...new Set(counts)].sort((a,b)=>a-b)
 }
 
 export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindows {
@@ -67,11 +85,22 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   const result = {} as ExecWindows
   for (const stage of EXEC_EVALUATION_STAGES) {
     const fields = record(input[stage])
-    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","lastOutcomes"].includes(name))) throw new Error("Invalid Exec window block")
+    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes"].includes(name))) throw new Error("Invalid Exec window block")
     const short = fields.short === undefined ? DEFAULT_SHORT_COUNTS : choices(fields.short, stageShortCounts(stage))
-    const last = choices(fields.last, EXEC_LAST_COUNTS)
+    const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, stage === "base" ? NONZERO_EXEC_LAST_COUNTS : EXEC_LAST_COUNTS)
+    let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
+    if (fields.shortOutcomesByCount !== undefined) {
+      const byCount = record(fields.shortOutcomesByCount)
+      shortOutcomesByCount = {}
+      for (const [rawCount, outcomes] of Object.entries(byCount)) {
+        const count = Number(rawCount)
+        if (!Number.isSafeInteger(count) || count === 0 || !short.includes(count)) throw new Error("Short outcomes must name an enabled nonzero short window")
+        ;(shortOutcomesByCount as Record<number, readonly Polarity[]>)[count] = choices(outcomes, EXEC_OUTCOMES)
+      }
+    }
     const windows: ShortLast = { short,last,
       ...(fields.shortOutcomes!==undefined&&{shortOutcomes:choices(fields.shortOutcomes,EXEC_OUTCOMES)}),
+      ...(shortOutcomesByCount&&{shortOutcomesByCount}),
       ...(fields.lastOutcomes!==undefined&&{lastOutcomes:choices(fields.lastOutcomes,EXEC_OUTCOMES)}),
     }
     if (stage === "base") result.base = { ...windows, long: choices(fields.long, EXEC_LONG_COUNTS) }
@@ -85,12 +114,24 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
 export function execPathCount(windows: ExecWindows): number {
   return EXEC_EVALUATION_STAGES.reduce((count, stage) => {
     const w = windows[stage]
-    return count * w.long.length * w.short.length * execShortOutcomes(w).length * w.last.length * execLastOutcomes(w).length
+    const longs = stage === "base" ? w.long : w.long
+    let variants = 0
+    for (const long of longs) for (const short of w.short) for (const last of w.last) {
+      const longCount = typeof long === "number" ? long : long === "inherit" ? 1 : 0
+      if (longCount + short + last === 0) continue
+      variants += execShortOutcomesForCount(w, short).length * execLastOutcomes(w).length
+    }
+    return count * variants
   }, 1)
 }
 
 export function execShortOutcomes(windows: ShortLast): readonly Polarity[] {
   return windows.shortOutcomes ?? POSITIVE_EXEC_OUTCOME
+}
+
+export function execShortOutcomesForCount(windows: ShortLast, short: number): readonly Polarity[] {
+  if (short === 0) return POSITIVE_EXEC_OUTCOME
+  return windows.shortOutcomesByCount?.[short] ?? execShortOutcomes(windows)
 }
 
 /** Outcomes of the last window; a stage that names none keeps the original meaning, a positive last close. */
