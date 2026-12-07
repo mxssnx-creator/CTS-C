@@ -6,7 +6,8 @@
  *
  * The requested entry is `baseNotional x volumeFactor / SYSTEM_VOLUME_DIVISOR` (7 USDT at 100, 0.35 and 5); a Block add is that entry
  * times the Block volume ratio. A contract's minimum order is the larger of its minimum notional and its minimum quantity at the last
- * price. The executor enforces the minimum on every order, so a size below it is rejected and never sent, whatever the simulation did.
+ * price. The executor raises a new entry to the exchange minimum while preserving relative Block allocation. An add whose requested
+ * proportion cannot meet that minimum is rejected. This public-data check reports the requested size separately from those outcomes.
  */
 import { BingxClient, type Contract, type Ticker24h } from "../core/bingx"
 import { rankByVolatility, UNIVERSE_DEFAULTS } from "../core/universe"
@@ -29,6 +30,11 @@ export function placeable(minimums: readonly number[], size: number): number {
   return minimums.filter(minimum => minimum <= size).length
 }
 
+/** A regular entry is rounded up to its venue minimum; the account/factor request is not a maximum. */
+export function normalizedEntryNotional(minimum: number, requested: number): number {
+  return Math.max(minimum, requested)
+}
+
 async function main() {
   const count = option("--symbols", 80), volumeFactor = option("--volume-factor", 0.35), baseNotional = option("--base-notional", 100), blockRatio = option("--block-ratio", 0.3)
   const client = new BingxClient(null, {}, "mainnet")
@@ -43,6 +49,10 @@ async function main() {
   console.log(`contracts ${contracts.length}, tradable ${tradable.length}, selected ${universe.length} by 24-hour range`)
   console.log(`entry ${entry.toFixed(2)} USDT (base ${baseNotional} x factor ${volumeFactor} / ${SYSTEM_VOLUME_DIVISOR}) meets the minimum for ${placeable(minimums, entry)}/${universe.length}`)
   console.log(`block add ${(entry * blockRatio).toFixed(2)} USDT (ratio ${blockRatio}) meets the minimum for ${placeable(minimums, entry * blockRatio)}/${universe.length}`)
+  const normalized=minimums.map(minimum=>normalizedEntryNotional(minimum,entry)),normalizedSorted=[...normalized].sort((a,b)=>a-b)
+  const multiple=entry>0?normalizedSorted[Math.floor(normalizedSorted.length/2)]/entry:Infinity
+  console.log(`new-entry minimum scaling: one order per selected symbol would request ${entry.toFixed(4)} USDT each; venue minima raise that to ${normalized.reduce((sum,size)=>sum+size,0).toFixed(2)} USDT aggregate, median ${normalizedSorted[Math.floor(normalizedSorted.length/2)].toFixed(2)} USDT (${multiple.toFixed(0)}x requested), largest ${normalizedSorted.at(-1)!.toFixed(2)} USDT`)
+  console.log(`Block additions keep their ratio and may be rejected when the resulting size is below the exchange minimum.`)
   const below = universe.filter((_, index) => minimums[index] > entry).map(symbol => `${symbol}:${minimums[universe.indexOf(symbol)].toFixed(2)}`)
   console.log(`entry below the minimum: ${below.join(" ") || "none"}`)
   const sorted = [...minimums].sort((a, b) => a - b)

@@ -98,12 +98,40 @@ more than the number of configurations does. A lane is about 3.7 KB of heap; a p
 
 A new connection uses the compact grid `DEFAULT_EXEC_WINDOWS` (`core/last-n-grid.ts`): Base Long 10 / 30 x Short 4 / 8 x Last 1 / 2 / 3
 = 12 windows, and Short 4 / 8 x Last 1 / 2 / 3 = 6 windows at each of Main, Real and Exec, every last close **negative**:
-12 x 6 x 6 x 6 = **2,592 paths** per geometry and coordination. The grid with every count (`EXHAUSTIVE_EXEC_WINDOWS`, 100 Base windows
-and 40 per later stage, 6.4 million paths) stays selectable in the strategy lab. The strategy lab shows the path count of the chosen grid.
+12 x 6 x 6 x 6 = **2,592 paths** per geometry and coordination. The grid with every count (`EXHAUSTIVE_EXEC_WINDOWS`, 120 Base windows
+and 40 per later stage, 7.68 million paths) stays selectable in the strategy lab. The strategy lab shows the path count of the chosen grid.
+
+`research-data/x01-lastn-request-preset.json` records the wider x01 request for offline review. It checks Base Long 10–60, Base Short 4 / 8 /
+12 / 16 (Short 4 is negative-only; Short 8 has both polarities), and a negative Last 1–5. Main, Real and Exec use the same five non-empty
+negative Last 1–5 choices with Short and Long disabled; Last 0 means disabled, so the all-zero policy is omitted. That grid is 18,750 paths.
+The requested Main/Real/Exec Short 10–25 and Exec Short 10–40 experiments should be run one stage at a time; combining every optional Short
+window across every stage multiplies paths into the millions and is not the live default.
+
+The full requested 18,750-path grid was replayed separately on the same 12 symbols and four-day tape. Across the complete 72-hour
+prehistory plus 24-hour scored window, Base closed 1,485,631 samples at PF 1.059 (net −136.01) and its post-Base sample closed 71,039 at
+PF 1.030. Main closed 721,885 at PF 0.969 (net −38.45) and qualified zero downstream lanes; Real and Exec therefore had no closes.
+It ran at 227 candles/s, reached 1,408 MB peak heap, did not trigger the lane guard and passed all 33,516 arithmetic / admission
+invariants. These are correlated sibling lanes over one short market tape, not independent trades or evidence of a profitable edge; see
+`research-data/ctsc-lastn-core-12-20261207.json` for all policy rows.
+
+The 12-symbol, four-day archive was then replayed with 72 hours of prehistory and 24 scored hours. Each short-window sweep held Base to
+one policy and widened only its target stage (Short 10 / 15 / 20 / 25, plus disabled Short, crossed with Last 0–5 negative); the Exec-wide
+run used Short 10 / 20 / 30 / 40. Reports retain every configured Last-N row and per-stage / post-stage PF in
+`research-data/ctsc-lastn-main-short-12-20261207.json`, `research-data/ctsc-lastn-real-short-12-20261207.json`,
+`research-data/ctsc-lastn-exec-short-12-20261207.json` and `research-data/ctsc-lastn-exec-wide-12-20261207.json`. The Main sweep had
+29 sampled policies, gate PF 0.864–0.877, and zero qualified lanes; all 29 Real and Exec policies had
+no sample because no parent reached those stages. Across these runs the engine processed 788–905 candles/s with 408–612 MB peak heap and
+zero failed invariants. No expanded policy is promoted from this negative, correlated four-day sample.
+
+When a saved catalog supplies a non-default `strategyExecWindows`, that explicit grid applies to profile-backed strategies too. A catalog
+left on the product compact default retains each Exec profile's researched windows. This prevents a custom Real/Exec configuration from
+appearing saved while profile-backed strategies silently keep a different grid.
 
 Measured with `scripts/fast-sim.ts`: BTC and ETH, 12 hours of prehistory and 12 hours of trading, the default catalog (507
 configurations per symbol), one window grid per row (`--set strategyExecWindows=...`). Real and Exec had not started yet in 12 hours,
 so the later stages, where the variants multiply, are still empty in this table.
+The measurements below predate the Long 60 addition: the current exhaustive count is 120 Base windows / 40 per later stage (7.68 million
+paths), and that larger grid has not been rebenchmarked.
 
 | Grid (Base windows / windows per later stage) | Paths | Events | Candles per second | Peak heap |
 |---|---:|---:|---:|---:|
@@ -115,9 +143,9 @@ so the later stages, where the variants multiply, are still empty in this table.
 | every count: 100 / 40 | 6,400,000 | 583,562 | 137 | 617 MB |
 
 The Base counts are cheap because the Base stage evaluates one shared probe lane per geometry, side and coordination and builds the
-window variants from it lazily. The later stages are not: each variant needs its own lane and position. The earlier default (every
-count, negative last close) exhausted a 3 GB heap on 8 symbols with 24 hours of prehistory and 24 hours of trading (exit 134 after 216
-seconds). An 8-symbol walk-forward of the default plus inherited Long (20,736 paths, lean source selection, 6 windows of 72 h and 72 h) ended the
+window variants from it lazily. The later stages are not: each variant needs its own lane and position. The exhaustive grid (every count,
+negative last close) exhausted a 3 GB heap on 8 symbols with 24 hours of prehistory and 24 hours of trading (exit 134 after 216 seconds).
+An 8-symbol walk-forward of the default plus inherited Long (20,736 paths, lean source selection, 6 windows of 72 h and 72 h) ended the
 same way at a 3 GB heap.
 
 **Memory guard.** A run that outgrows its heap degrades instead of aborting. At 75 % of the V8 heap limit the engine stops creating

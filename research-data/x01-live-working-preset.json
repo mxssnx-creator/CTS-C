@@ -1,10 +1,11 @@
 {
- "name": "x01 live working preset: static step geometry, Micro/Minimal/Short, lean evidence-ranked sources, negative last window | volumeFactor 0.35, wallet-scaled sizing, block add ratio 0.3",
+ "name": "x01 live working preset: 60 symbols, 42-day prehistory, low wallet-scaled volume factor 0.01, tight step geometry; venue minimums can exceed requested sizing",
  "evidence": "docs/step-geometry.md (default selection and measurements), docs/cross-project-review.md; 21 days of mainnet 1-minute candles, walk-forward on 8 symbols. Every cell is still below PF 1 before gating: promotion to real money stays per lane and gated.",
  "settings": {
-  "symbolCount": 50,
+  "symbolCount": 60,
   "symbolSelection": "volatility",
-  "volumeFactor": 0.35,
+  "historyCandles": 60480,
+  "volumeFactor": 0.01,
   "strategyGeometry": "steps",
   "strategyEnabledRanges": [
    "Micro",

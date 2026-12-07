@@ -1,0 +1,164 @@
+{
+  "name": "x01 Last-N request research preset (not a live preset; expanded independent stage sweep)",
+  "evidence": "Offline test plan requested 2026-12-07. Uses 12-symbol archived candles, 72-hour prehistory and 24-hour scored windows. Do not treat the expanded window grid as a production recommendation; its siblings share the same market paths and the measured execution sample remains small.",
+  "settings": {
+    "symbolCount": 50,
+    "symbolSelection": "volatility",
+    "volumeFactor": 0.35,
+    "strategyGeometry": "steps",
+    "strategyEnabledRanges": [
+      "Micro",
+      "Minimal",
+      "Short"
+    ],
+    "strategyIndicationTypes": [
+      "Tactic",
+      "Inverse",
+      "Signals"
+    ],
+    "strategyIndicationSources": [
+      "mc-spike-2.5",
+      "mc-exh-4-5",
+      "mc-bbx-25",
+      "tactic-dca-sweep-20-percent-0.5-2-0.25",
+      "inverse-failed-break-20"
+    ],
+    "strategySignalsSources": [
+      "sig-rsi-reversal-s"
+    ],
+    "strategyRangeTpSteps": {
+      "Micro": [
+        2,
+        3,
+        4,
+        6
+      ],
+      "Minimal": [
+        5,
+        7,
+        10
+      ],
+      "Short": [
+        8,
+        11,
+        14
+      ]
+    },
+    "strategyRangeSlSteps": {
+      "Micro": [
+        2,
+        4,
+        8
+      ],
+      "Minimal": [
+        3,
+        6,
+        10
+      ],
+      "Short": [
+        4,
+        8,
+        12
+      ]
+    },
+    "strategyMaxSlTpRatio": 2.5,
+    "strategyExitModes": [
+      "fixed"
+    ],
+    "strategyExecWindows": {
+      "base": {
+        "long": [
+          10,
+          20,
+          30,
+          40,
+          50,
+          60
+        ],
+        "short": [
+          4,
+          8,
+          12,
+          16
+        ],
+        "shortOutcomesByCount": {
+          "4": [
+            "negative"
+          ],
+          "8": [
+            "positive",
+            "negative"
+          ]
+        },
+        "last": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "lastOutcomes": [
+          "negative"
+        ]
+      },
+      "main": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          0
+        ],
+        "last": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "lastOutcomes": [
+          "negative"
+        ]
+      },
+      "real": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          0
+        ],
+        "last": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "lastOutcomes": [
+          "negative"
+        ]
+      },
+      "exec": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          0
+        ],
+        "last": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "lastOutcomes": [
+          "negative"
+        ]
+      }
+    },
+    "blockVolumeRatio": 0.3
+  }
+}

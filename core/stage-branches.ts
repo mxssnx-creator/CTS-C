@@ -1,4 +1,4 @@
-import { checkExecWindows, checkLastNGrid, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomes, execShortOutcomes, LAST_N_STAGES, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomes, execShortOutcomesForCount, LAST_N_STAGES, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
@@ -27,7 +27,7 @@ function basePlan(windows: ExecWindows | undefined) {
   const base = windows?.base
   if (base) {
     for (const long of base.long) for (const short of base.short) for (const last of base.last) {
-      for (const shortOutcome of execShortOutcomes(base)) for (const lastOutcome of execLastOutcomes(base)) {
+      for (const shortOutcome of execShortOutcomesForCount(base, short)) for (const lastOutcome of execLastOutcomes(base)) {
         const policy = Object.freeze(execBlockPolicy(long,short,last,shortOutcome,lastOutcome))
         variants.push({policy,required:blockRequired(policy),suffix:policySuffix(policy)})
       }
@@ -45,6 +45,7 @@ export class ParentBranches {
   readonly evaluationStages: readonly EvaluationStage[]
   private readonly commonBase: ReturnType<typeof basePlan>
   readonly coordinations: StageCoordinations
+  private readonly profileWindows: boolean
   private readonly configs = new Map<string, StrategyConfig>()
   private readonly baseConfigs = new Map<string, StrategyConfig[]>()
   private readonly children = new Map<string, StrategyConfig[]>()
@@ -53,17 +54,23 @@ export class ParentBranches {
   constructor(catalog: Record<string, unknown>, readonly exec = false) {
     this.grid = checkLastNGrid(catalog.strategyLastNGrid)
     this.windows = exec ? checkExecWindows(catalog.strategyExecWindows) : undefined
+    this.profileWindows = Boolean(exec && (catalog.strategyExecWindows === undefined ||
+      JSON.stringify(this.windows) === JSON.stringify(checkExecWindows(DEFAULT_EXEC_WINDOWS))))
     this.commonBase = basePlan(this.windows)
     this.evaluationStages = exec ? EXEC_EVALUATION_STAGES : LAST_N_STAGES
     this.coordinations = checkStageCoordinations(catalog.strategyStageCoordinations)
   }
 
   baseSampleCounts(config: StrategyConfig): readonly number[] {
-    return (config.execProfile ? profiles.get(config.execProfile)!.base : this.commonBase).required
+    return (config.execProfile && this.profileWindows ? profiles.get(config.execProfile)!.base : this.commonBase).required
   }
 
   baseWindows(config: StrategyConfig): readonly BaseWindow[] {
-    return (config.execProfile ? profiles.get(config.execProfile)!.base : this.commonBase).variants
+    return (config.execProfile && this.profileWindows ? profiles.get(config.execProfile)!.base : this.commonBase).variants
+  }
+
+  private windowPlan(config: StrategyConfig) {
+    return config.execProfile && this.profileWindows ? profiles.get(config.execProfile)!.windows : this.windows
   }
 
   materializedBase(geometry: StrategyConfig): readonly StrategyConfig[] {
@@ -111,7 +118,7 @@ export class ParentBranches {
     const key = parent.id + "/" + (coordination ?? "") + "/" + stage
     let configs = this.children.get(key)
     if (!configs) {
-      const plan = parent.execProfile ? profiles.get(parent.execProfile)!.windows : this.windows
+      const plan = this.windowPlan(parent)
       if (plan && stage === "base") {
         configs = this.baseWindows(parent).map(window=>this.baseConfig(parent,window,true))
       } else if (plan && stage !== "base") {
@@ -119,7 +126,8 @@ export class ParentBranches {
         const longs = windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long)
         configs = []
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
-          for (const shortOutcome of execShortOutcomes(windows)) for (const lastOutcome of execLastOutcomes(windows)) {
+          for (const shortOutcome of execShortOutcomesForCount(windows, s)) for (const lastOutcome of execLastOutcomes(windows)) {
+            if (long + s + l === 0) continue
             configs.push(this.make(parent, coordination, stage, undefined, this.policy(long,s,l,shortOutcome,lastOutcome)))
           }
         }
@@ -152,7 +160,7 @@ export class ParentBranches {
     const branch = saved.branch
     if (!geometry || !branch || branch.geometryId !== geometry.id || !Array.isArray(branch.ancestors) ||
         branch.ancestors.length >= this.evaluationStages.length || Boolean(branch.windows) !== this.exec) return
-    const plan = geometry.execProfile ? profiles.get(geometry.execProfile)!.windows : this.windows
+    const plan = this.windowPlan(geometry)
     let parent = geometry
     for (let index = 0; index <= branch.ancestors.length; index++) {
       const stage = this.evaluationStages[index]
@@ -162,8 +170,8 @@ export class ParentBranches {
             : !this.baseChoices(geometry).includes(previous.coordination)))) return
       if (plan) {
         const policy = branch.windows?.[stage], windows = plan[stage]
-        if (!policy || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
-            !execShortOutcomes(windows).includes(policy.shortPolarity) || !execLastOutcomes(windows).includes(policy.minimalPolarity)) return
+        if (!policy || !blockRequired(policy) || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
+            !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) || !execLastOutcomes(windows).includes(policy.minimalPolarity)) return
         const allowedLong = stage === "base" ? plan.base.long.includes(policy.long)
           : policy.long === 0 ? plan[stage].long.includes("none")
           : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")

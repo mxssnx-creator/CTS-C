@@ -4,6 +4,7 @@ import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
 import { EXEC_PROFILES, PROFILE_DCA_SIZING } from "../core/exec-profile"
 import { generateEngineCatalog } from "../core/catalog"
 import { ParentBranches } from "../core/stage-branches"
+import { DEFAULT_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS } from "../core/last-n-grid"
 import { TerminalRuntime } from "../core/runtime"
 import { StateStore } from "../core/store"
 import type { Candle, ClosedTrade } from "../core/types"
@@ -79,6 +80,25 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
   } finally {restored?.shutdown();runtime.shutdown();store.close()}
 })
 
+test("an explicit non-default Last-N grid applies to profile strategies, while untouched defaults retain researched profile windows",()=>{
+  const profileSettings={...configured,catalog:{...configured.catalog,strategyTrendDcaEnabled:true,strategyExecWindows:DEFAULT_EXEC_WINDOWS}}
+  const geometry=generateEngineCatalog(profileSettings).find(config=>config.execProfile===trend.id)!
+  const defaultPlan=new ParentBranches({strategyExecWindows:DEFAULT_EXEC_WINDOWS},true)
+  assert.equal(defaultPlan.baseWindows(geometry).length,2,"the product default keeps the profile's researched reference plan")
+  const plan=new ParentBranches({strategyExecWindows:REQUESTED_EXEC_WINDOWS},true)
+  const base=plan.variants(geometry,undefined,"base")
+  assert.equal(base.length,150,"the explicit Base grid reaches every profile strategy")
+  const main=plan.variants(base[0],"dca","main")
+  const real=plan.variants(main[0],"dca","real")
+  const exec=plan.variants(real[0],"dca","exec")
+  assert.equal(main.length,5);assert.equal(real.length,5);assert.equal(exec.length,5)
+  const fields=(config:any,stage:"real"|"exec")=>{
+    const policy=config.branch.windows[stage]
+    return [policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity]
+  }
+  assert.deepEqual(real.map(config=>fields(config,"real")),exec.map(config=>fields(config,"exec")))
+})
+
 function tape(sign:number): Candle[] {
   let price=100
   return Array.from({length:520},(_,index)=>{
@@ -131,7 +151,7 @@ test("new and old Exec connections enable validated profiles and save independen
 })
 
 test("default Trend + DCA reproduces the isolated profile across sides, fees and restart",()=>{
-  const actual=new TradingEngine({...configured,catalog:{...configured.catalog,strategyTrendDcaEnabled:true}})
+  const actual=new TradingEngine({...configured,catalog:{...configured.catalog,strategyExecWindows:preset.strategyExecWindows,strategyTrendDcaEnabled:true}})
   const db=new StateStore(":memory:")
   const isolated=new TerminalRuntime("bingx-x02",db)
   isolated.saveFlatSettings(preset)
