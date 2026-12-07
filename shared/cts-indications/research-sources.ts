@@ -1,5 +1,6 @@
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, RSI_CONTINUATION_SOURCES, SAR_CONTINUATION_SOURCES } from "./oscillator-sources"
 import { RANGE_COMPRESSION_SOURCES } from "./range-compression"
+import { MICRO_ADX_PULLBACK } from "./adx-pullback"
 
 export const SIGNAL_TIMEFRAMES = [1/6, 1, 5, 15, 30, 60] as const
 
@@ -45,6 +46,7 @@ export const RESEARCH_TACTIC_SOURCES: readonly { id:string; label:string; kind:"
   {id:"r-nr-break-m",kind:"tactic",label:"Narrow-range breakout · NR4",timeframes:[1,5,15,30]},
   {id:"r-nr-break",kind:"tactic",label:"Narrow-range breakout · NR7",timeframes:[1,5,15,30]},
   ...RANGE_COMPRESSION_SOURCES,
+  MICRO_ADX_PULLBACK,
   ...MICRO_CONTRARIAN_SOURCES,
 ]
 

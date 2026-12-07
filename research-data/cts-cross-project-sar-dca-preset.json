@@ -1,0 +1,53 @@
+{
+  "name": "Cross-project replay candidate: inverse PSAR state with DCA",
+  "evidence": "docs/CROSS-PROJECT-EXEC-20261207.md",
+  "settings": {
+    "historyCandles": 28800,
+    "stageGateMode": "exec-branches",
+    "strategyExecSingleEntry": true,
+    "strategyGeometry": "steps",
+    "strategyEnabledRanges": ["Short"],
+    "strategyIndicationTypes": ["Inverse"],
+    "strategyIndicationSources": ["inverse-known-sar-std"],
+    "strategySignalTimeframes": [1],
+    "strategyRangeTpSteps": { "Short": [12] },
+    "strategyRangeSlSteps": { "Short": [12] },
+    "strategyExitModes": ["fixed"],
+    "strategyTrendDcaEnabled": false,
+    "strategySarDcaEnabled": false,
+    "strategyRsiContinuationDcaEnabled": false,
+    "strategyBreakoutContinuationDcaEnabled": false,
+    "strategyTrendRecoveryDcaEnabled": false,
+    "strategyBreakoutRecoveryDcaEnabled": false,
+    "strategySar04DcaEnabled": false,
+    "strategyInverseRecoveryDcaEnabled": false,
+    "strategyActivityMomentumDcaEnabled": false,
+    "variantDcaEnabled": true,
+    "dcaSteps": 2,
+    "dcaDistancePct": 0.25,
+    "dcaMultiplier": 0.5,
+    "strategyStageCoordinations": {
+      "base": ["normal", "dca"],
+      "main": ["dca"],
+      "real": ["dca"],
+      "exec": ["dca"]
+    },
+    "strategyExecWindows": {
+      "base": { "long": [10], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
+      "main": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
+      "real": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] },
+      "exec": { "long": ["none"], "short": [4], "last": [1], "lastOutcomes": ["positive", "negative"] }
+    },
+    "autoPfEnabled": true,
+    "autoPfMode": "set-history",
+    "autoPfFallback": 1.1,
+    "autoPfMinSamples": 16,
+    "autoPfHistory": 40,
+    "autoPfAdjustment": 0.75,
+    "autoPfMax": 2,
+    "baseProfitFactor": 1.1,
+    "mainProfitFactor": 1.1,
+    "realProfitFactor": 1.1,
+    "execMinPF": 1.1
+  }
+}

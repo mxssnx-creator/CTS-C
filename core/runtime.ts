@@ -28,8 +28,8 @@ const KLINE_INTERVAL_MS = Number.isFinite(Number(process.env.CTS_KLINE_INTERVAL_
 const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true,...(KLINE_INTERVAL_MS?{klineIntervalMs:KLINE_INTERVAL_MS}:{})}
 const TRADE_SLICE_MS = 15
 const HISTORY_QUOTE_WAIT_MS = 2_000
-const HISTORY_REQUESTS = 16
-const HISTORY_QUEUE_LIMIT = 32
+const HISTORY_REQUESTS = 4
+const HISTORY_QUEUE_LIMIT = 8
 /** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
 const envInt=(name:string,fallback:number,min:number,max:number)=>{const raw=process.env[name];if(raw===undefined||raw==='')return fallback;const value=Number(raw);return Number.isInteger(value)&&value>=min&&value<=max?value:fallback}
 const HISTORY_SLICE_MS=envInt('CTS_HISTORY_SLICE_MS',100,20,1000)
@@ -364,8 +364,14 @@ export class TerminalRuntime {
     let reading = 0
     for (const job of this.warmJobs.values()) if (!job.data && !job.error) reading++
     const capacity = Math.max(0,Math.min(HISTORY_REQUESTS-reading,HISTORY_QUEUE_LIMIT-this.warmJobs.size))
-    const cold = needed.filter(symbol=>!warmed.has(symbol)).slice(0,Math.ceil(capacity/2))
-    const available = [...new Set([...cold,...needed])].slice(0,capacity)
+    if (!capacity) return
+    const cold = needed.filter(symbol=>!warmed.has(symbol))
+    const current = needed.filter(symbol=>warmed.has(symbol))
+    // Reserve room for recent candles without letting catch-up starve the next
+    // cold symbol. Sequential warm-up keeps only one cold page in flight.
+    const coldJobs = [...this.warmJobs.keys()].filter(symbol=>!warmed.has(symbol)).length
+    const coldSlots = HISTORY_SEQUENTIAL ? Math.max(0,1-coldJobs) : Math.ceil(capacity/2)
+    const available = [...cold.slice(0,coldSlots),...current,...(HISTORY_SEQUENTIAL ? [] : cold.slice(coldSlots))].slice(0,capacity)
     for(const symbol of available){
       const job:HistoryJob={};this.warmJobs.set(symbol,job)
       try {

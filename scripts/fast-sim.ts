@@ -249,8 +249,9 @@ async function main() {
       check('lane: qualified implies enough samples and PF at or above the floor', !lane.qualified || (lane.enoughSamples && (lane.profitFactor ?? 0) >= lane.minPF - 1e-9), () => `${lane.id} pf ${lane.profitFactor} floor ${lane.minPF}`)
       check('lane: sample count within the window', lane.count <= lane.required, () => `${lane.id} ${lane.count}/${lane.required}`)
     }
-    const state = engine.exportState()
-    const intents = state.intents
+    // The snapshot already carries the intents. A full export clones every lane
+    // and retained sample, even though the audit only reads intent fields.
+    const intents = after.intents
     for (const i of intents) {
       check('intent: positive size and price', i.requestedQuantity > 0 && i.price > 0 && i.notional > 0, () => `${i.id}`)
       check('intent: live-stage source only', i.source === 'real-qualified' || i.source === 'exec-qualified', () => `${i.id} ${i.source}`)

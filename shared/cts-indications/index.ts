@@ -11,6 +11,7 @@ import { isResearchTacticSource, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } fr
 import { oscillatorContinuationBase } from "./oscillator-sources.ts";
 import { inverseContinuationBase } from "./inverse-sources.ts";
 import { RANGE_COMPRESSION_BY_ID, rangeCompressionState } from "./range-compression.ts";
+import { MICRO_ADX_PULLBACK, microAdxPullbackState } from "./adx-pullback.ts";
 
 export type PortedBar={timestamp:number;open:number;high:number;low:number;close:number;volume:number};
 export const PORTED_INDICATIONS=INDICATIONS.filter(s=>s.kind==="inverse"||s.kind==="tactic");
@@ -34,6 +35,11 @@ export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[
  k.setMarket(new MarketSource(marketBars));
  const states:Record<string,Int8Array>={},available:Record<string,boolean>={};
  for(const id of new Set(ids)){
+   if (id === MICRO_ADX_PULLBACK.id) {
+     available[id] = supportsTacticTimeframe(id, tfMin);
+     states[id] = microAdxPullbackState(k);
+     continue;
+   }
    const compression = RANGE_COMPRESSION_BY_ID.get(id);
    if (compression) {
      available[id] = supportsTacticTimeframe(id, tfMin);

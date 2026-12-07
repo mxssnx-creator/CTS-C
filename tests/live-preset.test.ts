@@ -16,7 +16,7 @@ test('the live x01 preset validates with wallet-scaled sizing and no retired not
   assert.equal('maxOpenNotional' in out, false)
   const entry = out.baseNotional * out.volumeFactor / 5
   assert.ok(entry < 2, 'the low requested factor intentionally remains below the common minimum before venue normalization')
-  assert.equal(out.historyCandles, 90 * 1440)
+  assert.equal(out.historyCandles, 20 * 1440)
   assert.ok(entry * out.blockVolumeRatio < 2, 'low-factor Block adds are subject to venue minimum rejection')
   assert.ok(configurationCount({...DEFAULTS, ...out}) > 0)
 })
