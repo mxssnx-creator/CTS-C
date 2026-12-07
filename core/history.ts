@@ -2,9 +2,11 @@ import type { Candle as VenueCandle } from './bingx'
 import type { Candle } from './types'
 import { MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from './history-policy.mjs'
 
-interface HistorySource { candles(symbol:string,interval:string,limit:number,endTime?:number):Promise<VenueCandle[]> }
+interface HistorySource { network?:'vst'|'mainnet'; candles(symbol:string,interval:string,limit:number,endTime?:number):Promise<VenueCandle[]> }
 const MINUTE = 60_000
 const MAX_PAGE_HISTORY_CANDLES = 4320
+const VST_KLINE_PAGE_LIMIT = 1000
+const MAINNET_KLINE_PAGE_LIMIT = 1440
 export { MAX_WARMUP_CANDLES }
 export interface HistoryPlan { count:number; cutoff:number; cursor:number|null }
 /** Fetch the oldest missing chunk first, even when the interruption exceeds the configured history size. */
@@ -29,13 +31,15 @@ export function validateHistory(symbol:string,candles:Candle[],plan:HistoryPlan)
     previous=candle.timestamp
   }
 }
-/** Backfill observed closed minutes; BingX VST may cap a page at 1,000. */
+/** Backfill observed closed minutes using the endpoint's network-specific page limit. */
 export async function closedHistory(source:HistorySource,symbol:string,count:number,cutoff=Date.now()):Promise<Candle[]> {
   if(!Number.isInteger(count)||count<1||count>MAX_PAGE_HISTORY_CANDLES)throw new Error(`History page count must be 1..${MAX_PAGE_HISTORY_CANDLES}`)
+  const pageLimit=source.network==='mainnet'?MAINNET_KLINE_PAGE_LIMIT:VST_KLINE_PAGE_LIMIT
   const rows=new Map<number,VenueCandle>()
   let endTime=Math.floor(cutoff/60_000)*60_000-1
-  for(let page=0;page<Math.ceil(count/1000)+1&&rows.size<count;page++){
-    const data=await source.candles(symbol,'1m',Math.min(1000,count-rows.size+1),endTime)
+  // Keep enough iterations for servers that return 1,000 rows even when mainnet is asked for 1,440.
+  for(let page=0;page<Math.ceil(count/VST_KLINE_PAGE_LIMIT)+1&&rows.size<count;page++){
+    const data=await source.candles(symbol,'1m',Math.min(pageLimit,count-rows.size+1),endTime)
     const closed=data.filter(c=>c.time+60_000<=cutoff&&c.time<=endTime)
     if(!closed.length)break
     const previousSize=rows.size

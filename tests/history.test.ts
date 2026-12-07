@@ -12,6 +12,17 @@ test('three-day warmup uses capped venue pages and validates every completed min
  assert.throws(()=>planHistory(MAX_WARMUP_CANDLES+1,null,cutoff));assert.throws(()=>validateHistory('BTC-USDT',result.slice(1),plan))
 })
 
+test('mainnet backfill requests 1440-candle pages and tolerates a 1000-row response cap',async()=>{
+ const start=1700000040000,cutoff=start+4320*60000,source=Array.from({length:4320},(_,i)=>({time:start+i*60000,open:100,high:101,low:99,close:100,volume:1}))
+ let reads=0
+ const result=await closedHistory({network:'mainnet',async candles(_s,_tf,limit,end){reads++;assert.ok(limit<=1440);return source.filter(b=>b.time<=end!).slice(-Math.min(1440,limit)).reverse()}},'BTC-USDT',4320,cutoff)
+ assert.equal(reads,3);assert.equal(result.length,4320);assert.equal(result[0].timestamp,start+60000);assert.equal(result.at(-1)!.timestamp,cutoff)
+
+ let cappedReads=0
+ const capped=await closedHistory({network:'mainnet',async candles(_s,_tf,limit,end){cappedReads++;assert.ok(limit<=1440);return source.filter(b=>b.time<=end!).slice(-Math.min(1000,limit)).reverse()}},'BTC-USDT',4320,cutoff)
+ assert.equal(cappedReads,5);assert.equal(capped.length,4320);assert.equal(capped[0].timestamp,start+60000);assert.equal(capped.at(-1)!.timestamp,cutoff)
+})
+
 test('extended cold warm-up requests oldest bounded pages and resumes with no overlap',()=>{
  const minute=60000, now=1700000040000
  const start=now-MAX_WARMUP_CANDLES*minute
