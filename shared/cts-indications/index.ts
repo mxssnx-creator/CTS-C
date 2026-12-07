@@ -13,6 +13,8 @@ import { inverseContinuationBase } from "./inverse-sources.ts";
 import { RANGE_COMPRESSION_BY_ID, rangeCompressionState } from "./range-compression.ts";
 import { MICRO_ADX_PULLBACK, microAdxPullbackState } from "./adx-pullback.ts";
 
+import { STRUCTURE_IDS, structureState } from "./structure-sources.ts";
+
 export type PortedBar={timestamp:number;open:number;high:number;low:number;close:number;volume:number};
 export const PORTED_INDICATIONS=INDICATIONS.filter(s=>s.kind==="inverse"||s.kind==="tactic");
 export const PORTED_BY_ID=new Map(PORTED_INDICATIONS.map(s=>[s.id,s]));
@@ -38,6 +40,11 @@ export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[
    if (id === MICRO_ADX_PULLBACK.id) {
      available[id] = supportsTacticTimeframe(id, tfMin);
      states[id] = microAdxPullbackState(k);
+     continue;
+   }
+   if (STRUCTURE_IDS.has(id)) {
+     available[id] = supportsTacticTimeframe(id, tfMin);
+     states[id] = available[id] ? structureState(id, k, stream) : new Int8Array(b.n);
      continue;
    }
    const compression = RANGE_COMPRESSION_BY_ID.get(id);
