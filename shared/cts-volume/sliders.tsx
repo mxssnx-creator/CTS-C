@@ -1,5 +1,5 @@
 "use client";
-import React from "react";
+import React, { useState } from "react";
 import {
   DEFAULT_RELATIONAL_VOLUME,
   relationalVolumeSettings,
@@ -26,6 +26,14 @@ export function VolumeRatioSliders({
   overall?: boolean;
 }) {
   const s = relationalVolumeSettings(value);
+  const [configurationId, setConfigurationId] = useState("");
+  const configurationKey = configurationId.trim().toLowerCase();
+  const addConfiguration = () => {
+    if (!/^[a-z0-9_][a-z0-9_.:@|/#+~-]{0,199}$/.test(configurationKey) ||
+        ["__proto__", "constructor", "prototype"].includes(configurationKey)) return;
+    onChange({ ...s, configurations: { ...s.configurations, [configurationKey]: s.configurations[configurationKey] ?? 1 } });
+    setConfigurationId("");
+  };
   const slider = (
     label: string,
     value: number,
@@ -98,11 +106,18 @@ export function VolumeRatioSliders({
                   indicationTypes: "Indication types",
                   indications: "Individual indications",
                   strategies: "Strategy types",
+                  configurations: "Exact configurations",
                   ranges: "Coordinations / Ranges",
                   symbols: "Symbols",
                 }[bucket]
               }
             </legend>
+            {bucket === "configurations" && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <input aria-label="Configuration ID" value={configurationId} onChange={(e) => setConfigurationId(e.target.value)} />
+                <button type="button" onClick={addConfiguration}>Add configuration weight</button>
+              </div>
+            )}
             <div
               style={{
                 display: "grid",
@@ -116,6 +131,7 @@ export function VolumeRatioSliders({
                     indicationTypes: "Indication type",
                     indications: "Indication",
                     strategies: "Strategy",
+                    configurations: "Configuration",
                     ranges: "Range",
                     symbols: "Symbol",
                   }[bucket] +

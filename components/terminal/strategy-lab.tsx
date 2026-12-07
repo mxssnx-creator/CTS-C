@@ -205,7 +205,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
         </label>
       </section>
       <section className="terminal-panel space-y-4 p-5" aria-label="Relational volume"><h3 className="text-sm font-semibold">Relational volume · Indications</h3><VolumeRatioSliders overall value={draft.relationalVolumeRatios} onChange={v=>change('relationalVolumeRatios',v)} buckets={{indicationTypes:INDICATIONS,indications:[...(draft.strategyIndicationSources as string[]), ...(draft.strategyLowRangeSources as string[])]}}/></section>
-      <section className="terminal-panel space-y-4 p-5"><h3 className="text-sm font-semibold">Relational volume · Strategies & Ranges</h3><VolumeRatioSliders value={draft.relationalVolumeRatios} onChange={v=>change('relationalVolumeRatios',v)} buckets={{strategies:['normal','axis','block','dca','relate'],ranges:RANGES}}/></section>
+      <section className="terminal-panel space-y-4 p-5"><h3 className="text-sm font-semibold">Relational volume · Strategies & Ranges</h3><VolumeRatioSliders value={draft.relationalVolumeRatios} onChange={v=>change('relationalVolumeRatios',v)} buckets={{strategies:['normal','axis','block','dca','relate'],configurations:[],ranges:RANGES}}/></section>
       {Object.keys(symbolFees).length>0&&<section className="terminal-panel space-y-4 p-5"><h3 className="text-sm font-semibold">Relational volume · Symbols</h3><VolumeRatioSliders value={draft.relationalVolumeRatios} onChange={v=>change('relationalVolumeRatios',v)} buckets={{symbols:Object.keys(symbolFees)}}/></section>}
       <section className="terminal-panel space-y-4 p-5" aria-label="Signals settings">
         <h3 className="text-sm font-semibold">Signals · sources &amp; independent voting bands</h3>

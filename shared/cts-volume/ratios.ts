@@ -1,10 +1,10 @@
 export const SYSTEM_VOLUME_DIVISOR = 5
 
 /** Relative execution weights. Neutral defaults preserve the existing economic basis exactly. */
-export const VOLUME_BUCKETS=["indicationTypes","indications","strategies","ranges","symbols"] as const;
+export const VOLUME_BUCKETS=["indicationTypes","indications","strategies","configurations","ranges","symbols"] as const;
 export type VolumeBucket=typeof VOLUME_BUCKETS[number];
-export interface RelationalVolumeRatios {enabled:boolean;overall:number;maxMultiplier:number;indicationTypes:Record<string,number>;indications:Record<string,number>;strategies:Record<string,number>;ranges:Record<string,number>;symbols:Record<string,number>}
-export const DEFAULT_RELATIONAL_VOLUME:RelationalVolumeRatios={enabled:true,overall:1,maxMultiplier:25,indicationTypes:{},indications:{},strategies:{},ranges:{},symbols:{}};
+export interface RelationalVolumeRatios {enabled:boolean;overall:number;maxMultiplier:number;indicationTypes:Record<string,number>;indications:Record<string,number>;strategies:Record<string,number>;configurations:Record<string,number>;ranges:Record<string,number>;symbols:Record<string,number>}
+export const DEFAULT_RELATIONAL_VOLUME:RelationalVolumeRatios={enabled:true,overall:1,maxMultiplier:25,indicationTypes:{},indications:{},strategies:{},configurations:{},ranges:{},symbols:{}};
 const plain=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
 const keyOf=(key:string)=>key.trim().toLowerCase();
 const safeKey=(key:string)=>key.length>0&&key.length<=200&&!['__proto__','prototype','constructor'].includes(key)&&/^[a-z0-9_.:@|/#+~-]+$/.test(key);
@@ -30,7 +30,7 @@ export function relationalVolumeSettings(raw:unknown,strict=false):RelationalVol
  }
  return out;
 }
-export interface VolumeContext {indicationType?:string|readonly string[];indication?:string;strategy?:string|readonly string[];range?:string|readonly string[];symbol?:string}
+export interface VolumeContext {indicationType?:string|readonly string[];indication?:string;strategy?:string|readonly string[];configuration?:string;range?:string|readonly string[];symbol?:string}
 /** Apply once to entry notional. Held quantities, unit returns and qualification windows remain immutable. */
 export function relationalVolumeFactor(settings:unknown,context:VolumeContext):number{
  if(settings===undefined||settings===null)return 1;
@@ -39,7 +39,7 @@ export function relationalVolumeFactor(settings:unknown,context:VolumeContext):n
 /** Reuse a validated rule set in the engine; no parsing or cloning in its hot path. */
 export function normalizedVolumeFactor(s:RelationalVolumeRatios,context:VolumeContext):number{
  if(!s.enabled)return 1;
- const bindings:Record<VolumeBucket,string|readonly string[]|undefined>={indicationTypes:context.indicationType,indications:context.indication,strategies:context.strategy,ranges:context.range,symbols:context.symbol};
+ const bindings:Record<VolumeBucket,string|readonly string[]|undefined>={indicationTypes:context.indicationType,indications:context.indication,strategies:context.strategy,configurations:context.configuration,ranges:context.range,symbols:context.symbol};
  let factor=s.overall;
  for(const bucket of VOLUME_BUCKETS){const value=bindings[bucket];if(value!==undefined)for(const key of new Set((typeof value==='string'?[value]:value).map(keyOf)))factor*=s[bucket][key]??1;}
  return Math.min(s.maxMultiplier,Math.max(.000001,factor));

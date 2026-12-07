@@ -78,3 +78,10 @@ test("invalid weights and dangerous keys are rejected; optional legacy absence i
     unit = cash.map((r) => r / (100 * factor));
   assert.deepEqual(unit, observed, "sizing never changes unit outcome or its sign");
 });
+
+test("exact configuration weights compose with type and range and old settings stay neutral", () => {
+  const settings = relationalVolumeSettings({ configurations: { SetAbc: .5 }, ranges: { short: 2 } }, true)
+  assert.equal(relationalVolumeFactor(settings, { configuration: "setabc", range: "Short" }), 1)
+  assert.equal(relationalVolumeFactor(settings, { configuration: "setxyz", range: "Short" }), 2)
+  assert.equal(relationalVolumeFactor({ indications: { tactic: 2 } }, { configuration: "setabc" }), 1)
+})

@@ -650,7 +650,7 @@ export class TradingEngine {
     return key
   }
   private laneVolumeFactor(coordination:Coordination,config:StrategyConfig,symbol:string):number{
-    return this.fixedVolumeWeight??normalizedVolumeFactor(this.volumeWeights,{indicationType:config.type,indication:config.indicationSourceId??config.type,strategy:coordination,range:config.range,symbol})
+    return this.fixedVolumeWeight??normalizedVolumeFactor(this.volumeWeights,{indicationType:config.type,indication:config.indicationSourceId??config.type,strategy:coordination,configuration:config.branch?.geometryId??config.id,range:config.range,symbol})
   }
   private economicsId(coordination: Coordination, config: StrategyConfig): string {
     return coordination === "dca" && config.execProfile ? this.profileDcaEconomicsId : this.economicsIds[coordination]
