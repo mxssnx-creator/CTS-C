@@ -55,6 +55,8 @@ const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec
 const baseId = (id: string) => id.split('.')[0]
 const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string}) =>
   `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}`
+const measuredPf = (row?: ReturnType<typeof describeProfitFactor> | null) =>
+  row?.pfState === 'finite' ? row.profitFactor : null
 function configuredWindowRows(windows: ExecWindows) {
   const rows = new Map<string, any>()
   for (const stage of ['base','main','real','exec'] as const) {
@@ -88,22 +90,28 @@ function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<Trad
     const forward=lane.stage==='exec'?lane.executed:lane.postStage
     if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
   }
-  return [...rows.values()].map(row=>({
-    ...row,
-    winPct:row.closed?100*row.wins/row.closed:0,
-    profitFactor:row.closed?describeProfitFactor(row.profit,row.loss,row.closed).profitFactor:null,
-    pfState:row.closed?describeProfitFactor(row.profit,row.loss,row.closed).pfState:'empty',
-    gateProfitFactor:row.gateSamples?describeProfitFactor(row.gateProfit,row.gateLoss,row.gateSamples).profitFactor:null,
-    gatePfState:row.gateUnknownLanes?'unknown':row.gateSamples?describeProfitFactor(row.gateProfit,row.gateLoss,row.gateSamples).pfState:'empty',
-    postProfitFactor:row.postClosed?describeProfitFactor(row.postProfit,row.postLoss,row.postClosed).profitFactor:null,
-    postPfState:row.postClosed?describeProfitFactor(row.postProfit,row.postLoss,row.postClosed).pfState:'empty',
-  })).sort((a,b)=>a.stage.localeCompare(b.stage)||String(a.long).localeCompare(String(b.long),undefined,{numeric:true})||a.short-b.short||a.minimal-b.minimal||a.shortPolarity.localeCompare(b.shortPolarity)||a.minimalPolarity.localeCompare(b.minimalPolarity))
+  return [...rows.values()].map(row => {
+    const all = describeProfitFactor(row.profit, row.loss, row.closed)
+    const gate = describeProfitFactor(row.gateProfit, row.gateLoss, row.gateSamples)
+    const post = describeProfitFactor(row.postProfit, row.postLoss, row.postClosed)
+    return {
+      ...row,
+      winPct: row.closed ? 100 * row.wins / row.closed : 0,
+      profitFactor: measuredPf(all),
+      pfState: all.pfState,
+      gateProfitFactor: row.gateUnknownLanes ? null : measuredPf(gate),
+      gatePfState: row.gateUnknownLanes ? 'unknown' : gate.pfState,
+      postProfitFactor: measuredPf(post),
+      postPfState: post.pfState,
+    }
+  }).sort((a,b)=>a.stage.localeCompare(b.stage)||String(a.long).localeCompare(String(b.long),undefined,{numeric:true})||a.short-b.short||a.minimal-b.minimal||a.shortPolarity.localeCompare(b.shortPolarity)||a.minimalPolarity.localeCompare(b.minimalPolarity))
 }
+
 function allAvailableStageMetrics(stages: ReturnType<TradingEngine['snapshot']>['stages']) {
   return stages.filter(row=>['base','main','real','exec'].includes(row.stage)).map(row=>({
-    stage:row.stage,closed:row.closed,profitFactor:row.profitFactor,pfState:row.pfState,netPnl:row.netPnl,
-    postClosed:row.postStage?.closed??null,postProfitFactor:row.postStage?.profitFactor??null,postPfState:row.postStage?.pfState??'empty',
-    executedClosed:row.executed?.closed??null,executedProfitFactor:row.executed?.profitFactor??null,executedPfState:row.executed?.pfState??'empty',
+    stage:row.stage,closed:row.closed,profitFactor:measuredPf(row),pfState:row.pfState,netPnl:row.netPnl,
+    postClosed:row.postStage?.closed??null,postProfitFactor:measuredPf(row.postStage),postPfState:row.postStage?.pfState??'empty',
+    executedClosed:row.executed?.closed??null,executedProfitFactor:measuredPf(row.executed),executedPfState:row.executed?.pfState??'empty',
   }))
 }
 const table = (title: string, rows: [string, ReturnType<Acc['row']>][], sortBy: 'key' | 'closes' = 'key') => {
