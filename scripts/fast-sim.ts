@@ -250,16 +250,31 @@ async function main() {
     const liveClosed = win.trades.filter(t => t.stage === 'live')
     let equity = 0, peak = 0, maxDd = 0
     for (const t of [...liveClosed].sort((a, b) => a.closedAt - b.closedAt)) { equity += t.netPnl; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
+    const stages = Object.fromEntries(after.stages.map(stage => {
+      const row = bucket(win.stage, stage.stage)
+      const pf = describeProfitFactor(row.profit, row.loss, row.n)
+      const percentage = (count: number) => stage.currentLanes ? +(100 * count / stage.currentLanes).toFixed(4) : null
+      return [stage.stage, {
+        lanes: stage.currentLanes,
+        enoughSamples: stage.currentEnoughSamples,
+        enoughPct: percentage(stage.currentEnoughSamples),
+        qualified: stage.currentQualified,
+        qualifiedPct: percentage(stage.currentQualified),
+        closedInWindow: row.n,
+        pfInWindow: pf.pfState === 'finite' ? +pf.profitFactor.toFixed(3) : null,
+        pfStateInWindow: pf.pfState,
+      }]
+    }))
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
       prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
-      stages: Object.fromEntries(after.stages.map(s => [s.stage, {lanes: s.currentLanes, enoughPct: +s.currentEnoughSamples.toFixed(0), qualified: s.currentQualified, closedInWindow: bucket(win.stage, s.stage).n, pfInWindow: +bucket(win.stage, s.stage).pf.toFixed(3)}])),
+      stages,
       allAvailableStages: allAvailableStageMetrics(after.stages), lastNConfigs: allAvailableWindowRows(engine,after)})
   }
 
   const simSeconds = simMs / 1000
   console.log(`\nFast simulation  symbols=${symbols.length} (${symbols.join(', ')})  prehist=${prehistBars / 60}h  sim=${simBars / 60}h  windows=${windows}  configs/symbol=${catalogCount}`)
   console.log(`speed: prehist ${(prehistMs / 1000).toFixed(1)}s, sim ${simSeconds.toFixed(1)}s for ${totalSimCandles} candles = ${(totalSimCandles / simSeconds).toFixed(0)} candles/s, ${(simMs / totalSimCandles).toFixed(2)} ms/candle; per-call p50 ${pct(chunkMs, .5).toFixed(1)} ms, p95 ${pct(chunkMs, .95).toFixed(1)} ms, max ${Math.max(...chunkMs).toFixed(1)} ms (${chunk} candles); peak heap ${(peakHeap / 1e6).toFixed(0)} MB, rss ${(peakRss / 1e6).toFixed(0)} MB`)
-  for (const w of windowReports as any[]) console.log(`window ${w.window} ${w.simStart.slice(0, 16)} .. ${w.simEnd.slice(0, 16)}  events ${w.counters.events} (open ${w.counters.opened}, add ${w.counters.added}, close ${w.counters.closed})  intents ${w.intents}  live net ${w.liveNet} USDT, max dd ${w.liveMaxDrawdownUsdt}  stages ${Object.entries(w.stages).map(([k, v]: any) => `${k}:${v.closedInWindow}@${v.pfInWindow}`).join(' ')}`)
+  for (const w of windowReports as any[]) console.log(`window ${w.window} ${w.simStart.slice(0, 16)} .. ${w.simEnd.slice(0, 16)}  events ${w.counters.events} (open ${w.counters.opened}, add ${w.counters.added}, close ${w.counters.closed})  intents ${w.intents}  live net ${w.liveNet} USDT, max dd ${w.liveMaxDrawdownUsdt}  stages ${Object.entries(w.stages).map(([k, v]: any) => `${k}:${v.closedInWindow}@${v.pfInWindow ?? v.pfStateInWindow}`).join(' ')}`)
   table('By stage', [...all.stage].map(([k, a]) => [k, a.row()]))
   table('By stage / coordination', [...all.stageCoord].map(([k, a]) => [k, a.row()]))
   table('By stage / range / exit family', [...all.stageRangeFam].map(([k, a]) => [k, a.row()]))
