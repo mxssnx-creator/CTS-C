@@ -148,7 +148,7 @@ async function main() {
 
   const report: Record<string, unknown> = {options: {dir, symbols, prehistBars, simBars, windows, chunk, flat}, windows: [] as unknown[]}
   const windowReports = report.windows as unknown[]
-  const all = {stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>()}
+  const all = {stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
   const entryNotional = new Map<string, number[]>()
   const chunkMs: number[] = []
   let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0
@@ -194,6 +194,8 @@ async function main() {
           bucket(all.stageDir, `${t.stage}/${t.direction}`).add(t)
           bucket(all.liveReason, `${t.stage}/${range}/${fam}/${t.reason}`).add(t)
           bucket(all.symbol, `${t.stage}/${t.symbol}`).add(t)
+          if (cfg) bucket(all.stageTpSl, `${t.stage}/${range} tp${cfg.tpStep} sl${cfg.slStep ?? cfg.slRatio}`).add(t)
+          bucket(all.stageTypeCoord, `${t.stage}/${cfg?.type ?? '?'}/${t.coordination}`).add(t)
           if (cfg && (t.stage === 'live' || t.stage === 'exec')) bucket(all.config, `${t.stage}/${range} tp${cfg.tpStep} sl${cfg.slStep ?? cfg.slRatio} ${cfg.type} ${cfg.exitMode === 'fixed' ? 'fixed' : cfg.exitMode?.replace('bracket-trail-', '') + ' s' + cfg.trailStartPct + ' b' + cfg.trailDistancePct}`).add(t)
           // Arithmetic audit of every close.
           const sign = t.direction === 'long' ? 1 : -1, entry = t.fills[0]
