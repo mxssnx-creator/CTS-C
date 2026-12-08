@@ -1,0 +1,613 @@
+[
+  {
+    "key": "breakout/10/5+15/plain|Low-Range|short|10-8-1-ln",
+    "baseline": [
+      {
+        "closes": 5,
+        "net": 0.04946055002242472,
+        "pf": 1.1287468362201565,
+        "symbols": [
+          "BCH-USDT",
+          "CELR-USDT",
+          "CVC-USDT",
+          "DYDX-USDT"
+        ]
+      },
+      {
+        "closes": 2,
+        "net": 0.7706481666098801,
+        "pf": null,
+        "symbols": [
+          "BAT-USDT",
+          "DASH-USDT"
+        ]
+      }
+    ],
+    "stress": [],
+    "side": "short",
+    "catalog": {
+      "strategyGeometry": "steps",
+      "strategyEnabledRanges": [
+        "Low-Range"
+      ],
+      "strategyRangeTpSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          6
+        ],
+        "Short": [
+          12
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          4
+        ],
+        "Short": [
+          9
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "trend-breakout-v1/breakout/10/5+15/plain"
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategySignalPeriods": [
+        20
+      ],
+      "takerFeePct": 0.05,
+      "slippagePctOfFees": 10,
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "long": [
+            10
+          ],
+          "short": [
+            8
+          ],
+          "last": [
+            1
+          ],
+          "lastOutcomes": [
+            "negative"
+          ]
+        },
+        "main": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "real": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "exec": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            10
+          ],
+          "last": [
+            0
+          ]
+        }
+      },
+      "stepAddsCosts": false
+    },
+    "validation": "offline research"
+  },
+  {
+    "key": "trend/10/5+15+30/efficiency-strict|Minimal|short|10-12-1-ln",
+    "baseline": [
+      {
+        "closes": 2,
+        "net": 0.9676484076599194,
+        "pf": null,
+        "symbols": [
+          "CELR-USDT",
+          "UNI-USDT"
+        ]
+      },
+      {
+        "closes": 5,
+        "net": 0.3520073265943666,
+        "pf": 1.5538593431722236,
+        "symbols": [
+          "UNI-USDT"
+        ]
+      }
+    ],
+    "stress": [
+      {
+        "closes": 0,
+        "net": 0.0,
+        "pf": null,
+        "symbols": []
+      },
+      {
+        "closes": 4,
+        "net": 0.26200732659436676,
+        "pf": 1.3878408872133898,
+        "symbols": [
+          "UNI-USDT"
+        ]
+      }
+    ],
+    "side": "short",
+    "catalog": {
+      "strategyGeometry": "steps",
+      "strategyEnabledRanges": [
+        "Minimal"
+      ],
+      "strategyRangeTpSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          6
+        ],
+        "Short": [
+          12
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          4
+        ],
+        "Short": [
+          9
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "trend-breakout-v1/trend/10/5+15+30/efficiency-strict"
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategySignalPeriods": [
+        20
+      ],
+      "takerFeePct": 0.05,
+      "slippagePctOfFees": 10,
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "long": [
+            10
+          ],
+          "short": [
+            12
+          ],
+          "last": [
+            1
+          ],
+          "lastOutcomes": [
+            "negative"
+          ]
+        },
+        "main": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "real": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "exec": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            10
+          ],
+          "last": [
+            0
+          ]
+        }
+      },
+      "stepAddsCosts": false
+    },
+    "validation": "offline research"
+  },
+  {
+    "key": "breakout/20/1/recent-activity|Micro|short|10-12-1-ln",
+    "baseline": [
+      {
+        "closes": 1,
+        "net": 0.29877796901892795,
+        "pf": null,
+        "symbols": [
+          "DASH-USDT"
+        ]
+      },
+      {
+        "closes": 7,
+        "net": 0.5605801913369517,
+        "pf": 1.629484859855615,
+        "symbols": [
+          "XRP-USDT",
+          "ZEC-USDT"
+        ]
+      }
+    ],
+    "stress": [
+      {
+        "closes": 1,
+        "net": 0.24877796901892796,
+        "pf": null,
+        "symbols": [
+          "DASH-USDT"
+        ]
+      },
+      {
+        "closes": 2,
+        "net": 0.8077263364288756,
+        "pf": null,
+        "symbols": [
+          "ZEC-USDT"
+        ]
+      }
+    ],
+    "side": "short",
+    "catalog": {
+      "strategyGeometry": "steps",
+      "strategyEnabledRanges": [
+        "Micro"
+      ],
+      "strategyRangeTpSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          6
+        ],
+        "Short": [
+          12
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          4
+        ],
+        "Short": [
+          9
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "trend-breakout-v1/breakout/20/1/recent-activity"
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategySignalPeriods": [
+        20
+      ],
+      "takerFeePct": 0.05,
+      "slippagePctOfFees": 10,
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "long": [
+            10
+          ],
+          "short": [
+            12
+          ],
+          "last": [
+            1
+          ],
+          "lastOutcomes": [
+            "negative"
+          ]
+        },
+        "main": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "real": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "exec": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            10
+          ],
+          "last": [
+            0
+          ]
+        }
+      },
+      "stepAddsCosts": false
+    },
+    "validation": "offline research"
+  },
+  {
+    "key": "breakout/20/1/recent-activity|Micro|short|10-8-1-ln",
+    "baseline": [
+      {
+        "closes": 1,
+        "net": 0.23790171776473945,
+        "pf": null,
+        "symbols": [
+          "DASH-USDT"
+        ]
+      },
+      {
+        "closes": 5,
+        "net": 0.1428930084108364,
+        "pf": 1.13248716984065,
+        "symbols": [
+          "DASH-USDT",
+          "ZEC-USDT"
+        ]
+      }
+    ],
+    "stress": [
+      {
+        "closes": 0,
+        "net": 0.0,
+        "pf": null,
+        "symbols": []
+      },
+      {
+        "closes": 3,
+        "net": 0.149430828661059,
+        "pf": 1.3051138223240548,
+        "symbols": [
+          "DASH-USDT",
+          "ZEC-USDT"
+        ]
+      }
+    ],
+    "side": "short",
+    "catalog": {
+      "strategyGeometry": "steps",
+      "strategyEnabledRanges": [
+        "Micro"
+      ],
+      "strategyRangeTpSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          6
+        ],
+        "Short": [
+          12
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Micro": [
+          3
+        ],
+        "Minimal": [
+          4
+        ],
+        "Short": [
+          9
+        ],
+        "Low-Range": [
+          4
+        ]
+      },
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "trend-breakout-v1/breakout/20/1/recent-activity"
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategySignalPeriods": [
+        20
+      ],
+      "takerFeePct": 0.05,
+      "slippagePctOfFees": 10,
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "long": [
+            10
+          ],
+          "short": [
+            8
+          ],
+          "last": [
+            1
+          ],
+          "lastOutcomes": [
+            "negative"
+          ]
+        },
+        "main": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "real": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            4
+          ],
+          "last": [
+            0
+          ]
+        },
+        "exec": {
+          "long": [
+            "none"
+          ],
+          "short": [
+            10
+          ],
+          "last": [
+            0
+          ]
+        }
+      },
+      "stepAddsCosts": false
+    },
+    "validation": "offline research"
+  }
+]

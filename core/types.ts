@@ -164,6 +164,7 @@ export interface SignalState {
   emaFast: number; emaSlow: number; emaSignal: number; avgGain: number; avgLoss: number
   previousSmaDiff?: number; previousHistogram?: number; previousRsi?: number; bandExcursion?: "below" | "above"
   technical?:TechnicalState
+  trendBreakout?: Record<string, unknown>
   frame?:{bucket:number;candle:Candle;count:number;lastTimestamp:number;complete:boolean}
 }
 export interface TechnicalState {

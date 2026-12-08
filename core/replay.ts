@@ -1,3 +1,4 @@
+import { observeMinute, directionFor, trendBreakoutProfile } from "../shared/cts-trend-breakout/signals.mjs"
 import { portedStates, sourceEntryAt, StreamMath } from "../shared/cts-indications/index.ts"
 import type { Candle, PseudoPosition, SignalState } from "./types"
 import { EXIT_MODES, type ExitMode } from "./types"
@@ -132,10 +133,29 @@ function portedEntry(id:string,series:Int8Array,index:number):Direction|undefine
   if(direction!==0)return direction>0?"long":"short"
 }
 
+function advanceTrendBreakout(state: SignalState, bar: Candle, ids: readonly string[], output: Map<string, Direction | undefined>) {
+  const sources = ids.flatMap(id => {
+    const profile = trendBreakoutProfile(id)
+    return profile ? [{ id, profile }] : []
+  })
+  if (!sources.length) return
+  const frames = state.trendBreakout ??= {}
+  // CTS-C positions and stage snapshots use candle close timestamps.
+  observeMinute(frames, { ...bar, timestamp: bar.timestamp - 60_000 })
+  for (const { id, profile } of sources) {
+    const side = directionFor(frames, profile)
+    output.set(id, side > 0 ? "long" : side < 0 ? "short" : undefined)
+  }
+}
+
 /** One bounded OHLCV buffer and one shared math cache per symbol/timeframe, independent output per source. */
 export function advancePortedSources(state:SignalState,bar:Candle,minutes:number,ids:readonly string[],context:SourceContext={symbol:'ASSET-USDT'}):Map<string,Direction|undefined>{
-  const result=new Map<string,Direction|undefined>(),closed=configuredClosedBar(state,bar,minutes)
-  if(!closed)return result
+  const result = new Map<string, Direction | undefined>()
+  if (minutes === 1) advanceTrendBreakout(state, bar, ids, result)
+  ids = ids.filter(id => !trendBreakoutProfile(id))
+  if (!ids.length) return result
+  const closed = configuredClosedBar(state, bar, minutes)
+  if (!closed) return result
   const openTimestamp=closed.timestamp-minutes*60000,rows=state.portedBars??=[]
   if(rows.at(-1)&&openTimestamp<=rows.at(-1)!.timestamp)return result
   rows.push({...closed,timestamp:openTimestamp})
@@ -169,6 +189,19 @@ export function marketReferenceBars(state:SignalState|undefined,bars:readonly Ca
 
 /** Causal historical vectors, segmented at the bounded-history rebase boundaries used by ticks. */
 export function historicalPortedSignals(state:SignalState,bars:readonly Candle[],minutes:number,ids:readonly string[],symbol:string,peers?:SourceContext["peers"]):Map<number,Map<string,Direction|undefined>>{
+  const researchIds = minutes === 1 ? ids.filter(id => trendBreakoutProfile(id)) : []
+  if (researchIds.length) {
+    const normal = ids.filter(id => !trendBreakoutProfile(id))
+    const output = normal.length
+      ? historicalPortedSignals(state, bars, minutes, normal, symbol, peers)
+      : new Map<number, Map<string, Direction | undefined>>()
+    for (const bar of bars) {
+      const row = output.get(bar.timestamp) ?? new Map<string, Direction | undefined>()
+      advanceTrendBreakout(state, bar, researchIds, row)
+      output.set(bar.timestamp, row)
+    }
+    return output
+  }
   const relative=ids.filter(id=>/pair-|market-/.test(id)), independent=ids.filter(id=>!/pair-|market-/.test(id))
   if(relative.length&&peers===undefined)throw new Error('Reference-dependent sources require observed-prefix evaluation')
   const result=new Map<number,Map<string,Direction|undefined>>(),rows=state.portedBars??=[],pending:{timestamp:number;index:number}[]=[]
