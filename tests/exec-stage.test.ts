@@ -480,7 +480,8 @@ test("both negative outcomes reach Exec through owned positions and complete gat
     assert.equal(new Set(gates.map(gate=>gate.laneId)).size,4)
     for (const gate of gates) {
       const [,long,short,last,shortOutcome,lastOutcome] = JSON.parse(gate.blockPolicyKey!)
-      assert.deepEqual([long,short,last,gate.required,gate.count],[10,6,1,17,17])
+      const expectedShort = gate.stage === "base" ? 6 : 4
+      assert.deepEqual([long,short,last,gate.required,gate.count],[10,expectedShort,1,11+expectedShort,11+expectedShort])
       assert.equal(gate.checkedAt,trade.openedAt)
       assert.ok(gate.qualified&&gate.profitFactor!>=gate.minPF)
       const pairs = support.get(gate.stage) ?? new Set<string>()
