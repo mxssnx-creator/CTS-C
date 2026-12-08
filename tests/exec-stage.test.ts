@@ -85,7 +85,7 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
   assert.ok(base.every(config=>config.branch?.windows?.base && config.branch.windows.base.long>0))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short===6).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="positive"))
-  assert.ok(base.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short>=12).every(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
   const child = plan.variants(base[0],"normal","main")
   assert.equal(child.length,5)
