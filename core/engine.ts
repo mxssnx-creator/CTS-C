@@ -346,12 +346,21 @@ export class TradingEngine {
     else if (this.guardEngaged && ratio <= 0.6) this.guardEngaged = false
   }
   /** True while new lanes must not be created. Cheap: the heap is read once per 1,024 lane creations or refused spawns. */
-  private spawnBlocked(): boolean {
+  private spawnBlocked(symbol: string): boolean {
     if (!this.guardLimit) return false
     if ((++this.guardTick & 1023) === 0) this.measureHeap()
-    if (this.guardEngaged) this.guardBlocked++
-    return this.guardEngaged
+    const granted = this.guardGrants
+    if (this.guardEngaged) {
+      // Fair share: first come, first served starved the symbols and stages that came later. While the guard is engaged a symbol
+      // with fewer new lanes than 80 % of the average may still create them, up to a hard stop at 90 % of the heap limit.
+      const share = (granted.get(symbol) ?? 0) < 0.8 * this.guardGranted / Math.max(1, this.state.settings.symbols.length)
+      if (!share || this.guardHeap >= 0.9 * this.guardLimit) { this.guardBlocked++; return true }
+    }
+    granted.set(symbol, (granted.get(symbol) ?? 0) + 1); this.guardGranted++
+    return false
   }
+  private guardGrants = new Map<string, number>()
+  private guardGranted = 0
   private state: EngineState
   private branches?: ParentBranches
   private geometry = new Map<string, StrategyConfig>()
@@ -1131,7 +1140,7 @@ export class TradingEngine {
       if (lane?.open || lane && (lane.lastTimestamp >= candle.timestamp || !this.validLineage(lane))) return
       if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) return
       const created = !lane
-      if (created && stage !== "live" && this.spawnBlocked()) return
+      if (created && stage !== "live" && this.spawnBlocked(symbol)) return
       lane ??= this.lane(symbol,config,direction,coordination,stage)
       if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
           consumeBlockPause(lane,s.coordinations.block)) {
@@ -1257,7 +1266,7 @@ export class TradingEngine {
         const gate = windowMetrics(evidence,window.required,minPF,window.policy)
         if (!gate.qualified) continue
         const config = base ?? plan.baseConfig(geometry,window,true)
-        if (this.spawnBlocked()) continue
+        if (this.spawnBlocked(symbol)) continue
         const candidate = this.lane(symbol,config,direction,coordination,"base")
         const retention = this.sampleRetention(candidate)
         candidate.samples = frozenRetained(observation.samples,retention)
