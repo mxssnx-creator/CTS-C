@@ -51,9 +51,18 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
+const compactBase = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const leanChild = { short: [4] as readonly number[], last: [1, 2] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+/**
+ * 96 paths: 12 Base windows (long 10 and 30, short 4 and 8, last 1-3) and short 4 with last 1 and 2 at each later stage. On 30 symbols
+ * (72 h prehistory, 72 h trading) the earlier 2,592-path grid engaged the memory guard (7.7 GB peak heap, 67 candles per second, 540,000
+ * refused lanes) while this grid never did (3.9 GB, 110 candles per second) and the stage PFs were the same (`docs/step-geometry.md`).
+ */
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactBase, long: COMPACT_LONG_COUNTS }, main: leanChild, real: leanChild, exec: leanChild }
+/** The 2,592-path grid of earlier releases: short 4 and 8 and last 1-3 at every stage. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
+export const WIDE_COMPACT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
 /** Every count of every stage with a negative last close (the grid of earlier releases). Select it explicitly; mind the memory guard. */
 const exhaustiveShortLast = { short: DEFAULT_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const exhaustiveInherited = { ...exhaustiveShortLast, long: EXEC_LONG_MODES }
