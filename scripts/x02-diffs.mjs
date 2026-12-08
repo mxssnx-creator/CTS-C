@@ -4,6 +4,8 @@
  *
  *   node scripts/x02-diffs.mjs            # reads the snapshot of the runtime on PORT (default 3001), password from .env.local
  *   node scripts/x02-diffs.mjs --json     # the same as JSON
+ *   node scripts/x02-diffs.mjs --by tp    # per range and take-profit steps ("Micro tp2"): the lowest configurations side by side
+ *   node scripts/x02-diffs.mjs --by config  # per range, take-profit and stop steps and exit mode ("Micro tp2/sl4 fx")
  *
  * Per group: matched pairs, mean simulated and exchange return per position (percent of notional), their difference in percentage
  * points (negative = the exchange did worse than the simulation), the real fee against the modeled cost, the signed entry slippage
@@ -14,6 +16,7 @@ import { loadEnvFile } from 'node:process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createRequester } from './run-x02.mjs'
+import { wordIn } from './launcher-flags.mjs'
 
 const RANGES = ['Micro', 'Minimal', 'Short', 'Normal', 'Long', 'Wide', 'Low-Range']
 /** v5_<type>_<range>_tp<N>_sl<M>_<mode>_<hash> -> { range, tp, sl, mode }; anything else is "other". */
@@ -39,24 +42,46 @@ function summarize(rows) {
     meanQuantityRatio: mean(rows.map(row => row.quantityRatio).filter(Number.isFinite)),
   }
 }
-/** Matched rows of an execution comparison, grouped by range (and the total). */
-export function summarizeComparison(comparison) {
+/**
+ * The group a configuration is reported under: its range ("Micro"), its range and take-profit steps ("Micro tp2", `by` "tp": the
+ * lowest take-profits of a range side by side) or its range, steps and exit mode ("Micro tp2/sl4 fx", `by` "config").
+ * @param {unknown} configId
+ * @param {'range' | 'tp' | 'config'} [by]
+ */
+export function groupName(configId, by = 'range') {
+  const group = configGroup(configId)
+  if (group.range === 'other' || by === 'range') return group.range
+  return by === 'tp' ? `${group.range} tp${group.tp}` : `${group.range} tp${group.tp}/sl${group.sl} ${group.mode}`
+}
+/**
+ * Matched rows of an execution comparison, grouped by range (or finer, see `groupName`) and as a total. The groups stay under
+ * `byRange` whatever the grouping, ordered by range and then by take-profit and stop steps.
+ * @param {any} comparison
+ * @param {'range' | 'tp' | 'config'} [by]
+ */
+export function summarizeComparison(comparison, by = 'range') {
   const matched = (comparison?.rows ?? []).filter(row => row.status === 'matched' && Number.isFinite(row.deltaPp))
+  const rank = configId => { const g = configGroup(configId); return [RANGES.indexOf(g.range) < 0 ? RANGES.length : RANGES.indexOf(g.range), g.tp ?? 0, g.sl ?? 0, g.mode ?? ''] }
+  /** @type {Map<string, any[]>} */
+  const rowsByGroup = new Map()
+  for (const row of matched) { const name = groupName(row.configId, by); if (!rowsByGroup.has(name)) rowsByGroup.set(name, []); rowsByGroup.get(name).push(row) }
+  const names = [...rowsByGroup.keys()].sort((a, b) => {
+    const x = rank(rowsByGroup.get(a)[0].configId), y = rank(rowsByGroup.get(b)[0].configId)
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || String(x[3]).localeCompare(String(y[3]))
+  })
   /** @type {Record<string, ReturnType<typeof summarize>>} */
   const groups = {}
-  for (const range of [...RANGES, 'other']) {
-    const rows = matched.filter(row => configGroup(row.configId).range === range)
-    if (rows.length) groups[range] = summarize(rows)
-  }
-  return { total: summarize(matched), byRange: groups, open: comparison?.open ?? 0, awaitingSimulation: comparison?.awaitingSimulation ?? 0, incomplete: comparison?.incomplete ?? 0, rowsTotal: comparison?.rowsTotal ?? 0 }
+  for (const name of names) groups[name] = summarize(rowsByGroup.get(name))
+  return { by, total: summarize(matched), byRange: groups, open: comparison?.open ?? 0, awaitingSimulation: comparison?.awaitingSimulation ?? 0, incomplete: comparison?.incomplete ?? 0, rowsTotal: comparison?.rowsTotal ?? 0 }
 }
 
 const fixed = (value, digits = 3) => value === null || value === undefined || !Number.isFinite(value) ? '-' : value.toFixed(digits)
 export function formatSummary(summary) {
   const lines = [`pairs ${summary.total.matched} matched, ${summary.open} open, ${summary.awaitingSimulation} awaiting simulation, ${summary.incomplete} incomplete (${summary.rowsTotal} qualified)`]
-  lines.push(['group'.padEnd(10), 'n'.padStart(5), 'sim %'.padStart(8), 'live %'.padStart(8), 'delta pp'.padStart(9), 'simPF'.padStart(7), 'livePF'.padStart(7), 'fee pp'.padStart(8), 'slip bps'.padStart(9), 'qty'.padStart(6)].join(' '))
+  const width = Math.max(10, ...Object.keys(summary.byRange).map(name => name.length))
+  lines.push(['group'.padEnd(width), 'n'.padStart(5), 'sim %'.padStart(8), 'live %'.padStart(8), 'delta pp'.padStart(9), 'simPF'.padStart(7), 'livePF'.padStart(7), 'fee pp'.padStart(8), 'slip bps'.padStart(9), 'qty'.padStart(6)].join(' '))
   for (const [name, g] of [['all', summary.total], ...Object.entries(summary.byRange)]) {
-    lines.push([name.padEnd(10), String(g.matched).padStart(5), fixed(g.simulatedMeanPct).padStart(8), fixed(g.exchangeMeanPct).padStart(8), fixed(g.meanDeltaPp).padStart(9),
+    lines.push([name.padEnd(width), String(g.matched).padStart(5), fixed(g.simulatedMeanPct).padStart(8), fixed(g.exchangeMeanPct).padStart(8), fixed(g.meanDeltaPp).padStart(9),
       fixed(g.simulatedPF, 2).padStart(7), fixed(g.exchangePF, 2).padStart(7), fixed(g.meanFeeDeltaPp).padStart(8), fixed(g.meanEntrySlippageBps, 2).padStart(9), fixed(g.meanQuantityRatio, 2).padStart(6)].join(' '))
   }
   return lines.join('\n')
@@ -69,7 +94,9 @@ async function main() {
   const { request, authenticate } = createRequester(origin, process.env.CTS_ADMIN_PASSWORD)
   await authenticate()
   const { result } = await request('/api/terminal')
-  const summary = summarizeComparison(result.execution?.comparison)
+  const by = wordIn(process.argv, '--by') ?? 'range'
+  if (by !== 'range' && by !== 'tp' && by !== 'config') throw new Error('--by must be range, tp or config')
+  const summary = summarizeComparison(result.execution?.comparison, by)
   console.log(process.argv.includes('--json') ? JSON.stringify(summary, null, 1) : formatSummary(summary))
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch(error => { console.error(error.message); process.exitCode = 1 })

@@ -5,6 +5,8 @@ export const AUTO_PF_DEFAULTS = {
   autoPfMinSamples: 16,
   autoPfHistory: 40,
   autoPfAdjustment: .75,
+  /** Closes of a Set between two Auto PF calculations: the calibration is made once the minimum exists, then kept for this many closes. 1 = every close. */
+  autoPfRecalcEvery: 8,
   autoPfRatio: .2,
   autoPfMax: 2,
 } as const
@@ -15,6 +17,8 @@ export interface AutoPfPolicy {
   readonly history: number
   readonly adjustment: number
   readonly cap: number
+  /** Pause between calculations, in closes of the Set. */
+  readonly recalcEvery?: number
 }
 
 export type AutoPfEvidence =
@@ -37,12 +41,31 @@ export function autoPfPolicy(settings: Record<string, unknown>): AutoPfPolicy | 
   const history = number("autoPfHistory", 3, 250, true)
   const minSamples = number("autoPfMinSamples", 3, history, true)
   const adjustment = number("autoPfAdjustment", 0, 4)
-  if (autoPfEnabled) return Object.freeze({ fallback, minSamples, history, adjustment, cap })
+  const recalcEvery = number("autoPfRecalcEvery", 1, 250, true)
+  if (autoPfEnabled) return Object.freeze({ fallback, minSamples, history, adjustment, cap, recalcEvery })
 }
 
-/** Index zero is newest. Calibration only sees dated closes older than the decision window. */
-export function autoPfEvidence(policy: AutoPfPolicy | undefined, returns: readonly number[], skip: number, timedCount: number): AutoPfEvidence | undefined {
+const evidenceCache = new WeakMap<object, { policy: AutoPfPolicy; skip: number; boundary: number; value: AutoPfEvidence | undefined }>()
+/**
+ * Index zero is newest. Calibration only sees dated closes older than the decision window.
+ *
+ * With an `owner` (a Set's evidence with its close counter) the calibration is made at the close count of the last multiple of
+ * `policy.recalcEvery` and kept until the next one: the closes after that boundary are skipped, so the value depends on the count
+ * alone (a restart or a rebuilt history gives the same number) and is computed once per pause, not at every close and every gate.
+ */
+export function autoPfEvidence(policy: AutoPfPolicy | undefined, returns: readonly number[], skip: number, timedCount: number, owner?: { closedCount: number }): AutoPfEvidence | undefined {
   if (!policy) return
+  const closed = owner?.closedCount ?? 0
+  const every = policy.recalcEvery ?? 1
+  const late = owner && every > 1 ? closed % every : 0
+  const boundary = closed - late
+  const cached = owner ? evidenceCache.get(owner) : undefined
+  if (cached && cached.policy === policy && cached.skip === skip && cached.boundary === boundary) return cached.value
+  const value = calibrate(policy, returns, skip + late, timedCount)
+  if (owner && every > 1) evidenceCache.set(owner, { policy, skip, boundary, value })
+  return value
+}
+function calibrate(policy: AutoPfPolicy, returns: readonly number[], skip: number, timedCount: number): AutoPfEvidence {
   const end = Math.min(skip + policy.history, timedCount, returns.length)
   let samples = 0, profit = 0, loss = 0
   for (let i = skip; i < end; i++) {

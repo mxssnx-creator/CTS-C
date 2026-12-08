@@ -9,7 +9,7 @@ import { strategyProcessing, validateProcessingByRange } from "./strategy-proces
 import { INDICATIONS as ALL_INDICATIONS, CORE_INDICATIONS, CORE_SIGNAL_PERIODS, indicationPeriods } from "./indications"
 import { DEFAULT_EXIT_MODES, EXIT_MODES, type EngineSettings, type ExitMode, type StrategyRange } from "./types"
 import { EXPANDED_CATALOG_MAX, STOP_DISTANCE_PCTS, TRAIL_DISTANCE_PCTS, SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS, legacyStopLoss, protectionVariants } from "./protection-grid"
-import { LAST_N_STAGES, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, checkExecWindows, checkLastNGrid, lastNVariantCount, type LastNGrid } from "./last-n-grid"
+import { LAST_N_STAGES, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, checkExecWindows, checkLastNGrid, lastNVariantCount, type LastNGrid } from "./last-n-grid"
 import { DEFAULT_LOW_RANGE_SOURCES, LOW_RANGE_IDS, LOW_RANGE_STEPS, LOW_RANGE_TIMEFRAMES } from "../shared/cts-indications/low-range-catalog.ts"
 import { DEFAULT_STEP_AUTO } from "./step-evidence"
 import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from "./relate"
@@ -43,7 +43,7 @@ export const DEFAULTS: Record<string, unknown> = {
   stageWindowScope: "context", microStageWindowScope: "inherit",
   stageBlocks: {}, strategyLastNGrid: {}, strategyExecWindows: DEFAULT_EXEC_WINDOWS, strategyStageCoordinations: {},
   liveEntryMode: "independent",
-  baseProfitFactor: 1.1, mainProfitFactor: 1.1, realProfitFactor: 1.1, execMinPF: DEFAULT_EXEC_MIN_PF,
+  baseProfitFactor: 1.1, mainProfitFactor: 1.1, realProfitFactor: 1.1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndMinPF: DEFAULT_EXEC_MIN_PF,
   /** Minimum PF per range; a listed range uses it at every stage in place of the stage minimum. */
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
@@ -91,6 +91,10 @@ export const NUMERIC_FIELDS = [
   { key: "realEvalPosCount", label: "Real completed samples", min: 1, max: 250, step: 1 },
 ]
 export const EXEC_PF_FIELD = { key: "execMinPF", label: "Exec → Live minimum PF", min: 1.01, max: 999, step: 0.01 }
+export const EXEC_END_FIELDS = [
+  { key: "execEndWindow", label: "End gate: last closes before Live (0 = off)", min: 0, max: 250, step: 1 },
+  { key: "execEndMinPF", label: "End gate minimum PF", min: 1.01, max: 999, step: 0.01 },
+]
 export const COST_FIELDS = [
   { key: "makerFeePct", label: "Maker fee (%)", min: 0, max: 20, step: 0.001 },
   { key: "takerFeePct", label: "Taker fee (%)", min: 0, max: 20, step: 0.001 },
@@ -100,6 +104,7 @@ export const AUTO_PF_FIELDS = [
   {key:"autoPfFallback",label:"Sparse-history PF floor",min:1.01,max:10,step:.01},
   {key:"autoPfMinSamples",label:"Minimum prior closes per Set",min:3,max:250,step:1},
   {key:"autoPfHistory",label:"Maximum prior closes per Set",min:3,max:250,step:1},
+  {key:"autoPfRecalcEvery",label:"Closes between Auto PF calculations per Set",min:1,max:250,step:1},
   {key:"autoPfAdjustment",label:"Adjustment for weak prior PF",min:0,max:4,step:.05},
   {key:"autoPfRatio",label:"Legacy PF slope per 1% TP",min:0,max:2,step:.05},
   {key:"autoPfMax",label:"Auto PF maximum",min:1.01,max:10,step:.01},
@@ -172,7 +177,7 @@ export const STEP_FIELDS = [
   { key: "stepUnitPct", label: "Step 1 = % of market price", min: STEP_UNIT_MIN_PCT, max: STEP_UNIT_MAX_PCT, step: 0.01 },
   { key: "strategyMaxSlTpRatio", label: "Max SL ÷ TP ratio (overall)", min: MAX_SL_TP_RATIO.min, max: MAX_SL_TP_RATIO.max, step: MAX_SL_TP_RATIO.step },
 ]
-export const ALL_NUMERIC_FIELDS = [...AUTO_PF_FIELDS, ...NUMERIC_FIELDS, EXEC_PF_FIELD, ...COST_FIELDS, ...EXECUTION_FIELDS, ...COORDINATION_FIELDS, ...FACTOR_FIELDS, ...STEP_FIELDS]
+export const ALL_NUMERIC_FIELDS = [...AUTO_PF_FIELDS, ...NUMERIC_FIELDS, EXEC_PF_FIELD, ...EXEC_END_FIELDS, ...COST_FIELDS, ...EXECUTION_FIELDS, ...COORDINATION_FIELDS, ...FACTOR_FIELDS, ...STEP_FIELDS]
 
 const sourceKinds=new Map([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES].map(s=>[s.id,s.kind]))
 export function configurationCount(values: Record<string, unknown>) {
@@ -258,7 +263,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
-      if (key === "strategyExecWindows" || key === "execMinPF" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndMinPF" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
         continue
@@ -388,7 +393,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     stageWindowScope:s.stageWindowScope??"context",microStageWindowScope:s.microStageWindowScope??"inherit",
     normalVolumeRatio:s.volumeRatios?.normal??1,axisVolumeRatio:s.volumeRatios?.axis??1,blockVolumeFactor:s.volumeRatios?.block??1,dcaVolumeRatio:s.volumeRatios?.dca??1,relateVolumeRatio:s.volumeRatios?.relate??1,
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
-    baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
+    baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
     variantBlockEnabled:s.coordinations.block.enabled,variantDcaEnabled:s.coordinations.dca.enabled,axisPrevEnabled:s.coordinations.axis.enabled,
     blockVolumeRatio:s.coordinations.block.ratio,axisPrevious:s.coordinations.axis.previous,axisLast:s.coordinations.axis.last,axisOutcome:s.coordinations.axis.outcome,axisReferenceStage:s.coordinations.axis.reference??'same-stage',
     blockBehavior:s.coordinations.block.behavior??"pyramid",blockSize:s.coordinations.block.size??3,blockPauseRounds:s.coordinations.block.pauseRounds??1,blockMaxMultiplier:s.coordinations.block.maxMultiplier??3,

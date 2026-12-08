@@ -18,6 +18,8 @@ export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
 export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1.1
+/** The End gate: an Exec lane reaches Live only while its last 20 closes still reach the minimum PF. 0 switches it off. */
+export const DEFAULT_EXEC_END_WINDOW = 20
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>

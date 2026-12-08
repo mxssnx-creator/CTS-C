@@ -20,7 +20,7 @@ import type { Candle, ClosedTrade, GateProof } from "../core/types.ts"
 
 type Polarity = "positive" | "negative"
 type Policy = { long: number; short: number; minimal: number; shortPolarity: Polarity; minimalPolarity: Polarity; lastRequiresPF?: boolean }
-type AutoPolicy = { fallback: number; minSamples: number; history: number; adjustment: number; cap: number }
+type AutoPolicy = { fallback: number; minSamples: number; history: number; adjustment: number; cap: number; recalcEvery?: number }
 const GATED = ["base", "main", "real", "exec"] as const
 const DEFAULT_EXEC_MIN_PF = 1.1
 
@@ -62,8 +62,11 @@ function evaluate(samples: readonly number[], p: Policy, minPf: number) {
   const profitFactor = pfCount === 0 ? 1 : pfLoss > 0 ? pfProfit / pfLoss : pfProfit > 0 ? 999 : 1
   return { state, required, count: Math.min(samples.length, required), profitFactor, edge: rows.some(r => r.edge) }
 }
-function autoEvidence(policy: AutoPolicy | undefined, samples: readonly number[], skip: number, timed: number) {
+/** `closed` = closes of the Set at the decision; the calibration is the one of the last multiple of `recalcEvery`. */
+function autoEvidence(policy: AutoPolicy | undefined, samples: readonly number[], skip: number, timed: number, closed = 0) {
   if (!policy) return undefined
+  const late = (policy.recalcEvery ?? 1) > 1 ? closed % policy.recalcEvery! : 0
+  skip += late
   const end = Math.min(skip + policy.history, timed, samples.length)
   let n = 0, profit = 0, loss = 0
   for (let i = skip; i < end; i++) { const v = samples[i]; if (!Number.isFinite(v)) break; n++; profit += Math.max(0, v); loss += Math.max(0, -v) }
@@ -135,7 +138,7 @@ function verifyProof(proof: GateProof, owner: any, ancestorIndex: number, lanes:
   const required = policy.long + policy.short + policy.minimal
   tally(key).checked++
   const stageMin = proof.stage === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[proof.stage]
-  const ev = autoEvidence(owner.config.autoPfPolicy, before, required, before.length)
+  const ev = autoEvidence(owner.config.autoPfPolicy, before, required, before.length, owner.closedCount ?? before.length)
   const floor = Math.max(stageMin, owner.config.autoPfFloor ?? 0, autoFloor(owner.config.autoPfPolicy, ev))
   const mine = evaluate(before, policy, floor)
   if (proof.required !== required) fail(`${key}.required`, `${proof.laneId}: proof ${proof.required} mine ${required}`)
@@ -159,7 +162,7 @@ function auditLanes(engine: TradingEngine) {
     const stageMin = row.stage === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[row.stage]
     const own = lane.samples as number[], timed = lane.timedSampleCount ?? lane.sampleTimes?.length ?? 0
     const required = policy.long + policy.short + policy.minimal
-    const ev = autoEvidence(lane.config.autoPfPolicy, own, required, timed)
+    const ev = autoEvidence(lane.config.autoPfPolicy, own, required, timed, lane.closedCount)
     const floor = Math.max(stageMin, lane.config.autoPfFloor ?? 0, autoFloor(lane.config.autoPfPolicy, ev))
     const mine = evaluate(own, policy, floor)
     tally(key).checked++

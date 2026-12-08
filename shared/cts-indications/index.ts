@@ -24,9 +24,11 @@ export const DEFAULT_INVERSE_SOURCES=["inverse-known-ema-9-21","inverse-turn-ema
 export function portedBars(symbol:string,tfMin:number,rows:readonly PortedBar[]):Bars{
  if(!SIGNAL_TIMEFRAMES.some(minutes=>minutes===tfMin))throw new Error("Unsupported indication timeframe");
  let prev=-Infinity;
- for(const r of rows){if(![r.timestamp,r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)||r.timestamp<=prev||r.timestamp<=0||r.low<=0||r.high<Math.max(r.open,r.close)||r.low>Math.min(r.open,r.close)||r.volume<0)throw new Error("Invalid closed-bar indication data");prev=r.timestamp;}
- const col=(k:keyof PortedBar)=>Float64Array.from(rows,r=>r[k]);
- return {sym:symbol,tfMin,n:rows.length,t:col("timestamp"),o:col("open"),h:col("high"),l:col("low"),c:col("close"),v:col("volume")};
+ const n=rows.length,t=new Float64Array(n),o=new Float64Array(n),h=new Float64Array(n),l=new Float64Array(n),c=new Float64Array(n),v=new Float64Array(n);
+ for(let i=0;i<n;i++){const r=rows[i],ts=r.timestamp,op=r.open,hi=r.high,lo=r.low,cl=r.close,vo=r.volume;
+  if(!(Number.isFinite(ts)&&Number.isFinite(op)&&Number.isFinite(hi)&&Number.isFinite(lo)&&Number.isFinite(cl)&&Number.isFinite(vo))||ts<=prev||ts<=0||lo<=0||hi<Math.max(op,cl)||lo>Math.min(op,cl)||vo<0)throw new Error("Invalid closed-bar indication data");
+  prev=ts;t[i]=ts;o[i]=op;h[i]=hi;l[i]=lo;c[i]=cl;v[i]=vo;}
+ return {sym:symbol,tfMin,n,t,o,h,l,c,v};
 }
 /** Exact CTS-A-O source states; inversion occurs before entry, never on a settled return. */
 export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[],ids:readonly string[],peers:readonly {symbol:string;bars:readonly PortedBar[]}[]=[], stream?:StreamMath){
