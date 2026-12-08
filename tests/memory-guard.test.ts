@@ -63,6 +63,21 @@ test("a guard at the limit refuses new child lanes, keeps the observation lanes 
   assert.equal(guarded.engine.snapshot({ laneLimit: 0, positionLimit: 0 }).laneGuard?.engaged, true)
 })
 
+test("an engaged guard continues fair-share grants after symbols reach equal counts", () => {
+  const engine = new TradingEngine({ ...settings, symbols: [symbol, "ETH-USDT"] })
+  engine.setMemoryGuard(process.memoryUsage().heapUsed / 0.8)
+  assert.equal(engine.laneGuardStatus()!.engaged, true)
+  const spawnBlocked = (engine as unknown as { spawnBlocked(symbol: string): boolean }).spawnBlocked.bind(engine)
+  const granted = new Map<string, number>([[symbol, 0], ["ETH-USDT", 0]])
+  for (let round = 0; round < 10; round++) {
+    for (const candidate of [symbol, "ETH-USDT"]) {
+      if (!spawnBlocked(candidate)) granted.set(candidate, granted.get(candidate)! + 1)
+    }
+  }
+  assert.deepEqual([...granted.values()], [10, 10], "balanced symbols must continue receiving lanes until the heap hard stop")
+  assert.equal(engine.laneGuardStatus()!.blockedSpawns, 0)
+})
+
 test("a Live lane is still created and opened while the guard is engaged: a real order is never dropped by it", () => {
   const engine = new TradingEngine(settings)
   let end = 0

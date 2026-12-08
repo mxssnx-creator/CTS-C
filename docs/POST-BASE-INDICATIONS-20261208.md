@@ -4,6 +4,8 @@ The study ran 77 catalog configurations per market on 50 archived BingX symbols 
 
 The [complete candidate manifest](../research-data/ctsc-post-base-performing-configs-20261208.json) contains 39 setups with positive net returns and modeled cash in both holdouts. The strongest ZEC-USDT Short-direction Trend Efficiency Low-Range setup used TP step 4, SL step 4 and fixed exits. It had 6 and 9 settled outcomes with return PF 3.183 and 1.747. No setup had ten settled outcomes in both folds. These are replay candidates.
 
+Replaying the included four-day archive with both the recorded source revision and the current branch reproduced all 39 candidate rows exactly across all 50 symbols. The exact comparison key includes the symbol, full stage path and direction; a stage-path key alone is shared across symbols. The positive folds still contain at most 9 closes, so they do not establish an Exec edge.
+
 To reproduce the study, extract the 50-symbol minute archive and pass its directory of `SYMBOL-USDT.json` files to the runner.
 
 ```bash

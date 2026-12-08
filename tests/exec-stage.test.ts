@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
-import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
+import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
 import { StateStore } from "../core/store"
 import type { Candle, EngineSettings, ClosedTrade } from "../core/types"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
@@ -38,7 +38,8 @@ const settings: Partial<EngineSettings> = {
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   // The default of a new connection is compact (12 Base windows, 6 per later stage); the all-counts grid is an explicit choice.
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 12 * 2 * 2 * 2)
+  assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 7_680_000)
   for (const stage of ["base", "main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["negative"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))

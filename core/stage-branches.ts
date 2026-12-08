@@ -1,4 +1,4 @@
-import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomes, execShortOutcomesForCount, LAST_N_STAGES, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomes, execShortOutcomesForCount, LAST_N_STAGES, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
@@ -20,7 +20,7 @@ export function checkStageCoordinations(raw: unknown): StageCoordinations {
 
 type BaseWindow = { policy: BlockPolicy; required: number; suffix: string }
 function policySuffix(policy: BlockPolicy): string {
-  return `${policy.long}-${policy.short}-${policy.minimal}${policy.shortPolarity==="negative"?"-sn":""}${policy.minimalPolarity==="negative"?"-ln":""}`
+  return `${policy.long}-${policy.short}-${policy.minimal}${policy.shortPolarity==="negative"?"-sn":""}${policy.minimalPolarity==="negative"?"-ln":""}${policy.shortMinWins?`-w${policy.shortMinWins}`:""}`
 }
 function basePlan(windows: ExecWindows | undefined) {
   const variants: BaseWindow[] = []
@@ -84,11 +84,11 @@ export class ParentBranches {
       (create ? this.make(geometry,undefined,"base",undefined,window.policy) : undefined)
   }
 
-  private policy(long: number, short: number, last: number, shortOutcome:Polarity,lastOutcome:Polarity): BlockPolicy {
-    const key = `${long}/${short}/${last}/${shortOutcome}/${lastOutcome}`
+  private policy(long: number, short: number, last: number, shortOutcome:Polarity,lastOutcome:Polarity, shortMinWins?: number): BlockPolicy {
+    const key = `${long}/${short}/${last}/${shortOutcome}/${lastOutcome}/${shortMinWins ?? 0}`
     let policy = this.policies.get(key)
     if (!policy) {
-      policy = Object.freeze(execBlockPolicy(long, short, last,shortOutcome,lastOutcome))
+      policy = Object.freeze(execBlockPolicy(long, short, last,shortOutcome,lastOutcome,shortMinWins))
       this.policies.set(key, policy)
     }
     return policy
@@ -128,7 +128,7 @@ export class ParentBranches {
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
           for (const shortOutcome of execShortOutcomesForCount(windows, s)) for (const lastOutcome of execLastOutcomes(windows)) {
             if (long + s + l === 0) continue
-            configs.push(this.make(parent, coordination, stage, undefined, this.policy(long,s,l,shortOutcome,lastOutcome)))
+            configs.push(this.make(parent, coordination, stage, undefined, this.policy(long,s,l,shortOutcome,lastOutcome,stage === "exec" && s === 10 ? EXEC_SHORT_MIN_WINS : undefined)))
           }
         }
       } else {
@@ -170,13 +170,13 @@ export class ParentBranches {
             : !this.baseChoices(geometry).includes(previous.coordination)))) return
       if (plan) {
         const policy = branch.windows?.[stage], windows = plan[stage]
-        if (!policy || !blockRequired(policy) || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
+        if (!policy || !blockRequired(policy) || policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined) || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
             !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) || !execLastOutcomes(windows).includes(policy.minimalPolarity)) return
         const allowedLong = stage === "base" ? plan.base.long.includes(policy.long)
           : policy.long === 0 ? plan[stage].long.includes("none")
           : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
         if (!allowedLong) return
-        parent = this.make(parent, previous?.coordination, stage, undefined, this.policy(policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity))
+        parent = this.make(parent, previous?.coordination, stage, undefined, this.policy(policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins))
       } else {
         const legacy = stage as LegacyEvaluationStage, options = this.grid[legacy], n = saved.stageLastN?.[legacy]
         if (options?.length ? n === undefined || !options.includes(n) : n !== undefined) return

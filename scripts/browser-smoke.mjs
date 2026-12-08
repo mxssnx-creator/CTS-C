@@ -141,10 +141,10 @@ try{
  const choose=async(group,names,on=true)=>{for(const name of names){const button=group.getByRole('button',{name,exact:true});if(((await button.getAttribute('aria-pressed'))==='true')!==on)await button.click()}}
  const thirty=page.getByRole('button',{name:'30',exact:true})
  const execLong=page.getByRole('group',{name:/^Exec Long/})
- // A new connection starts on the compact grid: no Long block after Base, Short 4 and 8, Last 1 to 3, and a negative last close.
+ // A new connection starts on the lean grid: no Long block after Base, Short 4, Last 1 and 2, and a negative last close.
  assert.deepEqual(await pressed(execLong),['No Long'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Short/}).filter({has:thirty})),['4','8'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1','2','3'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Short/}).filter({has:thirty})),['4'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1','2'])
  assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
  await choose(execLong,['Base Long'])
  await choose(execLong,['No Long'],false)
