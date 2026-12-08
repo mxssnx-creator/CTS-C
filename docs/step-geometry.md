@@ -203,6 +203,31 @@ hold factor keeps its default. The last row repeats the baseline to the last clo
 - One window of the second symbol set closed 207 Exec trades at PF 3.1 (Normal) and 3.6 (DCA). They all fall in one window of 72 hours
   and no other window or symbol set repeats them: treat it as an outlier, not as a result.
 
+### Default selection, one day (8 symbols, 24 h of prehistory, 24 h of trading)
+
+`scripts/fast-sim.ts --symbols 8 --prehist-hours 24 --sim-hours 24`: the whole default selection (507 configurations per symbol, geometry
+`steps`, the compact window grid) on the last day of the 21-day data, once per polarity of the last close. The 23 invariants of the
+report (cost, gross move, fills, exits, samples inside their windows, admission proofs) hold in all three runs, and nothing reached Live,
+so no order would have been sent.
+
+| Last close at every stage | Base closes / PF | Main | Real | Exec | Candles per second | Peak heap |
+|---|---|---|---|---|---:|---:|
+| **negative (the default)** | 40,250 / 0.997 | 160,792 / 0.932 | 3,996 / 0.317 | 20 / 0.311 | 297 | 692 MB |
+| positive | 41,430 / 0.915 | 236,416 / 0.856 | 203,634 / 0.802 | 121,520 / 0.241 | 221 | 1,013 MB |
+| both | 70,971 / 0.991 | 783,334 / 0.890 | 487,980 / 0.862 | 251,768 / 0.265 | 118 | 2,569 MB |
+
+- Before any gate the selection is at break-even on this day (Base PF 0.997, -0.001 % per trade after the 0.11 % cost). Shorts carried
+  it (Base 1.069 on 30,738 closes against 0.763 for longs on 9,512; Main 1.099 against 0.540), and so did Micro (Base trailing 1.32,
+  fixed 1.20; Main trailing 1.12), the Inverse sources at Base (1.084) and the Tactic sources at Main (3.217 on 12,374 closes, 77 %
+  wins). That is one day of one regime, where shorts won and longs lost; it is not an edge until a longer window repeats it.
+- No window gate lifted it. The PF fell from Main to Real in every polarity (0.932 to 0.317, 0.856 to 0.802, 0.890 to 0.862) and again
+  at Exec (0.24 - 0.31).
+- A negative last close admitted few lanes to Real (3,996 closes, 3,990 of them short, 17.9 % wins): on this day the lanes whose last
+  close had lost kept losing, which fits losses clustering inside one regime.
+- Where Exec has closes to judge (the positive and both runs), they average -0.44 to -0.47 % per trade (42 - 44 % wins, 6 minutes held)
+  against -0.04 to -0.06 % at Real (58 - 60 % wins, 9 - 10 minutes). Cost and exit code are the same at every stage (`close()` in
+  `core/engine.ts`), so the difference is which entries pass the Exec window: recent outcomes did not pick the better entries here.
+
 ## Settings
 
 | Setting | Meaning |
