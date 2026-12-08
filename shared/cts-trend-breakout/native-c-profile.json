@@ -1,0 +1,129 @@
+{
+  "catalog": {
+    "strategyGeometry": "steps",
+    "strategyEnabledRanges": [
+      "Micro",
+      "Minimal",
+      "Short",
+      "Low-Range"
+    ],
+    "strategyRangeTpSteps": {
+      "Micro": [
+        3
+      ],
+      "Minimal": [
+        6
+      ],
+      "Short": [
+        12
+      ],
+      "Low-Range": [
+        4
+      ]
+    },
+    "strategyRangeSlSteps": {
+      "Micro": [
+        3
+      ],
+      "Minimal": [
+        4
+      ],
+      "Short": [
+        9
+      ],
+      "Low-Range": [
+        4
+      ]
+    },
+    "strategyIndicationTypes": [
+      "Tactic"
+    ],
+    "strategyIndicationSources": [
+      "trend-breakout-v1/breakout/10/1+5/recent-return",
+      "trend-breakout-v1/breakout/10/5+15/plain",
+      "trend-breakout-v1/breakout/20/1+15/combined",
+      "trend-breakout-v1/breakout/20/1/recent-activity",
+      "trend-breakout-v1/breakout/40/1+5/plain",
+      "trend-breakout-v1/trend/10/1+5/efficiency",
+      "trend-breakout-v1/trend/10/5+15+30/efficiency-strict",
+      "trend-breakout-v1/trend/10/5+15/efficiency-strict",
+      "trend-breakout-v1/trend/20/5+15/efficiency",
+      "trend-breakout-v1/trend/40/1/drawdown-recovery-strict"
+    ],
+    "strategyExitModes": [
+      "fixed"
+    ],
+    "strategySignalTimeframes": [
+      1
+    ],
+    "strategySignalPeriods": [
+      20
+    ],
+    "takerFeePct": 0.05,
+    "slippagePctOfFees": 10,
+    "strategyStageCoordinations": {
+      "base": [
+        "normal"
+      ],
+      "main": [
+        "normal"
+      ],
+      "real": [
+        "normal"
+      ],
+      "exec": [
+        "normal"
+      ]
+    },
+    "strategyExecWindows": {
+      "base": {
+        "long": [
+          10
+        ],
+        "short": [
+          8, 12
+        ],
+        "last": [
+          1
+        ],
+        "lastOutcomes": [
+          "negative"
+        ]
+      },
+      "main": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          4
+        ],
+        "last": [
+          0
+        ]
+      },
+      "real": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          4
+        ],
+        "last": [
+          0
+        ]
+      },
+      "exec": {
+        "long": [
+          "none"
+        ],
+        "short": [
+          10
+        ],
+        "last": [
+          0
+        ]
+      }
+    },
+    "stepAddsCosts": false
+  }
+}

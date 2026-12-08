@@ -1,3 +1,4 @@
+import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 "use client"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
 import {BlockPolicyFields} from "../../shared/cts-lastn/fields";
@@ -40,7 +41,7 @@ const EXIT_LABELS: Record<ExitMode, string> = {
 }
 /** Controls of the cost-ratio geometry. Static steps ignore them and reject changed factors. */
 const STEP_ONLY_HIDDEN = new Set(["strategyTpFactor", "strategySlFactor", "strategyTrailRatio", "microMinSlDistancePct", "microMinTrailDistancePct", "microTrailRatio"])
-const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES]
+const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES]
 const OSCILLATOR_FAMILIES = [["RSI configurations",[...RSI_VARIANTS,...RSI_CONTINUATION_SOURCES]],["Parabolic SAR configurations",[...PARABOLIC_SAR_VARIANTS,...SAR_CONTINUATION_SOURCES]]] as const
 const OSCILLATOR_IDS = new Set<string>(OSCILLATOR_FAMILIES.flatMap(([,sources])=>sources.map(source=>source.id)))
 
