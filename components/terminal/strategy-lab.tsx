@@ -25,7 +25,7 @@ import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-contro
 import { STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
-import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
+import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
@@ -280,7 +280,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <p className="terminal-muted mb-5 text-xs">Pooled windows use completed samples from the same configuration, strategy coordination and stage. Exchange entries still require the exact symbol and side to pass.</p>
             <div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD] : NUMERIC_FIELDS).map(numberField)}</div>
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}</div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <div className="mt-4 space-y-1 text-xs">
               <label className="flex items-center gap-2">

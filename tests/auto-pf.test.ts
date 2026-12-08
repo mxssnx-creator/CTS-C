@@ -47,7 +47,7 @@ test("legacy TP-based settings and new Auto PF settings round trip independently
 test("Auto PF provenance survives checkpoint restart and children need fresh proofs after a parent dip", () => {
   const symbol = "BTC-USDT"
   const engine = new TradingEngine({
-    symbols:[symbol],stageGateMode:"exec-branches",execMinPF:1.15,
+    symbols:[symbol],stageGateMode:"exec-branches",execEndWindow:0,execMinPF:1.15,
     catalog:{...catalog,strategyExecWindows:{base:{long:[10],short:[4],last:[1]},
       main:{long:["none"],short:[4],last:[1]},real:{long:["none"],short:[4],last:[1]},exec:{long:["none"],short:[4],last:[1]}}},
     coordinations:{

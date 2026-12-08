@@ -18,7 +18,7 @@ const makeBar = (index: number): Candle => {
 }
 const bars = Array.from({ length: 202 }, (_, i) => makeBar(i))
 const settings: Partial<EngineSettings> = {
-  symbols: [symbol], stageGateMode: "exec-branches", baseNotional: 100, volumeFactor: 1,
+  symbols: [symbol], stageGateMode: "exec-branches", execEndWindow: 0, baseNotional: 100, volumeFactor: 1,
   coordinations: {
     axis: { ...DEFAULT_ENGINE_SETTINGS.coordinations.axis, enabled: false },
     block: { ...DEFAULT_ENGINE_SETTINGS.coordinations.block, enabled: false },

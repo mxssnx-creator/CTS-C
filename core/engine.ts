@@ -11,7 +11,7 @@ import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
 import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
-import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
+import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
 import { advanceConfiguredSignal, advancePortedSources, historicalPortedSignals, marketReferenceBars, newSignalState } from "./replay"
 import { describeProfitFactor, POSITION_COST_PCT_DEFAULT } from "./metrics"
 import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
@@ -133,6 +133,8 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   if (settings.stageGateMode === "exec-branches") {
     checkExecWindows(settings.catalog.strategyExecWindows, settings.maxSamples)
     finite(settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec PF", 1.01, 999)
+    finite(settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW, "Exec End window", 0, Math.min(250, settings.maxSamples), true)
+    finite(settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec End PF", 1.01, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1.01, 999)
   }
   if (settings.rangeMinPF !== undefined) {
@@ -608,6 +610,20 @@ export class TradingEngine {
     }
     if(this.realMirror){const real=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,'real');if(!lane.open.parentPositionId||real?.open?.id!==lane.open.parentPositionId)return false}
     return this.hasParentEvidence(lane.symbol,lane.config,lane.direction,lane.coordination,"live",false,before,true)&&(lane.coordination!=="axis"||this.axisAllows(lane.symbol,lane.config,lane.direction,"live",before))
+  }
+  /**
+   * The End gate, evaluated at the last moment before an Exec lane is executed: its latest `execEndWindow` closes (20 by default)
+   * must exist and reach the End minimum PF. The window rides on top of the lane's own Exec window, so a lane that qualified on a
+   * short run of closes still has to hold up over the longer one. 0 switches the gate off.
+   */
+  endGate(lane: LaneState, before: number): WindowResult | undefined {
+    const settings = this.state.settings, count = settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW
+    if (count <= 0) return undefined
+    const minPF = this.rangeFloor(lane.config) ?? settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF
+    return windowMetrics(this.contextEvidence(lane, before), count, minPF)
+  }
+  private endGateAllows(lane: LaneState, before: number): boolean {
+    return this.endGate(lane, before)?.qualified ?? true
   }
   private processingAllows(lane: Pick<LaneState, "config" | "coordination">): boolean {
     const p = strategyProcessing(this.state.settings.catalog, lane.config)
@@ -1147,7 +1163,7 @@ export class TradingEngine {
         (scope === "context" || this.stageWindow(lane,stage,candle.timestamp).qualified)
       const final = stage === this.finalGate
       if (final) {
-        if (!qualified || (plan.exec && !this.processingAllows(lane))) return
+        if (!qualified || (plan.exec && (!this.processingAllows(lane) || !this.endGateAllows(lane,candle.timestamp)))) return
         const incumbent = selected?.get(coordination)
         if (incumbent && (exact.count < incumbent.samples ||
             (exact.count === incumbent.samples && config.id >= incumbent.config.id))) return

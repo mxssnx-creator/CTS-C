@@ -1,0 +1,68 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
+import { DEFAULT_EXEC_END_WINDOW } from "../core/last-n-grid"
+import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
+import type { Candle, EngineSettings } from "../core/types"
+
+const symbol = "BTC-USDT"
+const bars: Candle[] = Array.from({ length: 202 }, (_, index) => {
+  const close = 100 * 1.006 ** index
+  return { timestamp: 1790000000000 + index * 60_000, open: close, high: close, low: close, close, volume: 1 }
+})
+const base: Partial<EngineSettings> = {
+  symbols: [symbol], stageGateMode: "exec-branches", baseNotional: 100, volumeFactor: 1,
+  coordinations: {
+    axis: { ...DEFAULT_ENGINE_SETTINGS.coordinations.axis, enabled: false },
+    block: { ...DEFAULT_ENGINE_SETTINGS.coordinations.block, enabled: false },
+    dca: { ...DEFAULT_ENGINE_SETTINGS.coordinations.dca, enabled: false },
+  },
+  catalog: {
+    strategyEnabledRanges: ["Micro"], strategyIndicationTypes: ["Trend"], strategySignalPeriods: [10],
+    strategyTpSteps: [3], strategySlRatios: [1], strategyExitModes: ["fixed"],
+    strategyExecWindows: {
+      base: { long: [10, 20], short: [4], last: [1] }, main: { long: ["none", "inherit"], short: [4], last: [1] },
+      real: { long: ["none"], short: [4], last: [1] }, exec: { long: ["none", "inherit"], short: [4], last: [1] },
+    },
+  },
+}
+const liveOpened = (settings: Partial<EngineSettings>) => {
+  const engine = new TradingEngine(settings)
+  let opened = 0
+  engine.processCandles(symbol, bars, { eventLimit: 0 })
+  for (const lane of Object.values(engine.exportState().lanes)) if (lane.stage === "live") opened += 1
+  return { engine, live: opened }
+}
+
+test("the End gate defaults to the last 20 closes and is a setting of the form, the engine and the checkpoint", () => {
+  assert.equal(DEFAULT_EXEC_END_WINDOW, 20)
+  assert.equal(DEFAULTS.execEndWindow, 20)
+  assert.equal(hydrate({}).execEndWindow, 20)
+  assert.equal(validateConfiguration({ ...DEFAULTS, execEndWindow: 0 }).execEndWindow, 0)
+  assert.throws(() => validateConfiguration({ ...DEFAULTS, execEndWindow: 251 }))
+  assert.throws(() => validateConfiguration({ ...DEFAULTS, execEndMinPF: 1 }))
+  assert.throws(() => validateEngineSettings({ ...base, execEndWindow: 1.5 }), /End window/)
+  assert.throws(() => validateEngineSettings({ ...base, execEndMinPF: 1 }), /End PF/)
+  assert.equal(validateEngineSettings(base).execEndWindow, undefined, "an unset engine value means the default of 20")
+})
+
+test("the End gate holds Live back until the Exec lane has the closes, and 0 switches it off", () => {
+  const off = liveOpened({ ...base, execEndWindow: 0 })
+  assert.ok(off.live > 0, "without the gate the tape promotes lanes to Live")
+  const gated = liveOpened({ ...base, execEndWindow: 20 })
+  const strict = liveOpened({ ...base, execEndWindow: 250 })
+  assert.ok(gated.live <= off.live, "the gate only removes Live entries")
+  const short = liveOpened({ ...base, execEndWindow: 3 })
+  assert.ok(short.live > 0 && short.live <= off.live, `a 3-close End window still lets lanes through (${short.live} of ${off.live})`)
+  for (const lane of Object.values(short.engine.exportState().lanes)) {
+    if (lane.stage !== "live") continue
+    const exec = Object.values(short.engine.exportState().lanes).find(item => item.id === lane.parentProof!.at(-1)!.laneId)!
+    assert.ok(exec.closedCount >= 3)
+  }
+  assert.equal(strict.live, 0, "an Exec lane never has 250 closes on this tape, so nothing reaches Live")
+  for (const lane of Object.values(gated.engine.exportState().lanes)) {
+    if (lane.stage !== "live") continue
+    const exec = Object.values(gated.engine.exportState().lanes).find(item => item.id === lane.parentProof!.at(-1)!.laneId)!
+    assert.ok(exec.closedCount >= 20, "every Live entry of the gated run came from an Exec lane with at least 20 closes")
+  }
+})

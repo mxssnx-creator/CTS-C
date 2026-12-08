@@ -12,7 +12,7 @@ const bars: Candle[] = Array.from({ length: 202 }, (_, index) => {
   return { timestamp: 1790000000000 + index * 60_000, open: close, high: close, low: close, close, volume: 1 }
 })
 const settings: Partial<EngineSettings> = {
-  symbols: [symbol], stageGateMode: "exec-branches", baseNotional: 100, volumeFactor: 1,
+  symbols: [symbol], stageGateMode: "exec-branches", execEndWindow: 0, baseNotional: 100, volumeFactor: 1,
   coordinations: {
     axis: { ...DEFAULT_ENGINE_SETTINGS.coordinations.axis, enabled: false },
     block: { ...DEFAULT_ENGINE_SETTINGS.coordinations.block, enabled: false },
