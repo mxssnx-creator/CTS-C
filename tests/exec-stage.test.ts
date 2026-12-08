@@ -57,12 +57,20 @@ test("Exec policies use separate chronological blocks and reject an incomplete o
   assert.equal(windowMetrics(undefined, 5, 1.1, short).qualified,false)
 })
 
+test("Base Short migrates saved windows to 6, 9, 12, 15", () => {
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [6, 9])
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [6, 9, 12, 15])
+  assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
+  assert.deepEqual(checkExecWindows({}).base.short, [6, 9, 12, 15])
+  assert.throws(() => checkExecWindows({ base: { short: [7] } }))
+})
+
 test("the requested Last-N grid keeps Exec and Real identical and treats zero as a disabled block", () => {
   const windows = checkExecWindows(REQUESTED_EXEC_WINDOWS)
   assert.deepEqual(windows.real, windows.exec, "Exec evaluates the same window choices as Real")
   assert.deepEqual(windows.base.long, [10,20,30,40,50,60])
-  assert.deepEqual(windows.base.short, [4,8,12,16])
-  assert.deepEqual(windows.base.shortOutcomesByCount, {4:["negative"],8:["positive","negative"]})
+  assert.deepEqual(windows.base.short, [6,9,12,15])
+  assert.deepEqual(windows.base.shortOutcomesByCount, {6:["negative"],9:["positive","negative"]})
   assert.deepEqual(windows.base.last, [1,2,3,4,5])
   for (const stage of ["main","real","exec"] as const) {
     assert.deepEqual(windows[stage].short, [0])
@@ -617,7 +625,7 @@ test("each enabled coordination and chosen Short size forms a separately qualifi
 test("each stage's own PF can independently stop the next stage entry", () => {
   const stages = ["base","main","real","exec","live"] as const
   const short = {long:["none"],short:[4],last:[1]}
-  const windows = checkExecWindows({base:{long:[10],short:[4],last:[1]},main:short,real:short,exec:short})
+  const windows = checkExecWindows({base:{long:[10],short:[6],last:[1]},main:short,real:short,exec:short})
   const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows}})
   let index = 110
   engine.processCandles(symbol,bars.slice(0,index))
@@ -630,8 +638,8 @@ test("each stage's own PF can independently stop the next stage entry", () => {
   for (const [depth,stage] of stages.slice(0,-1).entries()) {
     const partial = structuredClone(state)
     for (const lane of Object.values(partial.lanes).filter(lane=>lane.stage===stage)) {
-      // Last is positive and the Short block has positive net return but only PF 1.05.
-      lane.samples = lane.samples.map((_,i)=>[.1,1.03,-1,.01,.01][i]??.2)
+      // The six-close Short block stays below its PF floor.
+      lane.samples = lane.samples.map((_,i)=>[.1,1.03,-1.3,.01,.01,-.1][i]??.2)
     }
     assert.deepEqual(openedStages(TradingEngine.fromOwnedCheckpoint(partial)),stages.slice(0,depth+1),stage)
   }
