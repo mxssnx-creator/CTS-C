@@ -3,11 +3,13 @@ export const LONG_COUNTS = Object.freeze(Array.from({length:13},(_,i)=>10+i*5));
 export const SHORT_COUNTS = Object.freeze(Array.from({length:6},(_,i)=>5+i*3));
 export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5]);
 export type Polarity = 'positive' | 'negative';
-export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; lastRequiresPF?:boolean }
+export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; lastRequiresPF?:boolean;
+  /** The short block needs at least this many winning closes besides its PF (Exec, short 10: two). */
+  shortMinWins?:number }
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
   if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>200||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
-    (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||
+    (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||(p.shortMinWins!==undefined&&(!Number.isSafeInteger(p.shortMinWins)||p.shortMinWins<1||p.shortMinWins>p.short))||
     !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity))throw new Error('Invalid disjoint Last-N policy');
 }
 export const blockRequired=(p:BlockPolicy)=>p.long+p.short+p.minimal;
@@ -15,7 +17,7 @@ const blockKeys = new WeakMap<BlockPolicy,string>();
 export function blockPolicyKey(p:BlockPolicy):string {
   const cached = blockKeys.get(p);
   if (cached !== undefined) return cached;
-  const key = JSON.stringify([p.lastRequiresPF?'disjoint-positions-v2':'disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity]);
+  const key = JSON.stringify([p.lastRequiresPF?'disjoint-positions-v2':'disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity,...(p.shortMinWins?[p.shortMinWins]:[])]);
   if (Object.isFrozen(p)) blockKeys.set(p,key);
   return key;
 }
@@ -68,7 +70,8 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,!p.lastRequiresPF);
-  const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity);
+  let short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity);
+  if(p.shortMinWins&&short.state==='qualified'&&pre.wins[Math.min(pre.n,p.minimal+p.short)]-pre.wins[Math.min(pre.n,p.minimal)]<p.shortMinWins)short={...short,state:'failed'};
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
   const rows=[long,short,minimal];
   // A signed Exec block describes a pullback. The full window still needs positive evidence after costs.

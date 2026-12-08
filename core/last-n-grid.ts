@@ -10,6 +10,7 @@ export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
+const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 16] as const
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
 export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
 const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
@@ -37,6 +38,16 @@ export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
  * 355 candles per second and 182 MB for this grid (12 Base windows and 6 per later stage, 2,592 paths). The Base counts are cheap (the
  * probe lane is shared), the later stages are not (`docs/step-geometry.md`, "Window grid and memory").
  */
+/** Base counts of the stage-policy table: long 10-60, short 6, 9, 12, negative last 0-5; Main and Real use last only; Exec adds a short 10 that needs two wins. */
+const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
+const specLast = { last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const specChild = { ...specLast, short: [0], long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+export const SPEC_EXEC_WINDOWS: ExecWindows = {
+  base: { ...specLast, long: SPEC_LONG, short: [6, 9, 12] }, main: specChild, real: specChild,
+  exec: { ...specChild, short: [10] },
+}
+/** Minimum winning closes of the Exec short block of 10. */
+export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
@@ -62,7 +73,7 @@ export const REQUESTED_EXEC_WINDOWS: ExecWindows = {
 }
 
 export function stageShortCounts(stage: EvaluationStage): readonly number[] {
-  if (stage === "base") return DEFAULT_SHORT_COUNTS
+  if (stage === "base") return BASE_SHORT_COUNTS
   const counts = stage === "main" ? [0, ...DEFAULT_SHORT_COUNTS, 10, 15, 20, 25]
     : stage === "real" ? [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25]
     : [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25, 40]
@@ -89,7 +100,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
     const fields = record(input[stage])
     if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes"].includes(name))) throw new Error("Invalid Exec window block")
     const short = fields.short === undefined ? DEFAULT_SHORT_COUNTS : choices(fields.short, stageShortCounts(stage))
-    const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, stage === "base" ? NONZERO_EXEC_LAST_COUNTS : EXEC_LAST_COUNTS)
+    const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
     let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
     if (fields.shortOutcomesByCount !== undefined) {
       const byCount = record(fields.shortOutcomesByCount)
@@ -141,8 +152,8 @@ export function execLastOutcomes(windows: ShortLast): readonly Polarity[] {
   return windows.lastOutcomes ?? POSITIVE_EXEC_OUTCOME
 }
 
-export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive"): BlockPolicy {
-  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true }
+export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number): BlockPolicy {
+  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}) }
 }
 
 export function checkLastNGrid(input: unknown, max = 250): LastNGrid {
