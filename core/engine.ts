@@ -242,7 +242,7 @@ function knownWindow(samples:readonly unknown[],count:number):boolean {
   return true
 }
 function laneAutoPf(lane: WindowEvidence | undefined, required: number) {
-  return lane && autoPfEvidence(lane.config.autoPfPolicy,lane.samples,required,lane.timedSampleCount ?? lane.sampleTimes?.length ?? 0)
+  return lane && autoPfEvidence(lane.config.autoPfPolicy,lane.samples,required,lane.timedSampleCount ?? lane.sampleTimes?.length ?? 0,lane)
 }
 export function windowMetrics(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, owner = lane):WindowResult {
   if (blocks && lane && owner === lane && Object.isFrozen(lane.samples) && Object.isFrozen(blocks)) {
@@ -255,7 +255,7 @@ export function windowMetrics(lane: WindowEvidence | undefined, required: number
     const timed=lane.timedSampleCount??lane.sampleTimes?.length??0
     const previous=windows.get(lane.samples)
     if(previous&&previous.minPF===minPF&&previous.autoFloor===autoFloor&&previous.auto===auto&&previous.timed===timed&&previous.cap===cap)return previous.value
-    const autoPf=autoPfEvidence(auto,lane.samples,blockRequired(blocks),timed)
+    const autoPf=autoPfEvidence(auto,lane.samples,blockRequired(blocks),timed,lane)
     const floor=Math.max(minPF,autoFloor,autoPfMinimum(auto,autoPf))
     const metrics=evaluateWindow(lane,required,floor,blocks,false)
     const value=Object.freeze(autoPf?{...metrics,autoPf:Object.freeze(autoPf)}:metrics)
@@ -700,7 +700,7 @@ export class TradingEngine {
       ? s.coordinations.axis.previous + s.coordinations.axis.last : 0
     const relate = s.coordinations.relate
     const relateWindow = lane.coordination === "relate" && lane.stage !== "base" ? relate?.auto?.enabled ? relate.auto.lastN : relate?.lastN ?? 0 : 0
-    const retained = Math.max(gateWindow, axisWindow, relateWindow) + (lane.config.autoPfPolicy?.history ?? 0)
+    const retained = Math.max(gateWindow, axisWindow, relateWindow) + (lane.config.autoPfPolicy ? lane.config.autoPfPolicy.history + (lane.config.autoPfPolicy.recalcEvery ?? 1) - 1 : 0)
     return Math.min(s.maxSamples, retained) + 1
   }
   private trimSamples(lane:LaneState):void {

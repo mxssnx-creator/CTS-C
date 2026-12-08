@@ -8,7 +8,7 @@ import { StateStore } from "../core/store"
 import type { Candle, ClosedTrade } from "../core/types"
 
 const catalog = {
-  ...AUTO_PF_DEFAULTS, autoPfMinSamples:3, autoPfHistory:6, autoPfAdjustment:1,
+  ...AUTO_PF_DEFAULTS, autoPfMinSamples:3, autoPfHistory:6, autoPfAdjustment:1, autoPfRecalcEvery:1,
   strategyTpSteps:[3], strategySlRatios:[1], strategyExitModes:["fixed"], strategyIndicationTypes:["Trend"], strategySignalPeriods:[10],
 }
 
@@ -90,4 +90,23 @@ test("Auto PF provenance survives checkpoint restart and children need fresh pro
     assert.ok(events.some(event=>event.type==="opened"&&event.stage==="base"))
     assert.ok(!events.some(event=>event.type==="opened"&&event.stage!=="base"))
   } finally { store.close() }
+})
+
+test("the Auto PF calibration of a Set is made once per pause of closes and does not depend on how it is reached", async () => {
+  const { autoPfEvidence, autoPfPolicy } = await import("../core/auto-pf")
+  const policy = autoPfPolicy({ ...AUTO_PF_DEFAULTS, autoPfMinSamples: 3, autoPfHistory: 6, autoPfRecalcEvery: 4 })!
+  assert.equal(policy.recalcEvery, 4)
+  const closes = Array.from({ length: 30 }, (_, i) => (i % 3 === 0 ? -1 : 1) * (1 + i / 10))
+  const at = (count: number) => {
+    const returns = closes.slice(0, count).reverse() // newest first
+    return autoPfEvidence(policy, returns, 2, count, { closedCount: count })
+  }
+  for (let count = 12; count <= 29; count++) {
+    const boundary = count - count % 4
+    assert.deepEqual(at(count), at(boundary), `${count} closes use the calculation made at ${boundary}`)
+  }
+  const every = autoPfPolicy({ ...AUTO_PF_DEFAULTS, autoPfMinSamples: 3, autoPfHistory: 6, autoPfRecalcEvery: 1 })!
+  const fresh = (count: number) => autoPfEvidence(every, closes.slice(0, count).reverse(), 2, count, { closedCount: count })
+  assert.notDeepEqual(fresh(13), fresh(12), "a pause of 1 recalculates at every close")
+  assert.throws(() => autoPfPolicy({ ...AUTO_PF_DEFAULTS, autoPfRecalcEvery: 0 }), /autoPfRecalcEvery/)
 })
