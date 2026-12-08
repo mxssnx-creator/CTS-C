@@ -10,7 +10,8 @@ export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
-const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 16] as const
+const BASE_SHORT_COUNTS = [6, 9, 12, 15] as const
+const BASE_SHORT_MIGRATION: Record<number, number> = { 4: 6, 8: 9, 12: 12, 16: 15 }
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
 export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
 const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
@@ -51,32 +52,33 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
-const compactBase = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
+const compactBase = { short: [6, 9] as const, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const leanChild = { short: [4] as readonly number[], last: [1, 2] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 /**
- * 96 paths: 12 Base windows (long 10 and 30, short 4 and 8, last 1-3) and short 4 with last 1 and 2 at each later stage. On 30 symbols
+ * 96 paths: 12 Base windows (long 10 and 30, short 6 and 9, last 1-3) and short 4 with last 1 and 2 at each later stage. On 30 symbols
  * (72 h prehistory, 72 h trading) the earlier 2,592-path grid engaged the memory guard (7.7 GB peak heap, 67 candles per second, 540,000
  * refused lanes) while this grid never did (3.9 GB, 110 candles per second) and the stage PFs were the same (`docs/step-geometry.md`).
  */
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactBase, long: COMPACT_LONG_COUNTS }, main: leanChild, real: leanChild, exec: leanChild }
-/** The 2,592-path grid of earlier releases: short 4 and 8 and last 1-3 at every stage. */
+/** The 2,592-path grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
-export const WIDE_COMPACT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
+export const WIDE_COMPACT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, short: [6, 9], long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
 /** Every count of every stage with a negative last close (the grid of earlier releases). Select it explicitly; mind the memory guard. */
 const exhaustiveShortLast = { short: DEFAULT_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const exhaustiveInherited = { ...exhaustiveShortLast, long: EXEC_LONG_MODES }
-export const EXHAUSTIVE_EXEC_WINDOWS: ExecWindows = { base: { ...exhaustiveShortLast, long: EXEC_LONG_COUNTS }, main: exhaustiveInherited, real: exhaustiveInherited, exec: exhaustiveInherited }
+const exhaustiveBaseShortLast = { ...exhaustiveShortLast, short: BASE_SHORT_COUNTS }
+export const EXHAUSTIVE_EXEC_WINDOWS: ExecWindows = { base: { ...exhaustiveBaseShortLast, long: EXEC_LONG_COUNTS }, main: exhaustiveInherited, real: exhaustiveInherited, exec: exhaustiveInherited }
 
 /** Expanded research grid requested for x01 stage qualification. Production defaults stay compact. */
 const REQUESTED_SHORT_OUTCOMES: Partial<Record<number, readonly Polarity[]>> = {
-  4: NEGATIVE_EXEC_OUTCOME,
-  8: ["positive", "negative"],
+  6: NEGATIVE_EXEC_OUTCOME,
+  9: ["positive", "negative"],
 }
 const requestedLast = { short: [0], last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const requestedChild = { ...requestedLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 export const REQUESTED_EXEC_WINDOWS: ExecWindows = {
-  base: { long: EXEC_LONG_COUNTS, short: DEFAULT_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS,
+  base: { long: EXEC_LONG_COUNTS, short: BASE_SHORT_COUNTS, last: NONZERO_EXEC_LAST_COUNTS,
     shortOutcomesByCount: REQUESTED_SHORT_OUTCOMES, lastOutcomes: NEGATIVE_EXEC_OUTCOME },
   main: requestedChild, real: requestedChild, exec: requestedChild,
 }
@@ -108,14 +110,18 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   for (const stage of EXEC_EVALUATION_STAGES) {
     const fields = record(input[stage])
     if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes"].includes(name))) throw new Error("Invalid Exec window block")
-    const short = fields.short === undefined ? DEFAULT_SHORT_COUNTS : choices(fields.short, stageShortCounts(stage))
+    const rawShort = stage === "base" && Array.isArray(fields.short)
+      ? [...new Set(fields.short.map(value => BASE_SHORT_MIGRATION[Number(value)] ?? value))]
+      : fields.short
+    const short = rawShort === undefined ? stage === "base" ? BASE_SHORT_COUNTS : DEFAULT_SHORT_COUNTS : choices(rawShort, stageShortCounts(stage))
     const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
     let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
     if (fields.shortOutcomesByCount !== undefined) {
       const byCount = record(fields.shortOutcomesByCount)
       shortOutcomesByCount = {}
       for (const [rawCount, outcomes] of Object.entries(byCount)) {
-        const count = Number(rawCount)
+        let count = Number(rawCount)
+        if (stage === "base") count = BASE_SHORT_MIGRATION[count] ?? count
         if (!Number.isSafeInteger(count) || count === 0 || !short.includes(count)) throw new Error("Short outcomes must name an enabled nonzero short window")
         ;(shortOutcomesByCount as Record<number, readonly Polarity[]>)[count] = choices(outcomes, EXEC_OUTCOMES)
       }

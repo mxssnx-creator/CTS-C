@@ -57,12 +57,20 @@ test("Exec policies use separate chronological blocks and reject an incomplete o
   assert.equal(windowMetrics(undefined, 5, 1.1, short).qualified,false)
 })
 
+test("Base Short migrates saved windows to 6, 9, 12, 15", () => {
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [6, 9])
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [6, 9, 12, 15])
+  assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
+  assert.deepEqual(checkExecWindows({}).base.short, [6, 9, 12, 15])
+  assert.throws(() => checkExecWindows({ base: { short: [7] } }))
+})
+
 test("the requested Last-N grid keeps Exec and Real identical and treats zero as a disabled block", () => {
   const windows = checkExecWindows(REQUESTED_EXEC_WINDOWS)
   assert.deepEqual(windows.real, windows.exec, "Exec evaluates the same window choices as Real")
   assert.deepEqual(windows.base.long, [10,20,30,40,50,60])
-  assert.deepEqual(windows.base.short, [4,8,12,16])
-  assert.deepEqual(windows.base.shortOutcomesByCount, {4:["negative"],8:["positive","negative"]})
+  assert.deepEqual(windows.base.short, [6,9,12,15])
+  assert.deepEqual(windows.base.shortOutcomesByCount, {6:["negative"],9:["positive","negative"]})
   assert.deepEqual(windows.base.last, [1,2,3,4,5])
   for (const stage of ["main","real","exec"] as const) {
     assert.deepEqual(windows[stage].short, [0])
@@ -75,9 +83,9 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
   const base = plan.variants(geometry,undefined,"base")
   assert.equal(base.length,150)
   assert.ok(base.every(config=>config.branch?.windows?.base && config.branch.windows.base.long>0))
-  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===4).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
-  assert.ok(base.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="positive"))
-  assert.ok(base.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===6).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="positive"))
+  assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short>=12).every(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
   const child = plan.variants(base[0],"normal","main")
   assert.equal(child.length,5)
@@ -416,8 +424,10 @@ test("Real and Exec can select Short up to 30 and each width uses its own comple
   assert.throws(()=>checkExecWindows({...initial,exec:{...exec,short:[31]}}),/distinct Exec window choices/)
   assert.throws(()=>checkExecWindows({...initial,exec},50),/exceed retained/)
   const minimal = {long:["none"],short:[4,30],last:[1],shortOutcomes:["negative"]}
-  assert.throws(()=>checkExecWindows({...initial,exec:minimal},25),/Exec exec windows exceed retained samples/)
-  assert.doesNotThrow(()=>checkExecWindows({...initial,exec:minimal},31))
+  const minimalExec = {...initial,base:{long:[10],short:[6],last:[1]},
+    main:{long:["none"],short:[4],last:[1]},real:{long:["none"],short:[4],last:[1]},exec:minimal}
+  assert.throws(()=>checkExecWindows(minimalExec,25),/Exec exec windows exceed retained samples/)
+  assert.doesNotThrow(()=>checkExecWindows(minimalExec,31))
   const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows}})
   const traded:ClosedTrade[]=[]
   engine.observeStageCloses(trade=>{if(trade.executed) traded.push(trade)})
@@ -470,7 +480,8 @@ test("both negative outcomes reach Exec through owned positions and complete gat
     assert.equal(new Set(gates.map(gate=>gate.laneId)).size,4)
     for (const gate of gates) {
       const [,long,short,last,shortOutcome,lastOutcome] = JSON.parse(gate.blockPolicyKey!)
-      assert.deepEqual([long,short,last,gate.required,gate.count],[10,4,1,15,15])
+      const expectedShort = gate.stage === "base" ? 6 : 4
+      assert.deepEqual([long,short,last,gate.required,gate.count],[10,expectedShort,1,11+expectedShort,11+expectedShort])
       assert.equal(gate.checkedAt,trade.openedAt)
       assert.ok(gate.qualified&&gate.profitFactor!>=gate.minPF)
       const pairs = support.get(gate.stage) ?? new Set<string>()
@@ -617,7 +628,7 @@ test("each enabled coordination and chosen Short size forms a separately qualifi
 test("each stage's own PF can independently stop the next stage entry", () => {
   const stages = ["base","main","real","exec","live"] as const
   const short = {long:["none"],short:[4],last:[1]}
-  const windows = checkExecWindows({base:{long:[10],short:[4],last:[1]},main:short,real:short,exec:short})
+  const windows = checkExecWindows({base:{long:[10],short:[6],last:[1]},main:short,real:short,exec:short})
   const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows}})
   let index = 110
   engine.processCandles(symbol,bars.slice(0,index))
@@ -630,8 +641,8 @@ test("each stage's own PF can independently stop the next stage entry", () => {
   for (const [depth,stage] of stages.slice(0,-1).entries()) {
     const partial = structuredClone(state)
     for (const lane of Object.values(partial.lanes).filter(lane=>lane.stage===stage)) {
-      // Last is positive and the Short block has positive net return but only PF 1.05.
-      lane.samples = lane.samples.map((_,i)=>[.1,1.03,-1,.01,.01][i]??.2)
+      // The six-close Short block stays below its PF floor.
+      lane.samples = lane.samples.map((_,i)=>[.1,1.03,-1.3,.01,.01,-.1][i]??.2)
     }
     assert.deepEqual(openedStages(TradingEngine.fromOwnedCheckpoint(partial)),stages.slice(0,depth+1),stage)
   }
