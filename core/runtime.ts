@@ -209,7 +209,8 @@ export class TerminalRuntime {
     if(requested?.some(symbol=>!supported.has(symbol)||!available.has(symbol)))throw new Error('Explicit symbols require current contract metadata and quotes for every symbol')
     // Automatic selection skips contracts that reject API orders or were listed inside the warm-up window: they cannot supply a full history.
     const historyStart=Date.now()-this.control.historyCandles*60_000
-    const unfit=new Set(contracts.filter(c=>c.apiOpen===false||(c.launchTime!==undefined&&c.launchTime>historyStart)).map(c=>c.symbol))
+    // TradFi contracts (NCFX forex, NCSK stocks, NCCO commodities, NCSI indices) pause outside market hours, so their minute history has gaps.
+    const unfit=new Set(contracts.filter(c=>/^NC(FX|SK|CO|SI)/.test(c.symbol)||c.apiOpen===false||(c.launchTime!==undefined&&c.launchTime>historyStart)).map(c=>c.symbol))
     const exchangeOrder=[...new Set([...priority,...contracts.map(c=>c.symbol)])].filter(s=>supported.has(s)&&available.has(s)&&(requested||!unfit.has(s)))
     // Tight ranges earn their cost back on volatile symbols (see core/universe.ts); the exchange order stays the fallback.
     let ranked:string[]|undefined
