@@ -51,7 +51,7 @@ test("native RSI, SAR, Trend and Breakout signals produce qualified Exec entries
     assert.equal(new Set(intents.map(intent=>intent.id)).size,intents.length)
     assert.ok(intents.every(intent=>intent.source==="exec-qualified"&&intent.execPositionId&&intent.qualificationId))
     const byExecPosition=new Map(intents.map(intent=>[intent.execPositionId,intent]))
-    const trades = [...closed.values()].filter(trade=>trade.executed&&trade.openedAt>=holdout[0].timestamp)
+    const trades = [...closed.values()].filter(trade=>trade.stage==="exec"&&trade.executed&&trade.openedAt>=holdout[0].timestamp)
     assert.deepEqual(new Set(trades.map(trade=>identify(trade.configId))),new Set(expected))
     for (const trade of trades) {
       const live=closed.get(byExecPosition.get(trade.id)?.positionId??"")!

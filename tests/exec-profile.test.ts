@@ -178,14 +178,19 @@ test("default Trend + DCA reproduces the isolated profile across sides, fees and
   const result=(t:ClosedTrade)=>[t.configId.replace(`.${trend.id}`,""),t.symbol,t.stage,t.coordination,t.direction,
     t.openedAt,t.closedAt,t.entryPrice,t.exitPrice,t.quantity,t.cost,t.netReturnPct,t.fills,t.executed,Boolean(t.progressionProof)]
   assert.deepEqual(received.map(result),expected.map(result))
-  const accepted=received.filter(t=>t.executed)
+  const accepted=received.filter(t=>t.stage==="live"&&t.executed)
   assert.ok(accepted.some(t=>t.direction==="long")&&accepted.some(t=>t.direction==="short"))
   assert.ok(accepted.some(t=>t.fills.some(fill=>fill.kind==="dca")))
-  assert.equal(accepted.length,received.filter(t=>t.stage==="live").length)
+  assert.ok(accepted.length<=received.filter(t=>t.stage==="live").length)
   assert.equal(actual.snapshot().stages.find(s=>s.stage==="exec")!.execProfiles![trend.id]!.closed,accepted.length)
   const profileLanes=actual.snapshot().lanes.filter(lane=>lane.configId.includes(trend.id))
   assert.ok(profileLanes.filter(lane=>lane.stage!=="base").every(lane=>lane.coordination==="dca"))
   assert.ok(Object.values(actual.exportState().lanes).some(lane=>!lane.configId.includes(trend.id)))
+  for(const lane of Object.values(actual.exportState().lanes).filter(lane=>lane.stage==="live"&&lane.config.execProfile===trend.id)){
+    const policy=lane.config.autoPfPolicy!
+    const continuationHistory=(actual.settings.execEndWindow??20)+policy.history+(policy.recalcEvery??1)-1
+    assert.ok(lane.samples.length>=Math.min(lane.closedCount,continuationHistory+1),"Live continuation retains enough closes to rebuild paused Auto PF")
+  }
   const restored=TradingEngine.fromSerialized(actual.serializeState())
   assert.deepEqual(restored.snapshot(),actual.snapshot())
   const ids=profileLanes.map(lane=>lane.id)

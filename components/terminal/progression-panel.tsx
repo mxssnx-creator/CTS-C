@@ -17,7 +17,7 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
   return <section className="terminal-panel">
     <header className="terminal-panel-heading"><h2>Stage diagnostics</h2></header>
     <div className="terminal-table-wrap"><table className="terminal-table">
-      <thead><tr>{["Stage","Current / retired Sets","Enough samples","Auto PF","Validated window PF","Admitted forward PF","Post-stage PF","Executed PF","Lifetime PF","Parent gate holds","Paper open / closed"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <thead><tr>{["Stage","Current / retired Sets","Enough samples","Auto PF","Gate / continuation PF","Admitted forward PF","Post-stage PF","Executed PF","Lifetime PF","Parent gate holds","Paper open / closed"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{STAGE_NAMES.map(name=>{
         const s = stages[name]
         if (!s) return null
@@ -37,7 +37,7 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
         </tr>
       })}</tbody>
     </table></div>
-    <p className="terminal-ledger-note">Validated window PF is pooled for context; Set PF and floor ranges show the independent checks that must pass for each Set. Admitted forward PF measures positions received from the preceding stage. Post-stage PF counts settled positions that opened a child. Executed PF counts settled entries accepted at Exec. Cash PF uses realized paper P&amp;L after modeled costs.</p>
+    <p className="terminal-ledger-note">Gate / continuation PF uses only completed outcomes. Set PF and floor ranges show the independent checks each Set must pass. After a stage has enough closed samples, it stops admitting new child entries until its own rolling PF passes again. Live continuation checks its prior mirrored outcomes against the Exec End window; while that window is warming or below its floor, entries remain paper-only and receive no execution funding. Funded Exec and Live DCA/Block pairs also pause additions together when this window fails, while protective exits stay active. Admitted forward PF measures positions received from the preceding stage. Post-stage PF and Executed PF are realized paper results after modeled costs and can fall below their admission PF.</p>
   </section>
 }
 

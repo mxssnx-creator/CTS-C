@@ -207,17 +207,27 @@ test("the default Exec selection retains all exact Set samples and mirrors a com
   const execBook = (book:ClosedTrade[])=>book.filter(trade=>trade.stage==="exec")
     .map(trade=>[trade.id,trade.openedAt,trade.closedAt,trade.netReturnPct,trade.netPnl,trade.admission])
   assert.deepEqual(execBook(closing.limited),execBook(closing.all),"all Exec Sets still maintain their own close and gate history")
-  const potential = closing.all.filter(trade=>trade.executed)
-  const mirrored = closing.limited.filter(trade=>trade.executed)
+  const potential = closing.all.filter(trade=>trade.stage==="live"&&trade.executed)
+  const mirrored = closing.limited.filter(trade=>trade.stage==="live"&&trade.executed)
   assert.ok(mirrored.length>0 && mirrored.length<potential.length)
   assert.equal(mirrored.length,new Set(mirrored.map(trade=>trade.openedAt)).size)
-  assert.equal(mirrored.length,new Set(potential.map(trade=>trade.openedAt)).size)
+  assert.ok(mirrored.length<=new Set(potential.map(trade=>trade.openedAt)).size)
+  const validationPF=(trade:ClosedTrade)=>trade.executionProof!.configWindow?.profitFactor??trade.executionProof!.profitFactor??-1
+  const endPF=(trade:ClosedTrade)=>trade.executionProof!.endGate?.configWindow?.profitFactor??trade.executionProof!.endGate?.profitFactor??-1
   for (const trade of mirrored) {
-    const available = potential.filter(candidate=>candidate.openedAt===trade.openedAt)
-    assert.equal(trade.executionProof!.count,Math.max(...available.map(candidate=>candidate.executionProof!.count)))
-    const live = closing.limited.find(candidate=>candidate.stage==="live"&&candidate.parentPositionId===trade.id)
-    assert.equal(live?.netPnl,trade.netPnl)
-    assert.deepEqual(live?.admission,[...trade.admission!,trade.executionProof])
+    const available = potential.filter(candidate=>candidate.openedAt===trade.openedAt&&candidate.coordination===trade.coordination&&candidate.direction===trade.direction)
+    const best=available.reduce((winner,candidate)=>{
+      const currentPF=validationPF(winner),nextPF=validationPF(candidate)
+      if(nextPF!==currentPF)return nextPF>currentPF?candidate:winner
+      const currentEnd=endPF(winner),nextEnd=endPF(candidate)
+      if(nextEnd!==currentEnd)return nextEnd>currentEnd?candidate:winner
+      if(candidate.executionProof!.count!==winner.executionProof!.count)return candidate.executionProof!.count>winner.executionProof!.count?candidate:winner
+      return candidate.configId<winner.configId?candidate:winner
+    })
+    assert.equal(trade.id,best.id,"single-entry execution selects the highest validated PF candidate with stable tie-breaks")
+    const parent=closing.limited.find(candidate=>candidate.stage==="exec"&&candidate.id===trade.parentPositionId)
+    assert.equal(parent?.netPnl,trade.netPnl)
+    assert.deepEqual(trade.admission,[...parent!.admission!,parent!.executionProof])
   }
   const intents = reloaded.pendingIntents().filter(intent=>intent.kind==="entry")
   assert.ok(intents.length>0)
@@ -280,7 +290,7 @@ test("post-stage cash PF uses funded settled P&L and preserves legacy coverage",
     for (const candidate of [engine,restored]) candidate.processTick(asset,tick,time)
   }
   const cash = (rows:ClosedTrade[]) => {
-    const accepted = rows.filter(trade=>trade.executed)
+    const accepted = rows.filter(trade=>trade.stage==="live"&&trade.executed)
     const gains = accepted.reduce((total,trade)=>total+Math.max(0,trade.netPnl),0)
     const losses = accepted.reduce((total,trade)=>total+Math.max(0,-trade.netPnl),0)
     assert.ok(gains>0&&losses>0)
@@ -316,7 +326,7 @@ test("compact Last-N report totals match the full per-lane view without allocati
     row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
     row.qualifiedLanes+=Number(metric.qualified);row.gateSamples+=metric.count;row.gateUnknownLanes+=Number(metric.pfState==="unknown")
     if(metric.pfState!=="unknown"){row.gateProfit+=metric.profit??0;row.gateLoss+=metric.loss??0}
-    const forward=lane.stage==="exec"?lane.executed:lane.postStage
+    const forward=lane.postStage
     if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
   }
   const order=(rows:any[])=>rows.sort((a,b)=>groupKey(a.stage,a).localeCompare(groupKey(b.stage,b)))
@@ -431,8 +441,8 @@ test("fresh parent entries fund independent child Sets and Exec mirrors without 
     const byStage = checkpoint.stages.find(row=>row.stage==="exec")!
     assert.ok(byStage.executed!.closed>0)
     assert.ok(byStage.closed>byStage.executed!.closed,"Exec warming closes are excluded from Executed PF")
-    assert.equal(checkpoint.stages.find(row=>row.stage==="live")!.closed,byStage.executed!.closed)
-    assert.deepEqual(byStage.postStage,byStage.executed)
+    assert.equal(checkpoint.stages.find(row=>row.stage==="live")!.closed,byStage.postStage!.closed)
+    assert.ok(byStage.postStage!.closed>=byStage.executed!.closed)
     for (const row of checkpoint.stages.slice(0,3)) {
       const parentIds = new Set([...observed.values()].filter(trade=>trade.admission?.at(-1)?.stage===row.stage).map(trade=>trade.parentPositionId))
       const parents = [...observed.values()].filter(trade=>trade.stage===row.stage&&trade.progressionProof)
@@ -447,8 +457,14 @@ test("fresh parent entries fund independent child Sets and Exec mirrors without 
       assert.equal(lane.config.branch!.geometryId,parent.config.branch!.geometryId)
       if (lane.stage === "live") {
         assert.equal(parent.stage,"exec")
-        assert.equal(lane.samples.length,0)
-        assert.equal(lane.closedCount,parent.executed!.closed)
+        const policy=windows.exec!
+        const long=typeof policy.long==='number'?policy.long:policy.long==='inherit'?windows.base!.long:0
+        const auto=lane.config.autoPfPolicy
+        const retained=Math.max(long+policy.short+policy.minimal,settings.execEndWindow??20)+(auto?auto.history+(auto.recalcEvery??1)-1:0)+1
+        assert.ok(lane.samples.length>0&&lane.samples.length<=retained,"Live retains a bounded Exec continuation window and Auto-PF history")
+        assert.equal(lane.sampleTimes?.length,lane.samples.length)
+        assert.equal(lane.closedCount,parent.postStage!.closed)
+        assert.equal(lane.executed?.closed??0,parent.executed?.closed??0)
       } else {
         const policy = windows[lane.stage]!
         assert.ok(policy.long===0||policy.long===windows.base!.long)
@@ -494,14 +510,14 @@ test("Real and Exec can select Short up to 30 and each width uses its own comple
     main:{long:["none"],short:[4],last:[1]},real:{long:["none"],short:[4],last:[1]},exec:minimal}
   assert.throws(()=>checkExecWindows(minimalExec,25),/Exec exec windows exceed retained samples/)
   assert.doesNotThrow(()=>checkExecWindows(minimalExec,31))
-  const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows}})
+  const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows,strategyExecSingleEntry:false}})
   const traded:ClosedTrade[]=[]
-  engine.observeStageCloses(trade=>{if(trade.executed) traded.push(trade)})
+  engine.observeStageCloses(trade=>{if(trade.stage==="live") traded.push(trade)})
   engine.processCandles(symbol,bars,{allowExecution:true,eventLimit:0})
-  const closings = [...new Set(traded.map(trade=>trade.executionProof?.required))].sort((a,b)=>a!-b!)
+  const closings = [...new Set(traded.map(trade=>trade.admission?.at(-1)?.required))].sort((a,b)=>a!-b!)
   assert.ok(closings.includes(31),"30 Short closes plus one Last close are needed for the no-Long variant")
   assert.ok(closings.includes(41),"the inherited Base Long contributes ten more disjoint closes")
-  assert.ok(traded.every(trade=>trade.executionProof!.count===trade.executionProof!.required))
+  assert.ok(traded.every(trade=>trade.admission!.at(-1)!.count===trade.admission!.at(-1)!.required))
   assert.ok(traded.every(trade=>trade.admission?.some(proof=>proof.stage==="real"&&proof.required===31&&proof.count===31)))
 })
 
@@ -537,11 +553,11 @@ test("both negative outcomes reach Exec through owned positions and complete gat
   const outcomes = ["positive","negative"]
   const next = {long:["inherit"],short:[4],last:[1],shortOutcomes:outcomes,lastOutcomes:outcomes}
   const windows = checkExecWindows({base:{...next,long:[10]},main:next,real:next,exec:next})
-  const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows}})
+  const engine = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:windows,strategyExecSingleEntry:false}})
   const support = new Map<string,Set<string>>()
   engine.observeStageCloses(trade=>{
-    if (!trade.executed) return
-    const gates = [...trade.admission!,trade.executionProof!]
+    if (trade.stage!=="live") return
+    const gates = trade.admission!
     assert.deepEqual(gates.map(gate=>gate.stage),["base","main","real","exec"])
     assert.equal(new Set(gates.map(gate=>gate.laneId)).size,4)
     for (const gate of gates) {
@@ -567,7 +583,7 @@ test("both negative outcomes reach Exec through owned positions and complete gat
   }
   assert.ok(support.get("exec")!.has("negative/negative"))
   const {stages} = engine.snapshot({laneLimit:0,positionLimit:0})
-  assert.equal(stages.find(stage=>stage.stage==="exec")!.executed!.closed,stages.find(stage=>stage.stage==="live")!.closed)
+  assert.equal(stages.find(stage=>stage.stage==="exec")!.postStage!.closed,stages.find(stage=>stage.stage==="live")!.closed)
 })
 
 test("terminal holdout reports only the settled positions that fed a child", async () => {
@@ -580,14 +596,14 @@ test("terminal holdout reports only the settled positions that fed a child", asy
   assert.ok(byStage.real.postStage!.closed>0)
   assert.ok(byStage.exec.postStage!.closed>0)
   assert.ok(byStage.exec.postStage!.closed<byStage.exec.closed)
-  assert.equal(byStage.exec.postStage!.closed,byStage.executed.closed)
+  assert.equal(byStage.exec.postStage!.closed,byStage.live.closed)
   assert.equal(byStage.exec.postStage!.profitFactor,byStage.live.profitFactor)
   assert.equal(byStage.live.postStage,undefined)
   const [trend] = byStage.executed.indications!
   assert.equal(trend.source,"Trend")
   assert.equal(trend.execCloses,byStage.exec.closed)
   assert.equal(trend.closed,byStage.executed.closed)
-  assert.equal(trend.profitFactor,byStage.live.profitFactor)
+  assert.equal(trend.profitFactor,byStage.executed.profitFactor)
 })
 
 test("Exec eligibility verifies the complete opening receipt restored with the matching Exec position", () => {
@@ -672,8 +688,8 @@ test("each enabled coordination and chosen Short size forms a separately qualifi
     coordinations:{...defaults,axis:{...defaults.axis,previous:4,last:1,reference:"same-stage"},relate:{...defaults.relate!,enabled:true}}})
   const routes = new Set<string>()
   engine.observeStageCloses(trade=>{
-    if (!trade.executed || routes.has(trade.laneId)) return
-    const proofs = [...trade.admission!,trade.executionProof!]
+    if (trade.stage!=="live" || routes.has(trade.laneId)) return
+    const proofs = trade.admission!
     assert.deepEqual(proofs.map(proof=>proof.stage),["base","main","real","exec"])
     assert.ok(proofs.every(proof=>proof.qualified&&proof.checkedAt===trade.openedAt&&proof.count===proof.required&&proof.profitFactor!>=proof.minPF))
     routes.add(trade.laneId)

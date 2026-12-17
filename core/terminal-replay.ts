@@ -128,7 +128,9 @@ export async function runExecProgressionReplay(symbol: string, candles: MarketCa
   engine.observeStageCloses(trade=>{
     if (trade.openedAt < holdout) return
     record(books[trade.stage],trade)
-    if (trade.executed) record(books.executed,trade)
+    // The Exec and Live books mirror one funded position. Count its realized
+    // outcome once, from the Live continuation record.
+    if (trade.stage === "live" && trade.executed) record(books.executed,trade)
     if (trade.stage === "exec") {
       const book = sourceBook(trade.configId)!
       book.execCloses++

@@ -220,7 +220,12 @@ function verifyProof(proof: GateProof, owner: any, ancestorIndex: number, lanes:
   if (proofStage === "exec" && endCount > 0) {
     const endProof = proof.endGate
     const endPolicy: Policy = { long: 0, short: endCount, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive", lastRequiresPF: true }
-    const endTape=ownTape(sampleLane,proof.checkedAt,endCount+historySize(owner.config))
+    const endScope=endProof?.windowScope??"context"
+    const expectedEndScope=(engine as any).stageScope(owner.config)
+    if(endProof?.windowScope!==undefined&&endScope!==expectedEndScope)fail("proofNumbers.exec.endGateScope",`${proof.laneId}: proof ${endScope} expected ${expectedEndScope}`)
+    const endLimit=endCount+historySize(owner.config)
+    const exactEnd=ownTape(sampleLane,proof.checkedAt,endLimit),pooledEnd=configTape(engine,sampleLane,proof.checkedAt,endLimit,lanes)
+    const endTape=endScope==="config"?pooledEnd:exactEnd
     const endEv = autoEvidence(owner.config.autoPfPolicy, endTape.samples, endCount, endTape.timed, endTape.closed)
     const endFloor = Math.max(stageMinimumPf(owner.config, "exec", settings), settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF,
       owner.config.autoPfFloor ?? 0, autoFloor(owner.config.autoPfPolicy, endEv))
@@ -233,6 +238,18 @@ function verifyProof(proof: GateProof, owner: any, ancestorIndex: number, lanes:
       if (endProof.blockPolicyKey !== expectedKey) fail("proofNumbers.exec.endGatePolicy", `${proof.laneId}: End policy ${endProof.blockPolicyKey} mine ${expectedKey}`)
       if (!endProof.qualified || endMine.state !== "qualified") fail("proofNumbers.exec.endGateQualified", `${proof.laneId}@${proof.checkedAt}: End proof ${endProof.qualified}, mine ${endMine.state}`)
       if (!close(endProof.profitFactor ?? NaN, endMine.profitFactor)) fail("proofNumbers.exec.endGatePF", `${proof.laneId}: End PF ${endProof.profitFactor} mine ${endMine.profitFactor}`)
+      if(endScope==="both"){
+        const wideEv=autoEvidence(owner.config.autoPfPolicy,pooledEnd.samples,endCount,pooledEnd.timed,pooledEnd.closed)
+        const wideFloor=Math.max(stageMinimumPf(owner.config,"exec",settings),settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,
+          owner.config.autoPfFloor??0,autoFloor(owner.config.autoPfPolicy,wideEv))
+        const wide=evaluate(pooledEnd.samples,endPolicy,wideFloor),saved=endProof.configWindow
+        if(!saved)fail("proofNumbers.exec.endGateConfigMissing",proof.laneId)
+        else{
+          if(!saved.qualified||wide.state!=="qualified")fail("proofNumbers.exec.endGateConfigQualified",`${proof.laneId}: saved ${saved.qualified} mine ${wide.state}`)
+          if(saved.minPF!==undefined&&!close(saved.minPF,wideFloor))fail("proofNumbers.exec.endGateConfigFloor",`${proof.laneId}: saved ${saved.minPF} mine ${wideFloor}`)
+          if(!close(saved.profitFactor??NaN,wide.profitFactor))fail("proofNumbers.exec.endGateConfigPF",`${proof.laneId}: saved ${saved.profitFactor} mine ${wide.profitFactor}`)
+        }
+      }
       if (endProof.checkedAt !== proof.checkedAt) fail("proofNumbers.exec.endGateClock", `${proof.laneId}: End clock ${endProof.checkedAt} != ${proof.checkedAt}`)
     }
   } else if (proofStage === "exec" && proof.endGate) fail("proofNumbers.exec.endGateUnexpected", proof.laneId)
