@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
 import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
 import { StateStore } from "../core/store"
-import type { Candle, EngineSettings, ClosedTrade } from "../core/types"
+import type { Candle, EngineEvent, EngineSettings, ClosedTrade } from "../core/types"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
 import { BRANCH_COORDINATIONS, ParentBranches } from "../core/stage-branches"
 import { generateStrategyCatalog } from "../core/catalog"
@@ -37,10 +37,10 @@ const settings: Partial<EngineSettings> = {
 }
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
-  // All requested Short windows are selected by default: Base has 12 windows and each child stage has 3 Short variants.
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 12 * 3 * 3 * 3)
+  // Base uses six Long, six distinct Short-size/outcome policies and six Last counts; children each have three Short variants.
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 216 * 3 * 3 * 3)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
-  assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 7_680_000)
+  assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
   for (const stage of ["base", "main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["negative"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
@@ -57,11 +57,13 @@ test("Exec policies use separate chronological blocks and reject an incomplete o
   assert.equal(windowMetrics(undefined, 5, 1.1, short).qualified,false)
 })
 
-test("Base Short migrates saved windows to 6, 9, 12, 15", () => {
-  assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [6, 9])
-  assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [6, 9, 12, 15])
+test("Base accepts the added 4-step negative Short windows while retaining prior choices", () => {
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
+  assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows({}).base.short, [6, 9, 12, 15])
+  assert.deepEqual(checkExecWindows({}).base.short, [4, 6, 8, 9, 12])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 20, 30, 40, 50, 60])
+  assert.deepEqual(checkExecWindows(undefined).base.shortOutcomesByCount, {4:["negative"],8:["negative"],12:["positive","negative"]})
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -69,7 +71,7 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
   const windows = checkExecWindows(REQUESTED_EXEC_WINDOWS)
   assert.deepEqual(windows.real, windows.exec, "Exec evaluates the same window choices as Real")
   assert.deepEqual(windows.base.long, [10,20,30,40,50,60])
-  assert.deepEqual(windows.base.short, [6,9,12,15])
+  assert.deepEqual(windows.base.short, [4,6,8,9,12,15])
   assert.deepEqual(windows.base.shortOutcomesByCount, {6:["negative"],9:["positive","negative"]})
   assert.deepEqual(windows.base.last, [1,2,3,4,5])
   for (const stage of ["main","real","exec"] as const) {
@@ -77,11 +79,11 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
     assert.deepEqual(windows[stage].last, [0,1,2,3,4,5])
     assert.deepEqual(windows[stage].lastOutcomes, ["negative"])
   }
-  assert.equal(execPathCount(windows), 18_750, "empty short+last policies are omitted instead of bypassing a gate")
+  assert.equal(execPathCount(windows), 26_250, "empty short+last policies are omitted instead of bypassing a gate")
   const plan = new ParentBranches({strategyExecWindows:windows},true)
   const geometry = generateStrategyCatalog("requested",settings.catalog)[0]
   const base = plan.variants(geometry,undefined,"base")
-  assert.equal(base.length,150)
+  assert.equal(base.length,210)
   assert.ok(base.every(config=>config.branch?.windows?.base && config.branch.windows.base.long>0))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short===6).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="positive"))
@@ -295,6 +297,70 @@ test("post-stage cash PF uses funded settled P&L and preserves legacy coverage",
   assert.deepEqual(exec(TradingEngine.fromSerialized(restored.serializeState())),mixed)
 })
 
+test("compact Last-N report totals match the full per-lane view without allocating its lane rows",()=>{
+  const engine=new TradingEngine(settings)
+  engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:true})
+  const full=engine.snapshot({laneLimit:100_000,positionLimit:0})
+  const compact=engine.snapshot({laneLimit:0,positionLimit:0,includeLastNPolicies:true})
+  assert.ok(full.lanes.length>0)
+  assert.equal(compact.lanes.length,0)
+  const groupKey=(stage:string,policy:any)=>JSON.stringify([stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0])
+  const grouped=new Map<string,any>()
+  const source=(engine as any).state.lanes as Record<string,any>
+  for(const metric of full.lanes){
+    const lane=source[metric.id],policy=lane?.config.branch?.windows?.[lane.stage]
+    if(!policy)continue
+    const key=groupKey(lane.stage,policy)
+    let row=grouped.get(key)
+    if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};grouped.set(key,row)}
+    row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
+    row.qualifiedLanes+=Number(metric.qualified);row.gateSamples+=metric.count;row.gateUnknownLanes+=Number(metric.pfState==="unknown")
+    if(metric.pfState!=="unknown"){row.gateProfit+=metric.profit??0;row.gateLoss+=metric.loss??0}
+    const forward=lane.stage==="exec"?lane.executed:lane.postStage
+    if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+  }
+  const order=(rows:any[])=>rows.sort((a,b)=>groupKey(a.stage,a).localeCompare(groupKey(b.stage,b)))
+  const groupedOrder=order([...grouped.values()])
+  const compactOrder=order(compact.lastNPolicies!)
+  assert.equal(compactOrder.length,groupedOrder.length)
+  for(const [index,expected] of groupedOrder.entries()){
+    const actual=compactOrder[index]
+    for(const key of ["lanes","closed","wins","profit","loss","netPnl","qualifiedLanes","postClosed","postProfit","postLoss","postNetPnl"]){
+      assert.equal(actual[key],expected[key],`${key} for ${groupKey(expected.stage,expected)}`)
+    }
+    const valid=full.lanes.filter(metric=>{
+      const lane=source[metric.id]
+      return metric.validated&&lane?.stage===expected.stage&&groupKey(lane.stage,lane.config.branch!.windows![lane.stage])===groupKey(expected.stage,expected)
+    })
+    const validProfit=valid.reduce((sum,metric)=>sum+(metric.profit??0),0)
+    const validLoss=valid.reduce((sum,metric)=>sum+(metric.loss??0),0)
+    const validSamples=valid.reduce((sum,metric)=>sum+(metric.pfSampleCount??metric.count),0)
+    const validPf=describeProfitFactor(validProfit,validLoss,validSamples)
+    assert.equal(actual.validSets,valid.length)
+    assert.equal(actual.gateSamples,validSamples)
+    assert.equal(actual.meetsMinPF,valid.length?true:null)
+    assert.ok(Math.abs((actual.gateProfitFactor??0)-(validPf.pfState==="finite"?validPf.profitFactor:0))<1e-10)
+    if(valid.length){
+      assert.equal(actual.minPF,Math.min(...valid.map(metric=>metric.minPF)))
+      assert.equal(actual.maxPF,Math.max(...valid.map(metric=>metric.minPF)))
+      assert.equal(actual.minSetPF,Math.min(...valid.map(metric=>metric.profitFactor!)))
+      assert.equal(actual.maxSetPF,Math.max(...valid.map(metric=>metric.profitFactor!)))
+      assert.ok(valid.every(metric=>metric.profitFactor!>=metric.minPF))
+    }
+  }
+})
+
+test("event observer streams events without retaining the event array",()=>{
+  const buffered=new TradingEngine(settings),streamed=new TradingEngine(settings)
+  const expected=buffered.processCandles(symbol,bars,{allowExecution:true})
+  const observed:EngineEvent[]=[]
+  const returned=streamed.processCandles(symbol,bars,{allowExecution:true,eventLimit:0,eventObserver:event=>observed.push(event)})
+  assert.deepEqual(returned,[])
+  assert.deepEqual(observed,expected)
+  const withoutStart=(candidate:TradingEngine)=>{const state=candidate.exportState();delete (state as any).startedAt;return state}
+  assert.deepEqual(withoutStart(streamed),withoutStart(buffered))
+})
+
 test("dashboard reuses stage totals for marks and refreshes them on settlement and settings changes", (t) => {
   const engine=new TradingEngine(settings)
   let end=130
@@ -480,8 +546,7 @@ test("both negative outcomes reach Exec through owned positions and complete gat
     assert.equal(new Set(gates.map(gate=>gate.laneId)).size,4)
     for (const gate of gates) {
       const [,long,short,last,shortOutcome,lastOutcome] = JSON.parse(gate.blockPolicyKey!)
-      const expectedShort = gate.stage === "base" ? 6 : 4
-      assert.deepEqual([long,short,last,gate.required,gate.count],[10,expectedShort,1,11+expectedShort,11+expectedShort])
+      assert.deepEqual([long,short,last,gate.required,gate.count],[10,4,1,15,15])
       assert.equal(gate.checkedAt,trade.openedAt)
       assert.ok(gate.qualified&&gate.profitFactor!>=gate.minPF)
       const pairs = support.get(gate.stage) ?? new Set<string>()

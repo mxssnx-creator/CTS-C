@@ -94,7 +94,7 @@ export interface StepVerdict {
 }
 export interface EntryFill { price: number; quantity: number; timestamp: number; kind: "entry" | "block" | "dca" }
 export interface EndGateProof {count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
-export interface GateProof {stage:Stage;laneId:string;count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;profitFactor:number|null;qualified:boolean;minPF?:number;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof}
+export interface GateProof {stage:Stage;laneId:string;count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof}
 interface SettledCohort {
   closed:number;profit:number;loss:number;netPnl:number
   /** Optional because earlier checkpoints only kept net cash, not gross cash gains and losses. */
@@ -202,13 +202,23 @@ export interface EngineState {
 export interface StageMetrics { stage: Stage; lanes: number; open: number; closed: number; enoughSamples: number; enoughSamplesPct: number; qualified: number; profitFactor: number; pfState: ProfitFactorState; netPnl: number; wins:number; fees:number|null; longOpen:number; shortOpen:number; currentLanes:number; currentEnoughSamples:number; currentQualified:number; admissionReady:number; blockedByParent:number; currentProfitFactor:number|null; currentPfState:ProfitFactorState
   baseCandidates?:{observed:number;enoughSamples:number}
   autoPf?:{historySets:number;fallbackSets:number;minThreshold:number;maxThreshold:number}
-  validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number}
+  validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null;configWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null}}
   admittedForward?:{closes:number;profitFactor:number;pfState:ProfitFactorState;netPnl:number;unprovenCloses:number}
   postStage?: ForwardMetrics
   executed?: ForwardMetrics
   execProfiles?: Partial<Record<ExecProfile["id"],ForwardMetrics>>
 }
 export interface LaneGuardStatus { engaged: boolean; blockedSpawns: number; heapMB: number; limitMB: number; engagedAt: number | null }
+export interface LastNPolicyMetrics {
+  stage: EvaluationStage; long: number; short: number; minimal: number
+  shortPolarity: "positive" | "negative"; minimalPolarity: "positive" | "negative"; shortMinWins?: number
+  lanes: number; closed: number; wins: number; profit: number; loss: number; netPnl: number
+  qualifiedLanes: number; validSets: number; gateSamples: number; gateProfit: number; gateLoss: number; gateUnknownLanes: number
+  minPF: number | null; maxPF: number | null; minSetPF: number | null; maxSetPF: number | null; meetsMinPF: boolean | null
+  configGateSamples: number; configGateProfit: number; configGateLoss: number; configGateUnknownLanes: number
+  configMinPF: number | null; configMaxPF: number | null; configMinSetPF: number | null; configMaxSetPF: number | null; configMeetsMinPF: boolean | null
+  postClosed: number; postProfit: number; postLoss: number; postNetPnl: number
+}
 export interface EngineSnapshot {
   settings: EngineSettings; catalogCount: number; symbolCount: number; processedCandles: number; updatedAt: number
   equity: number; peakEquity: number; maxDrawdownPct: number; stages: StageMetrics[]
@@ -217,5 +227,7 @@ export interface EngineSnapshot {
   liveTrades: ClosedTrade[]
   /** Present when the memory guard is armed: whether new child lanes are currently refused because the heap is nearly full. */
   laneGuard?: LaneGuardStatus
-  lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
+  /** Compact per-window totals, available to simulation/report callers without materializing every lane view. */
+  lastNPolicies?: LastNPolicyMetrics[]
+  lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; pfSampleCount?:number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
 }

@@ -10,11 +10,12 @@ import type { Candle } from "../core/types"
 test("the stage-policy table includes the configured Short windows for every downstream stage", () => {
   const windows = checkExecWindows(SPEC_EXEC_WINDOWS)
   assert.deepEqual(windows.base.long, [10, 20, 30, 40, 50, 60])
-  assert.deepEqual(windows.base.short, [6, 9, 12])
+  assert.deepEqual(windows.base.short, [4, 6, 8, 9, 12])
+  assert.deepEqual(windows.base.shortOutcomesByCount, {4:["negative"],8:["negative"],12:["positive","negative"]})
   assert.deepEqual(windows.base.last, [0, 1, 2, 3, 4, 5])
   for (const stage of ["main", "real", "exec"] as const) assert.deepEqual([windows[stage].long, windows[stage].short, windows[stage].last], [["none"], [5, 10, 20], [1]])
-  assert.equal(6 * 3 * 6, 108)
-  assert.equal(execPathCount(windows), 108 * 3 * 3 * 3)
+  assert.equal(6 * 6 * 6, 216)
+  assert.equal(execPathCount(windows), 216 * 3 * 3 * 3)
 })
 
 test("the Exec short block of 10 also needs two wins, and a block without the rule is unchanged", () => {
@@ -35,7 +36,10 @@ test("only the Exec stage gets the two-win rule, in the id, the policy and a res
   const plan = new ParentBranches(settings.catalog, true)
   const [geometry] = generateStrategyCatalog("x", settings.catalog)
   const base = plan.variants(geometry, undefined, "base")
-  assert.equal(base.length, 108)
+  assert.equal(base.length, 216)
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===4||config.branch!.windows!.base!.short===8).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===12).some(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
+  assert.ok(base.filter(config=>config.branch!.windows!.base!.short===12).some(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
   const real = plan.variants(plan.variants(plan.variants(base[0], "normal", "main")[0], "normal", "real")[0], "normal", "exec")
   assert.equal(real.length, 3)
   assert.ok(real.filter(config=>config.branch!.windows!.exec!.short===10).every(config => config.branch!.windows!.exec!.shortMinWins === 2 && config.id.includes("-w2")))

@@ -10,8 +10,8 @@ export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
-const BASE_SHORT_COUNTS = [6, 9, 12, 15] as const
-const BASE_SHORT_MIGRATION: Record<number, number> = { 4: 6, 8: 9, 12: 12, 16: 15 }
+const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 15] as const
+const BASE_SHORT_MIGRATION: Record<number, number> = { 16: 15 }
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
 export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
 const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
@@ -32,19 +32,24 @@ export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
  * A saved configuration that names no outcome keeps the meaning it was written with (positive, `execLastOutcomes`), so lane ids and
  * restored checkpoints do not change under it.
  *
- * The grid is small on purpose. Every admitted parent spawns a lane per window variant and coordination at the next stage, and a lane is
- * about 3.7 KB, so the variants multiply from stage to stage. With the all-counts grid (`EXHAUSTIVE_EXEC_WINDOWS`: 100 Base windows and 40
- * per later stage, 6.4 million paths) the default catalog exhausted a 3 GB heap on 8 symbols (24 h prehistory, 24 h trading). On 2 symbols
- * and 12 hours, before Real and Exec had started, it already made 7 times the events at 137 candles per second and 617 MB of heap, against
- * 355 candles per second and 182 MB for this grid (12 Base windows and 6 per later stage, 2,592 paths). The Base counts are cheap (the
- * probe lane is shared), the later stages are not (`docs/step-geometry.md`, "Window grid and memory").
+ * Historical compact-grid benchmarks below describe the earlier 12-Base-window configuration. This default is intentionally broader to
+ * include every requested Long 10–60 and signed Short 4/8/12 policy. Base observation lanes remain shared; admitted child lanes are
+ * materialized lazily and use their own retained evidence. The engine's memory telemetry must be checked on the current grid before a
+ * large multi-symbol replay; historical compact-grid throughput is not a forecast for this configuration.
  */
-/** Base uses Long 10-60, Short 6/9/12, and negative Last 0-5. Main, Real, and Exec each test Short 5/10/20 plus negative Last 1. */
+/** Base keeps positive Short 6/9/12 and adds independent negative Short 4/8/12 Sets. */
 const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
 const specLast = { last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const specChild = { last: [1], lastOutcomes: NEGATIVE_EXEC_OUTCOME, short: [5, 10, 20], long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+const DEFAULT_BASE_SHORTS = [4, 6, 8, 9, 12] as const
+const DEFAULT_BASE_SHORT_OUTCOMES: Partial<Record<number, readonly Polarity[]>> = {
+  4: NEGATIVE_EXEC_OUTCOME,
+  8: NEGATIVE_EXEC_OUTCOME,
+  12: EXEC_OUTCOMES,
+}
+const defaultBase = { ...specLast, long: SPEC_LONG, short: DEFAULT_BASE_SHORTS, shortOutcomesByCount: DEFAULT_BASE_SHORT_OUTCOMES }
 export const SPEC_EXEC_WINDOWS: ExecWindows = {
-  base: { ...specLast, long: SPEC_LONG, short: [6, 9, 12] }, main: specChild, real: specChild,
+  base: defaultBase, main: specChild, real: specChild,
   exec: { ...specChild },
 }
 /** Minimum winning closes for the separate Exec Short-10 qualification policy when selected. */
@@ -52,14 +57,9 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
-const compactBase = { short: [6, 9] as const, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const leanChild = { short: [5, 10, 20] as readonly number[], last: [1] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
-/**
- * 324 paths: 12 Base windows (long 10 and 30, short 6 and 9, last 1-3) and Short 5, 10 and 20 with Last 1 at each later stage. On 30 symbols
- * (72 h prehistory, 72 h trading) the earlier 2,592-path grid engaged the memory guard (7.7 GB peak heap, 67 candles per second, 540,000
- * refused lanes) while this grid never did (3.9 GB, 110 candles per second) and the stage PFs were the same (`docs/step-geometry.md`).
- */
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactBase, long: COMPACT_LONG_COUNTS }, main: leanChild, real: leanChild, exec: leanChild }
+/** Base: six Long widths × six signed Short policies × six negative Last windows. Children keep their independent Short 5/10/20 × Last-1 grid. */
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: defaultBase, main: leanChild, real: leanChild, exec: leanChild }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
@@ -92,6 +92,7 @@ export function stageShortCounts(stage: EvaluationStage): readonly number[] {
 }
 
 export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindows {
+  if (raw === undefined || raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 0) return structuredClone(DEFAULT_EXEC_WINDOWS)
   function record(value: unknown): Record<string, unknown> {
     if (value === undefined) return {}
     if (!value || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error("Exec windows must be a stage map")
@@ -113,7 +114,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
     const rawShort = stage === "base" && Array.isArray(fields.short)
       ? [...new Set(fields.short.map(value => BASE_SHORT_MIGRATION[Number(value)] ?? value))]
       : fields.short
-    const short = rawShort === undefined ? stage === "base" ? BASE_SHORT_COUNTS : DEFAULT_SHORT_COUNTS : choices(rawShort, stageShortCounts(stage))
+    const defaults = DEFAULT_EXEC_WINDOWS[stage]
+    const short = rawShort === undefined ? defaults.short : choices(rawShort, stageShortCounts(stage))
     const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
     let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
     if (fields.shortOutcomesByCount !== undefined) {
@@ -125,14 +127,17 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         if (!Number.isSafeInteger(count) || count === 0 || !short.includes(count)) throw new Error("Short outcomes must name an enabled nonzero short window")
         ;(shortOutcomesByCount as Record<number, readonly Polarity[]>)[count] = choices(outcomes, EXEC_OUTCOMES)
       }
+    } else if (fields.short===undefined&&fields.shortOutcomes===undefined&&defaults.shortOutcomesByCount) {
+      shortOutcomesByCount=Object.fromEntries(Object.entries(defaults.shortOutcomesByCount).filter(([count])=>short.includes(Number(count))))
     }
+    const shortOutcomes=fields.shortOutcomes!==undefined?choices(fields.shortOutcomes,EXEC_OUTCOMES):fields.short!==undefined?undefined:defaults.shortOutcomes
     const windows: ShortLast = { short,last,
-      ...(fields.shortOutcomes!==undefined&&{shortOutcomes:choices(fields.shortOutcomes,EXEC_OUTCOMES)}),
+      ...(shortOutcomes&&{shortOutcomes}),
       ...(shortOutcomesByCount&&{shortOutcomesByCount}),
-      ...(fields.lastOutcomes!==undefined&&{lastOutcomes:choices(fields.lastOutcomes,EXEC_OUTCOMES)}),
+      lastOutcomes:fields.lastOutcomes!==undefined?choices(fields.lastOutcomes,EXEC_OUTCOMES):POSITIVE_EXEC_OUTCOME,
     }
-    if (stage === "base") result.base = { ...windows, long: choices(fields.long, EXEC_LONG_COUNTS) }
-    else result[stage] = { ...windows, long: choices(fields.long, EXEC_LONG_MODES) }
+    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_COUNTS) }
+    else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
     const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
     if (baseLong + short.at(-1)! + Math.max(...last) > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)
   }

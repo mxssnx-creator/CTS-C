@@ -62,11 +62,14 @@ export class ParentBranches {
   }
 
   baseSampleCounts(config: StrategyConfig): readonly number[] {
-    return (config.execProfile && this.profileWindows ? profiles.get(config.execProfile)!.base : this.commonBase).required
+    // Every profile uses the same configured Base qualification grid. A profile
+    // may keep its researched Main/Real/Exec child plan, but that must not
+    // silently narrow the Base evidence or skip the user's signed windows.
+    return this.commonBase.required
   }
 
   baseWindows(config: StrategyConfig): readonly BaseWindow[] {
-    return (config.execProfile && this.profileWindows ? profiles.get(config.execProfile)!.base : this.commonBase).variants
+    return this.commonBase.variants
   }
 
   private windowPlan(config: StrategyConfig) {
@@ -169,7 +172,7 @@ export class ParentBranches {
           (before ? !this.choices(this.evaluationStages[index - 1] as ChildStage,before.coordination,geometry).includes(previous.coordination)
             : !this.baseChoices(geometry).includes(previous.coordination)))) return
       if (plan) {
-        const policy = branch.windows?.[stage], windows = plan[stage]
+        const policy = branch.windows?.[stage], windows = stage === "base" ? this.windows!.base : plan[stage]
         if (!policy || !blockRequired(policy) || policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined) || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
             !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) || !execLastOutcomes(windows).includes(policy.minimalPolarity)) return
         const allowedLong = stage === "base" ? plan.base.long.includes(policy.long)

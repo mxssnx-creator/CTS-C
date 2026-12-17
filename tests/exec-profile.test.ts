@@ -63,8 +63,11 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     assert.deepEqual(geometries.map(config=>[config.type,config.position_cost_step,config.tpStep,config.slStep]),[["Trend_Efficiency",10,8,6]],"the research Minimal TP 8 / SL 0.8 x TP as static steps")
     const plan=new ParentBranches(settings.catalog,true)
     const roots=plan.variants(geometries[0],undefined,"base")
-    assert.equal(roots.length,8)
-    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([10,20]))
+    assert.equal(roots.length,216,"every profile inherits the complete Base Long and signed Short × Last grid")
+    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([10,20,30,40,50,60]))
+    assert.ok(roots.some(config=>config.branch!.windows!.base!.short===4&&config.branch!.windows!.base!.shortPolarity==="negative"))
+    assert.ok(roots.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="negative"))
+    assert.ok(roots.some(config=>config.branch!.windows!.base!.short===12&&config.branch!.windows!.base!.shortPolarity==="negative"))
     const negative=roots.find(config=>config.branch!.windows!.base!.shortPolarity==="negative")!
     const main=plan.variants(negative,"dca","main"),real=plan.variants(main[0],"dca","real")
     const exec=plan.variants(real[0],"dca","exec")
@@ -80,14 +83,14 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
   } finally {restored?.shutdown();runtime.shutdown();store.close()}
 })
 
-test("an explicit non-default Last-N grid applies to profile strategies, while untouched defaults retain researched profile windows",()=>{
+test("the shared Base grid applies to profile strategies while researched child windows remain intact",()=>{
   const profileSettings={...configured,catalog:{...configured.catalog,strategyTrendDcaEnabled:true,strategyExecWindows:DEFAULT_EXEC_WINDOWS}}
   const geometry=generateEngineCatalog(profileSettings).find(config=>config.execProfile===trend.id)!
   const defaultPlan=new ParentBranches({strategyExecWindows:DEFAULT_EXEC_WINDOWS},true)
-  assert.equal(defaultPlan.baseWindows(geometry).length,2,"the product default keeps the profile's researched reference plan")
+  assert.equal(defaultPlan.baseWindows(geometry).length,216,"the default Base range is shared by ordinary and profile configurations")
   const plan=new ParentBranches({strategyExecWindows:REQUESTED_EXEC_WINDOWS},true)
   const base=plan.variants(geometry,undefined,"base")
-  assert.equal(base.length,150,"the explicit Base grid reaches every profile strategy")
+  assert.equal(base.length,210,"the explicit expanded Base grid reaches every profile strategy")
   const main=plan.variants(base[0],"dca","main")
   const real=plan.variants(main[0],"dca","real")
   const exec=plan.variants(real[0],"dca","exec")
