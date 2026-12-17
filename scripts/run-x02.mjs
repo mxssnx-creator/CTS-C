@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url'
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
 import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn } from './launcher-flags.mjs'
 
-export const STARTUP_REQUEST_TIMEOUT = 120_000
+/** 120 s; a large checkpoint restores slower (1.8 GB took 231 s), so `CTS_STARTUP_TIMEOUT_MS` may raise it, never lower it. */
+export const STARTUP_REQUEST_TIMEOUT = Math.max(120_000, Math.min(1_800_000, Number(process.env.CTS_STARTUP_TIMEOUT_MS) || 0))
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
 export class RunnerRequestError extends Error {
   constructor(context, status, code) {
@@ -65,7 +66,7 @@ export async function waitForReady({ request, canContinue, sleep, now = Date.now
   const deadline = now() + STARTUP_REQUEST_TIMEOUT
   while (canContinue()) {
     const remaining = deadline - now()
-    if (remaining <= 0) throw new Error('GET /api/health: server did not become ready within 120 seconds')
+    if (remaining <= 0) throw new Error(`GET /api/health: server did not become ready within ${STARTUP_REQUEST_TIMEOUT / 1000} seconds`)
     try {
       const health = await request('/api/health', undefined, { timeoutMs: remaining })
       if (health.result.ready === true && health.result.application === 'CTS-C') return

@@ -51,6 +51,10 @@ export type Contract = {
   minNotional: number
   maxLongLeverage: number
   maxShortLeverage: number
+  /** Epoch ms the contract started trading, when the venue reports it. */
+  launchTime?: number
+  /** False when the venue lists the contract but does not accept API orders for it. */
+  apiOpen?: boolean
   status: string
 }
 export type Quote = { symbol: string; price: number; timestamp: number }
@@ -323,7 +327,9 @@ export class BingxClient {
       const value = object(raw)
       return { symbol: text(value.symbol), quantityPrecision: number(value.quantityPrecision), pricePrecision: number(value.pricePrecision),
         minQuantity: number(value.tradeMinQuantity ?? value.minQty), minNotional: number(value.tradeMinUSDT ?? value.minNotional),
-        maxLongLeverage: number(value.maxLongLeverage), maxShortLeverage: number(value.maxShortLeverage), status: text(value.status) }
+        maxLongLeverage: number(value.maxLongLeverage), maxShortLeverage: number(value.maxShortLeverage), status: text(value.status),
+        ...(Number.isFinite(Number(value.launchTime)) && Number(value.launchTime) > 0 ? { launchTime: Number(value.launchTime) } : {}),
+        ...(value.apiStateOpen === undefined ? {} : { apiOpen: String(value.apiStateOpen) !== 'false' }) }
     }).filter((contract) => /^[A-Z0-9]+-USDT$/.test(contract.symbol))
   }
 
