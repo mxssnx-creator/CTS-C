@@ -19,7 +19,7 @@ import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
-import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
+import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -53,8 +53,8 @@ const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].so
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
 const baseId = (id: string) => id.split('.')[0]
-const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string}) =>
-  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}`
+const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number}) =>
+  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}`
 const measuredPf = (row?: ReturnType<typeof describeProfitFactor> | null) =>
   row?.pfState === 'finite' ? row.profitFactor : null
 function configuredWindowRows(windows: ExecWindows) {
@@ -65,7 +65,8 @@ function configuredWindowRows(windows: ExecWindows) {
       const long = typeof longChoice === 'number' ? longChoice : longChoice === 'none' ? 0 : 'inherit'
       if (long !== 'inherit' && long + short + minimal === 0) continue
       for (const shortPolarity of execShortOutcomesForCount(w,short)) for (const minimalPolarity of execLastOutcomes(w)) {
-        const policy={long,short,minimal,shortPolarity,minimalPolarity}
+        const shortMinWins=stage==='exec'&&short===10?EXEC_SHORT_MIN_WINS:undefined
+        const policy={long,short,minimal,shortPolarity,minimalPolarity,...(shortMinWins?{shortMinWins}:{})}
         const key=windowKey(stage,policy as any)
         rows.set(key,{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0})
       }
@@ -75,20 +76,11 @@ function configuredWindowRows(windows: ExecWindows) {
 }
 function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<TradingEngine['snapshot']>) {
   const rows=configuredWindowRows(engine.settings.catalog.strategyExecWindows as ExecWindows)
-  const byId=new Map(snapshot.lanes.map(lane=>[lane.id,lane]))
-  for (const lane of Object.values((engine as any).state.lanes) as any[]) {
-    if (!['base','main','real','exec'].includes(lane.stage)) continue
-    const policy=lane.config?.branch?.windows?.[lane.stage]
-    if (!policy) continue
-    const key=windowKey(lane.stage,policy)
+  for (const totals of snapshot.lastNPolicies??[]) {
+    const key=windowKey(totals.stage,totals)
     let row=rows.get(key)
-    if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,configured:false,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};rows.set(key,row)}
-    row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
-    const summary=byId.get(lane.id)
-    row.qualifiedLanes+=Number(Boolean(summary?.qualified))
-    if(summary){row.gateSamples+=summary.count;row.gateProfit+=summary.profit??0;row.gateLoss+=summary.loss??0;row.gateUnknownLanes+=Number(summary.pfState==='unknown')}
-    const forward=lane.stage==='exec'?lane.executed:lane.postStage
-    if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+    if(!row){row={...totals,configured:false};rows.set(key,row)}
+    Object.assign(row,totals)
   }
   return [...rows.values()].map(row => {
     const all = describeProfitFactor(row.profit, row.loss, row.closed)
@@ -110,6 +102,7 @@ function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<Trad
 function allAvailableStageMetrics(stages: ReturnType<TradingEngine['snapshot']>['stages']) {
   return stages.filter(row=>['base','main','real','exec'].includes(row.stage)).map(row=>({
     stage:row.stage,closed:row.closed,profitFactor:measuredPf(row),pfState:row.pfState,netPnl:row.netPnl,
+    validatedWindow:row.validatedWindow,
     postClosed:row.postStage?.closed??null,postProfitFactor:measuredPf(row.postStage),postPfState:row.postStage?.pfState??'empty',
     executedClosed:row.executed?.closed??null,executedProfitFactor:measuredPf(row.executed),executedPfState:row.executed?.pfState??'empty',
   }))
@@ -167,7 +160,7 @@ async function main() {
         stageGateMode:effective.stageGateMode,stageWindowScope:effective.stageWindowScope,microStageWindowScope:effective.microStageWindowScope,
         stageLastN:effective.stageLastN,stageMinPF:effective.stageMinPF,execMinPF:effective.execMinPF??DEFAULT_EXEC_MIN_PF,
         execEndWindow:effective.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:effective.execEndMinPF??effective.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:effective.rangeMinPF??{},
-        tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??3,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthPct:catalog.stageMinPfGrowthPct??20,
+        tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??2,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthFactor:catalog.stageMinPfGrowthFactor??1,
         strategyExecWindows:catalog.strategyExecWindows,strategyStageCoordinations:catalog.strategyStageCoordinations,
         volumeFactor:effective.volumeFactor,volumeRatios:effective.volumeRatios,coordinations:effective.coordinations,
         strategy:{geometry:catalog.strategyGeometry,ranges:values("range"),indicationTypes:values("type"),indicationSources:values("indicationSourceId"),
@@ -186,9 +179,7 @@ async function main() {
     for (let at = 0; at < simBars; at += chunk) for (const s of symbols) {
       const slice = feeds.get(s)!.slice(simStart + at, simStart + Math.min(simBars, at + chunk))
       const c0 = performance.now()
-      const events = engine.processCandles(s, slice, {allowExecution: true})
-      chunkMs.push(performance.now() - c0)
-      for (const e of events as EngineEvent[]) {
+      engine.processCandles(s, slice, {allowExecution: true,eventLimit:0,eventObserver:(e) => {
         counters.events++
         if (e.type === 'opened') { counters.opened++; bucket(all.stage, e.stage).entries++ }
         else if (e.type === 'added') { counters.added++; bucket(all.stage, e.stage).adds++ }
@@ -246,14 +237,17 @@ async function main() {
             check('every admission proof was qualified', (t.admission ?? []).every(p => p.qualified), () => `${t.id} ${t.stage}`)
           }
         }
-      }
+      }})
+      chunkMs.push(performance.now() - c0)
       totalSimCandles += slice.length
       peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed); peakRss = Math.max(peakRss, process.memoryUsage().rss)
     }
     const winSimMs = performance.now() - t0; simMs += winSimMs
     const guard = engine.laneGuardStatus()
     if (guard && guard.blockedSpawns > 0) console.log(`WARNING window ${windows - 1 - w}: the memory guard refused ${guard.blockedSpawns} new lanes (heap ${guard.heapMB} of ${guard.limitMB} MB); this window's results are degraded`)
-    const after = engine.snapshot({laneLimit: 200000, positionLimit: 0})
+    // The full per-lane UI view is expensive at this grid size. Reports need only
+    // the compact per-policy totals, which snapshot computes in its existing pass.
+    const after = engine.snapshot({laneLimit: 0, positionLimit: 0, includeLastNPolicies:true})
     // The engine's own counters must agree with the event stream for stages that emit every close.
     for (const st of after.stages) {
       const b = before.stages.find(x => x.stage === st.stage)!

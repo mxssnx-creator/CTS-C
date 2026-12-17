@@ -2,8 +2,8 @@ import type { EvaluationStage } from "./last-n-grid"
 import type { EngineSettings, StrategyConfig } from "./types"
 
 const DEFAULT_STEP_UNIT_PCT = 0.1
-const DEFAULT_STEP_MULTIPLIER = 3
-const DEFAULT_STAGE_GROWTH_PCT = 20
+const DEFAULT_STEP_MULTIPLIER = 2
+const DEFAULT_STAGE_GROWTH_FACTOR = 1
 
 /** Resolve the progressive floor for one exact configuration and stage. */
 export function progressiveStagePfFloors(
@@ -12,19 +12,25 @@ export function progressiveStagePfFloors(
 ): Record<EvaluationStage, number> {
   const catalog = settings.catalog
   const multiplier = Number(catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER)
-  const growthPct = Number(catalog.stageMinPfGrowthPct ?? DEFAULT_STAGE_GROWTH_PCT)
+  // `stageMinPfGrowthFactor` is the user-facing 1–10 slider: each whole
+  // factor is ten percent of the prior PF excess above neutral. Keep older
+  // saved presets (which stored a percentage such as 20) readable.
+  const legacyGrowthPct = Number(catalog.stageMinPfGrowthPct)
+  const growthFactor = Number(catalog.stageMinPfGrowthFactor ??
+    (Number.isFinite(legacyGrowthPct) ? legacyGrowthPct / 10 : DEFAULT_STAGE_GROWTH_FACTOR))
+  const growthRate = growthFactor / 10
   const staticStepGeometry = (config?.catalogVersion ?? 0) >= 5 || config?.stepUnitPct !== undefined
   const stepUnitPct = Number(config?.stepUnitPct ?? catalog.stepUnitPct ?? DEFAULT_STEP_UNIT_PCT)
   const tpStepPct = staticStepGeometry
     ? Number(config?.tpStep ?? 0) * Math.max(0, stepUnitPct)
     : Number(config?.takeprofit ?? 0) * 100
-  // The slider stores tenths: 3 means a 30% PF increase for each percentage point of TP distance.
+  // The slider stores 10% units: factor 2 means a 20% PF increase per percentage point of TP distance.
   const byTpStep = 1 + Math.max(0, tpStepPct) * multiplier / 10
   const rangeFloor = config?.range ? Number(settings.rangeMinPF?.[config.range] ?? 1) : 1
   const floor = (configured: number, previous: number) => Math.max(
     Number(configured),
     rangeFloor,
-    previous + Math.max(0, previous - 1) * growthPct / 100,
+    previous + Math.max(0, previous - 1) * growthRate,
   )
 
   const base = Math.max(Number(settings.stageMinPF.base), rangeFloor, byTpStep)

@@ -44,7 +44,7 @@ export const DEFAULTS: Record<string, unknown> = {
   stageBlocks: {}, strategyLastNGrid: {}, strategyExecWindows: DEFAULT_EXEC_WINDOWS, strategyStageCoordinations: {},
   liveEntryMode: "independent",
   baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndMinPF: DEFAULT_EXEC_MIN_PF,
-  tpStepMinPfMultiplier: 3, stageMinPfGrowthPct: 20,
+  tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1,
   /** Minimum PF per range; a listed range can only raise the TP-step and progressive stage floors. */
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
@@ -97,7 +97,7 @@ export const EXEC_END_FIELDS = [
   { key: "execEndMinPF", label: "Exec End minimum PF floor", min: 1, max: 999, step: 0.01 },
 ]
 export const PF_POLICY_FIELDS = [
-  { key: "stageMinPfGrowthPct", label: "Minimum PF increase at each stage (%)", min: 0, max: 100, step: 1 },
+  { key: "stageMinPfGrowthFactor", label: "Stage PF growth factor (×10%; 1 = 10%)", min: 1, max: 10, step: 0.5 },
 ]
 export const COST_FIELDS = [
   { key: "makerFeePct", label: "Maker fee (%)", min: 0, max: 20, step: 0.001 },
@@ -178,7 +178,7 @@ export const FACTOR_FIELDS = [
 ]
 /** One step of every static TP, SL and trailing distance, in percent of the market price. */
 export const STEP_FIELDS = [
-  { key: "tpStepMinPfMultiplier", label: "TP-step PF slope (1–19; 3 = 30% of TP move)", min: 1, max: 19, step: 1 },
+  { key: "tpStepMinPfMultiplier", label: "TP-step PF slope (1–10; 2 = 20% of TP move)", min: 1, max: 10, step: 0.5 },
   { key: "stepUnitPct", label: "Step 1 = % of market price", min: STEP_UNIT_MIN_PCT, max: STEP_UNIT_MAX_PCT, step: 0.01 },
   { key: "strategyMaxSlTpRatio", label: "Max SL ÷ TP ratio (overall)", min: MAX_SL_TP_RATIO.min, max: MAX_SL_TP_RATIO.max, step: MAX_SL_TP_RATIO.step },
 ]
@@ -257,7 +257,17 @@ const rangeStepList = (value: unknown, key: string) => Object.fromEntries(Object
 
 export function validateConfiguration(input: unknown, { partial = false, formNumbers = false } = {}): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) throw new Error("Configuration must be a plain JSON object containing editable settings.")
-  const values = input as Record<string, unknown>
+  const values = { ...(input as Record<string, unknown>) }
+  // Old presets stored stage growth as a percentage (for example 20). The
+  // current slider stores a 1–10 factor where each unit means ten percent.
+  if (Object.hasOwn(values, "stageMinPfGrowthPct")) {
+    if (!Object.hasOwn(values, "stageMinPfGrowthFactor")) {
+      const legacy = Number(values.stageMinPfGrowthPct)
+      if (!Number.isFinite(legacy)) throw new Error("Invalid legacy stage PF growth percentage.")
+      values.stageMinPfGrowthFactor = Math.max(1, Math.min(10, legacy / 10))
+    }
+    delete values.stageMinPfGrowthPct
+  }
   const keys = Object.keys(values)
   if (!keys.length) throw new Error("Configuration does not contain any settings.")
   if (keys.some(key => !Object.prototype.hasOwnProperty.call(DEFAULTS, key))) throw new Error("Configuration contains unsupported fields. Only editable strategy settings are allowed; credentials and authentication fields cannot be imported.")
@@ -304,7 +314,9 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = value
     } else if (field) {
       const number = formNumbers && typeof value === "string" && value.trim() !== "" ? Number(value) : value
-      if (typeof number !== "number" || !Number.isFinite(number) || number < field.min || number > field.max || (field.step === 1 && !Number.isInteger(number))) throw new Error(`Enter a valid ${field.label.toLowerCase()}.`)
+      const stepPosition = typeof number === "number" ? (number - field.min) / field.step : NaN
+      if (typeof number !== "number" || !Number.isFinite(number) || number < field.min || number > field.max ||
+          Math.abs(stepPosition - Math.round(stepPosition)) > 1e-8) throw new Error(`Enter a valid ${field.label.toLowerCase()}.`)
       if (key === "strategyMaxSlTpRatio") checkMaxSlTpRatio(number)
       output[key] = number
     } else {
@@ -370,6 +382,10 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
     } else if (typeof fallback === "boolean") result[key] = settings[key] === "true" || settings[key] === "1"
     else if (typeof fallback === "string") { if (ENUM_FIELDS[key]?.includes(settings[key])) result[key] = settings[key] }
     else { const number = Number(settings[key]); if (Number.isFinite(number)) result[key] = number }
+  }
+  if (settings.stageMinPfGrowthFactor === undefined && settings.stageMinPfGrowthPct !== undefined) {
+    const legacy = Number(settings.stageMinPfGrowthPct)
+    if (Number.isFinite(legacy)) result.stageMinPfGrowthFactor = Math.max(1, Math.min(10, legacy / 10))
   }
   if (settings.autoPfMode === undefined && (settings.autoPfEnabled === "true" || settings.autoPfEnabled === "1")) result.autoPfMode = "tp-distance"
   // Settings saved before the step geometry existed keep the cost-ratio model they were validated with.

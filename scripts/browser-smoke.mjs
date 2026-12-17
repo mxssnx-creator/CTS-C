@@ -152,7 +152,7 @@ try{
  for(const stage of ['Real','Exec']){
   const short=page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})
   await choose(short,['30'])
-  await choose(page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}),['positive','negative'])
+  await choose(page.getByRole('group',{name:new RegExp(`^${stage} Short 30 outcomes`)}),['positive','negative'])
  }
  await page.getByRole('button',{name:'Prepare Signals preset',exact:true}).click()
  await page.getByLabel('Signals source configurations',{exact:true}).selectOption(['sig-ema-cross-s','sig-coord-v2-r80-n3-i3-bzikk5k'])
@@ -166,9 +166,11 @@ try{
  assert.equal(signals.signalsMaxWindowDrawdownPct,'2.5');assert.equal(signals.stageGateMode,'exec-branches');assert.equal(signals.execMinPF,'1.15')
  const savedWindows=JSON.parse(signals.strategyExecWindows)
  assert.deepEqual(savedWindows.exec.long,['inherit'])
+ assert.deepEqual(savedWindows.base.long,[10,20,30,40,50,60])
+ assert.deepEqual(savedWindows.base.shortOutcomesByCount,{'4':['negative'],'8':['negative'],'12':['positive','negative']})
  for(const stage of ['real','exec']){
   assert.deepEqual(savedWindows[stage].short,[5,10,20,30])
-  assert.deepEqual(savedWindows[stage].shortOutcomes,['positive','negative'])
+  assert.deepEqual(savedWindows[stage].shortOutcomesByCount['30'],['positive','negative'])
   assert.deepEqual(savedWindows[stage].lastOutcomes,['negative'],'the negative last close of a new connection survives a save')
  }
  assert.deepEqual([signals.strategyTrendDcaEnabled,signals.strategySarDcaEnabled],['true','true'])

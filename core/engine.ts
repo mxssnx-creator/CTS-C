@@ -19,7 +19,7 @@ import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
 import { stageMinimumPf } from "./stage-pf"
-import type { Candle, ClosedTrade, Coordination, Direction, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
+import type { Candle, ClosedTrade, Coordination, Direction, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
 const LEGACY_STAGES = [...LAST_N_STAGES, "live"] as const
@@ -38,7 +38,7 @@ type PortedSignalGroup = {minutes: number; ids: string[]; routes: SignalRoute[];
 type SignalFrame = {routes: SignalRoute[]; ordinary: SignalRoute[]; ported: PortedSignalGroup[]}
 type CatalogSignals = {configIds:Set<string>; minute:SignalFrame; micro:SignalFrame; keys:unknown[][]}
 type SymbolSignals = {catalog:CatalogSignals; keys:string[]; portedKeys:Map<number,string>}
-type CandleProcessing = {allowExecution?:boolean;eventLimit?:number;barSeconds?:10|60}
+type CandleProcessing = {allowExecution?:boolean;eventLimit?:number;barSeconds?:10|60;eventObserver?:(event:EngineEvent)=>void}
 type PortedHistory = Map<number,ReturnType<typeof historicalPortedSignals>>
 
 /** Share geometry routing across symbols with the same catalog. Indicator state remains per symbol. */
@@ -86,7 +86,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
   stageMinPF: { base: 1, main: 1, real: 1 }, maxSamples: 250,
-  catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 3, stageMinPfGrowthPct: 20, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
+  catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
   coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "any",reference:'same-stage' },
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
     dca: { enabled: true, steps: 2, distancePct: 1, multiplier: 2 }, relate: DEFAULT_RELATE },
@@ -95,7 +95,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 3, stageMinPfGrowthPct: 20, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -112,6 +112,11 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     catalog: input.catalog === undefined ? structuredClone(d.catalog) : structuredClone(input.catalog), stageLastN: { ...d.stageLastN, ...input.stageLastN }, stageMinPF: { ...d.stageMinPF, ...input.stageMinPF },
     coordinations: { axis: { ...d.coordinations.axis, ...input.coordinations?.axis }, block: { ...d.coordinations.block, ...input.coordinations?.block }, dca: { ...d.coordinations.dca, ...input.coordinations?.dca }, relate: { ...DEFAULT_RELATE, ...input.coordinations?.relate } },
   }
+  if (settings.catalog.stageMinPfGrowthFactor === undefined) {
+    const legacy = Number(settings.catalog.stageMinPfGrowthPct)
+    settings.catalog.stageMinPfGrowthFactor = Number.isFinite(legacy) ? legacy / 10 : 1
+  }
+  delete settings.catalog.stageMinPfGrowthPct
   if(input.stageWindowScope===undefined)settings.stageWindowScope=settings.stageGateMode==="exec-branches"?"config":"context"
   if (!settings.connectionId || settings.symbols.length < 1 || settings.symbols.length > 500 || settings.symbols.some(s => !/^[A-Z0-9]{1,30}-USDT$/.test(s))) throw new Error("Invalid connection or symbols")
   if(!['continuous-ancestors','processed-sets','parent-branches','exec-branches'].includes(settings.stageGateMode??''))throw new Error('Invalid stage gate mode')
@@ -121,8 +126,11 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   settings.symbols = [...new Set(settings.symbols)]
   finite(settings.initialEquity, "initialEquity", .01, 1e12); finite(settings.baseNotional, "baseNotional", .000001, 1e9)
   finite(settings.volumeFactor, "volumeFactor", .000001, 100); finite(settings.maxSamples, "maxSamples", 1, 1000, true)
-  finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 3), "TP-step PF multiplier", 1, 19, true)
-  finite(Number(settings.catalog.stageMinPfGrowthPct ?? 20), "stage PF growth", 0, 100, true)
+  finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 1, 10)
+  finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 1, 10)
+  for (const [name,value] of [["TP-step PF multiplier",Number(settings.catalog.tpStepMinPfMultiplier??2)],["stage PF growth factor",Number(settings.catalog.stageMinPfGrowthFactor??1)]] as const) {
+    if (Math.abs((value - 1) * 2 - Math.round((value - 1) * 2)) > 1e-8) throw new Error(`Invalid ${name}; use 0.5 steps`)
+  }
   checkStageCoordinations(settings.catalog.strategyStageCoordinations)
   if (settings.catalog.strategyExecSingleEntry === undefined) {
     settings.catalog.strategyExecSingleEntry = DEFAULT_EXEC_SINGLE_ENTRY
@@ -198,10 +206,10 @@ function laneKey(connectionId: string, symbol: string, config: StrategyConfig, d
   return JSON.stringify([connectionId, symbol, config.id, direction, coordination, stage, identity])
 }
 type WindowResult={pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
-type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string}
+type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
-type SnapshotOptions={laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;sharedReadOnly?:boolean}
-type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
+type SnapshotOptions={laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;sharedReadOnly?:boolean}
+type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
 const forwardTotals = () => ({open:0,closed:0,profit:0,loss:0,netPnl:0,cashClosed:0,cashProfit:0,cashLoss:0})
 function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, settled: LaneState["postStage"]) {
   totals.open += Number(open)
@@ -661,7 +669,7 @@ export class TradingEngine {
         parameters = manual
       }
       this.economicsIds[coordination] = hashId(JSON.stringify(budgetKey(coordination,parameters)))
-      const pfPolicy=[s.rangeMinPF,s.execMinPF,s.execEndWindow,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??3,s.catalog.stageMinPfGrowthPct??20]
+      const pfPolicy=[s.rangeMinPF,s.execMinPF,s.execEndWindow,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??2,s.catalog.stageMinPfGrowthFactor??1]
       this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,pfPolicy,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
@@ -804,8 +812,8 @@ export class TradingEngine {
     const wide=windowMetrics(configEvidence,required,minPF,blocks)
     if(scope==="config")return {...wide,windowScope:scope,windowKey:this.configWindowKey(lane)}
     const own=windowMetrics(context,required,minPF,blocks)
-    return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,
-      configWindow:{count:wide.count,profitFactor:wide.profitFactor,qualified:wide.qualified,minPF:wide.minPF,
+    return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,configWindowKey:this.configWindowKey(lane),
+      configWindow:{count:wide.count,pfSampleCount:wide.pfSampleCount??wide.count,profitFactor:wide.profitFactor,pfState:wide.pfState,qualified:wide.qualified,minPF:wide.minPF,profit:wide.profit,loss:wide.loss,
         ...(wide.autoPf?{autoPf:wide.autoPf}:{}),...(wide.drawdownPct!==undefined?{drawdownPct:wide.drawdownPct}:{}),
         ...(wide.maxDrawdownPct!==undefined?{maxDrawdownPct:wide.maxDrawdownPct}:{})}}
   }
@@ -1356,7 +1364,7 @@ export class TradingEngine {
     const eventLimit=options.eventLimit??Infinity
     if(eventLimit!==Infinity&&(!Number.isInteger(eventLimit)||eventLimit<0))throw new Error('Invalid event limit')
     let eventIndex=0
-    const emit=(event:EngineEvent)=>{if(eventLimit===0)return;if(events.length<eventLimit)events.push(event);else{events[eventIndex]=event;eventIndex=(eventIndex+1)%eventLimit}}
+    const emit=(event:EngineEvent)=>{options.eventObserver?.(event);if(eventLimit===0)return;if(events.length<eventLimit)events.push(event);else{events[eventIndex]=event;eventIndex=(eventIndex+1)%eventLimit}}
     const coordinations = COORDINATIONS.filter(coordination => coordination === "normal" || s.coordinations[coordination]?.enabled)
     // Validate the complete batch before any mutation, so rejected input is atomic.
     validateObservedCandles(candles)
@@ -1584,17 +1592,19 @@ export class TradingEngine {
     // Keep only one bounded dashboard view. Price marks and intents are read
     // from current state even when the underlying stage books did not change.
     const key=options.includeCoordinationStats&&laneLimit<=500&&positionLimit<=1000
-      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage]) : undefined
+      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.includeLastNPolicies===true]) : undefined
     if(key!==undefined&&this.stageSnapshot?.key===key)return this.snapshotView(this.stageSnapshot,options.sharedReadOnly===true)
     const s = this.state.settings
     const lanes: EngineSnapshot["lanes"] = [], openLanes:LaneState[]=[]
+    const lastNPolicies=options.includeLastNPolicies?new Map<string,LastNPolicyMetrics>():undefined
     const coordinationReport=options.includeCoordinationStats?this.coordinationReport():undefined
-    const stageStats = Object.fromEntries(STAGES.map(stage => [stage, { stage, lanes: 0, open: 0, closed: 0, enoughSamples: 0, enoughSamplesPct: 0, qualified: 0, profitFactor: 1, netPnl: 0, profit: 0, loss: 0,wins:0,fees:0 as number|null,longOpen:0,shortOpen:0,currentLanes:0,currentEnoughSamples:0,currentQualified:0,admissionReady:0,blockedByParent:0,currentProfit:0,currentLoss:0,currentCount:0,currentUnknown:0,validatedProfit:0,validatedLoss:0,validatedCount:0,validatedSets:0,admittedCount:0,admittedProfit:0,admittedLoss:0,admittedNet:0 }])) as Record<Stage,StageMetricsAccumulator>
+    const stageStats = Object.fromEntries(STAGES.map(stage => [stage, { stage, lanes: 0, open: 0, closed: 0, enoughSamples: 0, enoughSamplesPct: 0, qualified: 0, profitFactor: 1, netPnl: 0, profit: 0, loss: 0,wins:0,fees:0 as number|null,longOpen:0,shortOpen:0,currentLanes:0,currentEnoughSamples:0,currentQualified:0,admissionReady:0,blockedByParent:0,currentProfit:0,currentLoss:0,currentCount:0,currentUnknown:0,validatedProfit:0,validatedLoss:0,validatedCount:0,validatedSets:0,validatedMinPF:Infinity,validatedMaxPF:0,validatedMinSetPF:Infinity,validatedMaxSetPF:0,validatedConfigProfit:0,validatedConfigLoss:0,validatedConfigCount:0,validatedConfigSets:0,validatedConfigMinPF:Infinity,validatedConfigMaxPF:0,validatedConfigMinSetPF:Infinity,validatedConfigMaxSetPF:0,admittedCount:0,admittedProfit:0,admittedLoss:0,admittedNet:0 }])) as Record<Stage,StageMetricsAccumulator>
     const forwarded = STAGES.map(forwardTotals)
     const profileTotals = new Map<NonNullable<StrategyConfig["execProfile"]>,typeof forwarded[number]>()
     for (const profile of EXEC_PROFILES) if (execProfileEnabled(s,profile)) profileTotals.set(profile.id,forwardTotals())
     let baseObserved = 0, baseEnough = 0
-    const currentWindows=new Set<string>(), validatedWindows=new Set<string>()
+    const currentWindows=new Set<string>(), validatedWindows=new Set<string>(),validatedConfigWindows=new Set<string>()
+    const policyValidatedWindows=new Map<string,Set<string>>(),policyValidatedConfigWindows=new Map<string,Set<string>>()
     const feedableParents = new Map<string,boolean>()
     const freshAncestors = (lane:LaneState) => lane.parentProof?.every(proof=>{
       const cached = feedableParents.get(proof.laneId)
@@ -1651,6 +1661,46 @@ export class TradingEngine {
         (!lane.config.branch?.windows||lane.stage==="base"||directMirror||freshAncestors(lane))
       const axisReady=current&&(directMirror||lane.coordination!=="axis"||this.axisAllows(lane.symbol,lane.config,lane.direction,lane.stage))
       const validated=!directMirror&&metrics.qualified&&parentReady&&axisReady
+      if(metrics.qualified&&(metrics.profitFactor===null||metrics.profitFactor+1e-12<metrics.minPF))throw new Error(`Qualified ${lane.stage} lane ${lane.id} has PF ${metrics.profitFactor} below its effective floor ${metrics.minPF}`)
+      if(metrics.configWindow?.qualified&&(metrics.configWindow.profitFactor===null||metrics.configWindow.profitFactor+1e-12<(metrics.configWindow.minPF??metrics.minPF)))throw new Error(`Qualified ${lane.stage} configuration window ${lane.id} has PF ${metrics.configWindow.profitFactor} below its effective floor ${metrics.configWindow.minPF??metrics.minPF}`)
+      if(validated&&metrics.configWindow&&!metrics.configWindow.qualified)throw new Error(`Validated ${lane.stage} lane ${lane.id} has an unqualified configuration window`)
+      if(validated&&metrics.configWindow&&!metrics.configWindow.qualified)throw new Error(`Validated ${lane.stage} lane ${lane.id} has an unqualified configuration window`)
+      if(lastNPolicies&&lane.stage!=="live"){
+        const policy=lane.config.branch?.windows?.[lane.stage]
+        if(policy){
+          const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0])
+          let row=lastNPolicies.get(policyKey)
+          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};lastNPolicies.set(policyKey,row)}
+          row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
+          row.qualifiedLanes+=Number(metrics.qualified)
+          if(validated){
+            const validatedKey=metrics.windowKey??lane.id
+            let seen=policyValidatedWindows.get(policyKey);if(!seen)policyValidatedWindows.set(policyKey,seen=new Set())
+            if(!seen.has(validatedKey)){
+              seen.add(validatedKey);row.validSets++;row.gateSamples+=metrics.pfSampleCount??metrics.count
+              row.gateUnknownLanes+=Number(metrics.pfState==="unknown")
+              if(metrics.pfState!=="unknown"){row.gateProfit+=metrics.profit??0;row.gateLoss+=metrics.loss??0}
+              row.minPF=row.minPF===null?metrics.minPF:Math.min(row.minPF,metrics.minPF)
+              row.maxPF=row.maxPF===null?metrics.minPF:Math.max(row.maxPF,metrics.minPF)
+              if(metrics.profitFactor!==null){row.minSetPF=row.minSetPF===null?metrics.profitFactor:Math.min(row.minSetPF,metrics.profitFactor);row.maxSetPF=row.maxSetPF===null?metrics.profitFactor:Math.max(row.maxSetPF,metrics.profitFactor)}
+            }
+            if(metrics.configWindow&&metrics.configWindowKey){
+              let configSeen=policyValidatedConfigWindows.get(policyKey);if(!configSeen)policyValidatedConfigWindows.set(policyKey,configSeen=new Set())
+              if(!configSeen.has(metrics.configWindowKey)){
+                configSeen.add(metrics.configWindowKey);const wide=metrics.configWindow
+                row.configGateSamples+=wide.pfSampleCount??wide.count;row.configGateUnknownLanes+=Number(wide.pfState==="unknown")
+                if(wide.pfState!=="unknown"){row.configGateProfit+=wide.profit??0;row.configGateLoss+=wide.loss??0}
+                const floor=wide.minPF??metrics.minPF
+                row.configMinPF=row.configMinPF===null?floor:Math.min(row.configMinPF,floor)
+                row.configMaxPF=row.configMaxPF===null?floor:Math.max(row.configMaxPF,floor)
+                if(wide.profitFactor!==null){row.configMinSetPF=row.configMinSetPF===null?wide.profitFactor:Math.min(row.configMinSetPF,wide.profitFactor);row.configMaxSetPF=row.configMaxSetPF===null?wide.profitFactor:Math.max(row.configMaxSetPF,wide.profitFactor)}
+              }
+            }
+          }
+          const forward=lane.stage==="exec"?lane.executed:lane.postStage
+          if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+        }
+      }
       if(current){
         coordinationReport?.add(lane,metrics.enoughSamples)
         if (metrics.autoPf) {
@@ -1666,7 +1716,18 @@ export class TradingEngine {
         stats.currentQualified+=Number(validated)
         if(validated&&(!windowKey||!validatedWindows.has(windowKey))){
           if(windowKey)validatedWindows.add(windowKey)
+          const effectiveFloor=metrics.minPF
           stats.validatedSets++;stats.validatedProfit+=metrics.profit??0;stats.validatedLoss+=metrics.loss??0;stats.validatedCount+=metrics.pfSampleCount??metrics.count
+          stats.validatedMinPF=Math.min(stats.validatedMinPF,effectiveFloor);stats.validatedMaxPF=Math.max(stats.validatedMaxPF,effectiveFloor)
+          if(metrics.profitFactor!==null){stats.validatedMinSetPF=Math.min(stats.validatedMinSetPF,metrics.profitFactor);stats.validatedMaxSetPF=Math.max(stats.validatedMaxSetPF,metrics.profitFactor)}
+        }
+        if(validated&&metrics.configWindow&&metrics.configWindowKey&&!validatedConfigWindows.has(metrics.configWindowKey)){
+          validatedConfigWindows.add(metrics.configWindowKey)
+          const configWindow=metrics.configWindow
+          stats.validatedConfigSets++;stats.validatedConfigProfit+=configWindow.profit??0;stats.validatedConfigLoss+=configWindow.loss??0;stats.validatedConfigCount+=configWindow.pfSampleCount??configWindow.count
+          const effectiveFloor=configWindow.minPF??metrics.minPF
+          stats.validatedConfigMinPF=Math.min(stats.validatedConfigMinPF,effectiveFloor);stats.validatedConfigMaxPF=Math.max(stats.validatedConfigMaxPF,effectiveFloor)
+          if(configWindow.profitFactor!==null){stats.validatedConfigMinSetPF=Math.min(stats.validatedConfigMinSetPF,configWindow.profitFactor);stats.validatedConfigMaxSetPF=Math.max(stats.validatedConfigMaxSetPF,configWindow.profitFactor)}
         }
         if(!windowKey||!currentWindows.has(windowKey)){
           if(windowKey)currentWindows.add(windowKey)
@@ -1681,31 +1742,50 @@ export class TradingEngine {
       if (lane.open && (!options.positionStage || options.positionStage === lane.stage) && openLanes.length < positionLimit) openLanes.push(lane)
     }
     const stages = STAGES.filter(stage=>stage!=="exec"||this.branches?.exec||stageStats.exec.lanes>0).map(stage => {
-      const { profit, loss,currentProfit,currentLoss,currentCount,currentUnknown,validatedProfit,validatedLoss,validatedCount,validatedSets,admittedCount,admittedProfit,admittedLoss,admittedNet, ...stats } = stageStats[stage]
+      const { profit, loss,currentProfit,currentLoss,currentCount,currentUnknown,validatedProfit,validatedLoss,validatedCount,validatedSets,validatedMinPF,validatedMaxPF,validatedMinSetPF,validatedMaxSetPF,validatedConfigProfit,validatedConfigLoss,validatedConfigCount,validatedConfigSets,validatedConfigMinPF,validatedConfigMaxPF,validatedConfigMinSetPF,validatedConfigMaxSetPF,admittedCount,admittedProfit,admittedLoss,admittedNet, ...stats } = stageStats[stage]
       stats.enoughSamplesPct = stats.lanes ? 100 * stats.enoughSamples / stats.lanes : 0
       const current=currentUnknown?{profitFactor:null,pfState:'unknown' as const}:describeProfitFactor(currentProfit,currentLoss,currentCount)
+      const validated=describeProfitFactor(validatedProfit,validatedLoss,validatedCount)
+      const validatedFloor=validatedSets?validatedMinPF:null
+      // Floors can vary by config TP and Auto-PF history. Validate each set
+      // against its own effective floor; the pooled PF is descriptive only.
+      const validatedMeetsFloor=validatedSets?true:null
+      const validatedConfig=describeProfitFactor(validatedConfigProfit,validatedConfigLoss,validatedConfigCount)
+      const validatedConfigFloor=validatedConfigSets?validatedConfigMinPF:null
+      const validatedConfigMeetsFloor=validatedConfigSets?true:null
       const post = summarizeForward(forwarded[STAGE_INDEX[stage]])
-      return { ...stats, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...describeProfitFactor(validatedProfit,validatedLoss,validatedCount)},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
+      return { ...stats, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?validatedMinSetPF:null,maxSetPF:validatedSets?validatedMaxSetPF:null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:validatedConfigMinSetPF,maxSetPF:validatedConfigMaxSetPF,meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
         ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {postStage:post}),
         ...(stage === "exec" && {executed:post}),
         ...(stage === "exec" && profileTotals.size && {execProfiles:Object.fromEntries([...profileTotals].map(([id,totals])=>
           [id,summarizeForward(totals)]))}) }
     })
-    const report={stages,lanes,openLanes,...(coordinationReport&&{coordinationStats:coordinationReport.result()})}
+    const policyRows=lastNPolicies&&[...lastNPolicies.values()].map(row=>{
+      const gate=describeProfitFactor(row.gateProfit,row.gateLoss,row.gateSamples)
+      const configGate=describeProfitFactor(row.configGateProfit,row.configGateLoss,row.configGateSamples)
+      // The pooled ratio can sit below a high-TP config's floor while every
+      // independent set passes its own floor. Keep the per-set extrema above.
+      const meetsMinPF=row.validSets?true:null
+      const configMeetsMinPF=row.configGateSamples?true:null
+      return {...row,gateProfitFactor:row.gateUnknownLanes?null:gate.pfState==="finite"?gate.profitFactor:null,gatePfState:row.gateUnknownLanes?"unknown":gate.pfState,
+        meetsMinPF,configGateProfitFactor:row.configGateUnknownLanes?null:configGate.pfState==="finite"?configGate.profitFactor:null,
+        configGatePfState:row.configGateUnknownLanes?"unknown":configGate.pfState,configMeetsMinPF}
+    })
+    const report={stages,lanes,openLanes,...(policyRows&&{lastNPolicies:policyRows}),...(coordinationReport&&{coordinationStats:coordinationReport.result()})}
     if(key!==undefined)this.stageSnapshot={key,...report}
     return this.snapshotView(report,options.sharedReadOnly===true)
   }
-  private snapshotView({stages,lanes,openLanes,coordinationStats}:StageSnapshot,shared=false):EngineSnapshot&Pick<StageSnapshot,"coordinationStats">{
+  private snapshotView({stages,lanes,openLanes,coordinationStats,lastNPolicies}:StageSnapshot,shared=false):EngineSnapshot&Pick<StageSnapshot,"coordinationStats">{
     const s=this.state.settings
     const positions=openLanes.map(lane=>({...lane.open!,laneId:lane.id,symbol:lane.symbol,configId:lane.configId,stage:lane.stage,coordination:lane.coordination}))
     const view={ settings: s, catalogCount: this.configs.length * (this.branches && !this.branches.exec ? lastNVariantCount(checkLastNGrid(s.catalog.strategyLastNGrid)) : 1), symbolCount: s.symbols.length, processedCandles: this.state.processedCandles, updatedAt: this.state.updatedAt,
       equity: this.state.equity, peakEquity: this.state.peakEquity, maxDrawdownPct: this.state.maxDrawdownPct, stages,
       positions, trades: this.recentTradeRows(),liveTrades:this.state.recentLiveTrades!, intents: this.state.intents, equityHistory: this.state.equityHistory, lanes,
-      ...(coordinationStats&&{coordinationStats}),...(this.guardLimit&&{laneGuard:this.laneGuardStatus()}) }
+      ...(coordinationStats&&{coordinationStats}),...(lastNPolicies&&{lastNPolicies}),...(this.guardLimit&&{laneGuard:this.laneGuardStatus()}) }
     return shared?view:structuredClone(view)
   }
 }
 // Deterministic client IDs survive restart and retries; credentials are never inputs.
 function hashId(text: string): string { return createHash("sha256").update(text).digest("hex").slice(0, 32) }
-type StageMetricsAccumulator = Omit<import("./types").StageMetrics,"pfState"|"currentProfitFactor"|"currentPfState"> & {profit:number;loss:number;currentProfit:number;currentLoss:number;currentCount:number;currentUnknown:number;validatedProfit:number;validatedLoss:number;validatedCount:number;validatedSets:number;admittedCount:number;admittedProfit:number;admittedLoss:number;admittedNet:number}
+type StageMetricsAccumulator = Omit<import("./types").StageMetrics,"pfState"|"currentProfitFactor"|"currentPfState"|"validatedWindow"> & {profit:number;loss:number;currentProfit:number;currentLoss:number;currentCount:number;currentUnknown:number;validatedProfit:number;validatedLoss:number;validatedCount:number;validatedSets:number;validatedMinPF:number;validatedMaxPF:number;validatedMinSetPF:number;validatedMaxSetPF:number;validatedConfigProfit:number;validatedConfigLoss:number;validatedConfigCount:number;validatedConfigSets:number;validatedConfigMinPF:number;validatedConfigMaxPF:number;validatedConfigMinSetPF:number;validatedConfigMaxSetPF:number;admittedCount:number;admittedProfit:number;admittedLoss:number;admittedNet:number}

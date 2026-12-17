@@ -81,6 +81,7 @@ def main():
             f"Memory guard: engaged={guard.get('engaged')}, refused lane spawns={guard.get('blockedSpawns')}, heap {guard.get('heapMB')} of {guard.get('limitMB')} MB.") + "</p>")
     parts.append("<p class=note>Every close is net of the modeled round-trip cost. PF = profit / loss of the net returns of the closes; cash PF weights by position size. "
                  "Orders = entries + additions + closes. Symbols: " + html.escape(", ".join(S["symbols"])) + "</p>")
+    parts.append("<p class=note>Gate validation is per independent Set and lane. The lowest and highest PF columns show the actual validated-set range; the floor columns show each set's effective required PF range. Pooled gate PF is descriptive and is not compared with one shared floor. Post-stage PF measures continuation after admission.</p>")
     if d.get("settings"):
         settings_text = html.escape(json.dumps(d["settings"], indent=2, ensure_ascii=False, sort_keys=True))
         parts.append(f"<details><summary>Exact effective simulation settings</summary><pre class=settings>{settings_text}</pre></details>")
@@ -91,23 +92,36 @@ def main():
             f"Events: {counters.get('events', 0):,}; opens {counters.get('opened', 0):,}; adds {counters.get('added', 0):,}; closes {counters.get('closed', 0):,}; "
             f"intents {window.get('intents', 0):,}; Live net {window.get('liveNet', 0):,.4f} USDT; Live max drawdown {window.get('liveMaxDrawdownUsdt', 0):,.4f} USDT; "
             f"engine max drawdown {window.get('engineMaxDrawdownPct', 0):,.3f}%.") + "</p>")
+        end_count = (d.get("settings") or {}).get("execEndWindow", 20)
+        end_floor = (d.get("settings") or {}).get("execEndMinPF")
+        exec_stage = next((row for row in window.get("allAvailableStages", []) if row.get("stage") == "exec"), {})
+        end_policy = "disabled" if not end_count else f"Short {end_count} only (Long 0, Last 0); configured floor {num(end_floor)}, raised by any higher Exec-stage or Auto PF floor"
+        parts.append("<p class=note>" + html.escape(
+            f"Exec End, evaluated immediately before Live eligibility: {end_policy}. "
+            f"This offline paper replay produced {window.get('intents', 0):,} execution intents; "
+            f"Exec accepted closes {exec_stage.get('executedClosed', 0) or 0:,} (PF {num(exec_stage.get('executedProfitFactor'))}). No exchange orders are sent by this simulator.") + "</p>")
         stage_rows = []
         for stage, row in window.get("stages", {}).items():
             stage_rows.append([stage, row.get("lanes"), row.get("enoughSamples"), row.get("enoughPct"), row.get("qualified"), row.get("qualifiedPct"),
                                row.get("closedInWindow"), row.get("pfInWindow", row.get("pfStateInWindow"))])
         if stage_rows:
             parts.append(detail_table("Current gate state at end of window", ["stage", "current lanes", "enough samples", "enough %", "qualified", "qualified %", "closes in window", "PF in window"], stage_rows))
-        stage_rows = [[row.get("stage"), row.get("closed"), row.get("profitFactor", row.get("pfState")), row.get("netPnl"),
+        stage_rows = [[row.get("stage"), row.get("closed"), row.get("profitFactor", row.get("pfState")),
+                       (row.get("validatedWindow") or {}).get("profitFactor"), (row.get("validatedWindow") or {}).get("minPF"),
+                       (row.get("validatedWindow") or {}).get("maxPF"), (row.get("validatedWindow") or {}).get("minSetPF"),
+                       (row.get("validatedWindow") or {}).get("maxSetPF"), (row.get("validatedWindow") or {}).get("meetsMinPF"), row.get("netPnl"),
                        row.get("postClosed"), row.get("postProfitFactor", row.get("postPfState")), row.get("executedClosed"), row.get("executedProfitFactor", row.get("executedPfState"))]
                       for row in window.get("allAvailableStages", [])]
         if stage_rows:
-            parts.append(detail_table("All available outcomes, including prehistory and post-stage children", ["stage", "closes", "PF", "net PnL", "post closes", "post PF", "executed closes", "executed PF"], stage_rows))
+            parts.append(detail_table("All available outcomes, including prehistory and post-stage children", ["stage", "closes", "lifetime PF", "pooled validated PF", "minimum set floor", "maximum set floor", "minimum set PF", "maximum set PF", "all validated sets pass", "net PnL", "post closes", "post PF", "executed closes", "executed PF"], stage_rows))
         last_n_rows = [[row.get("stage"), row.get("long"), row.get("short"), row.get("minimal"), row.get("shortPolarity"), row.get("minimalPolarity"),
-                        row.get("lanes"), row.get("closed"), row.get("profitFactor"), row.get("gateProfitFactor"), row.get("netPnl"),
+                        row.get("shortMinWins"), row.get("lanes"), row.get("closed"), row.get("profitFactor"), row.get("gateProfitFactor"),
+                        row.get("validSets"), row.get("minSetPF"), row.get("maxSetPF"), row.get("minPF"), row.get("maxPF"), row.get("meetsMinPF"),
+                        row.get("configGateProfitFactor"), row.get("configMinSetPF"), row.get("configMaxSetPF"), row.get("configMinPF"), row.get("configMaxPF"), row.get("configMeetsMinPF"), row.get("netPnl"),
                         row.get("qualifiedLanes"), row.get("postClosed"), row.get("postProfitFactor")]
                        for row in window.get("lastNConfigs", [])]
         if last_n_rows:
-            parts.append(detail_table("Every configured Last-N lane policy", ["stage", "Long", "Short", "Last", "Short outcome", "Last outcome", "lanes", "closes", "all PF", "gate PF", "net PnL", "qualified lanes", "post closes", "post PF"], last_n_rows))
+            parts.append(detail_table("Every configured Last-N lane policy", ["stage", "Long", "Short", "Last", "Short outcome", "Last outcome", "Short min wins", "lanes", "closes", "all PF", "pooled gate PF", "valid sets", "min set PF", "max set PF", "min floor", "max floor", "all sets pass", "config PF", "config min set PF", "config max set PF", "config min floor", "config max floor", "config sets pass", "net PnL", "qualified lanes", "post closes", "post PF"], last_n_rows))
     # Stage summary
     rows = [row_cells([st], T["stage"][st]) for st in STAGES if st in T["stage"]]
     parts.append(table("Stages", ["stage"], rows))

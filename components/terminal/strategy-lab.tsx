@@ -75,8 +75,17 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const execEnabled = draft.stageGateMode === "exec-branches"
   const execWindows = draft.strategyExecWindows as ExecWindows
   const budget = Number(draft.baseNotional) * Number(draft.volumeFactor) / SYSTEM_VOLUME_DIVISOR
-  const updateExecBlock = (stage: keyof ExecWindows, block: "long" | "short" | "last" | "shortOutcomes" | "lastOutcomes", value: (string | number)[]) =>
-    change("strategyExecWindows", { ...execWindows, [stage]: { ...execWindows[stage], [block]: value } })
+  const updateExecBlock = (stage: keyof ExecWindows, block: "long" | "short" | "last" | "shortOutcomes" | "lastOutcomes", value: (string | number)[]) => {
+    const current=execWindows[stage]
+    const shortOutcomesByCount=block==="short"&&current.shortOutcomesByCount
+      ? Object.fromEntries(Object.entries(current.shortOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : current.shortOutcomesByCount
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...current, [block]: value, ...(shortOutcomesByCount?{shortOutcomesByCount}:{}) } })
+  }
+  const updateExecShortOutcomes = (stage: keyof ExecWindows, count: number, value: (string | number)[]) => {
+    const current = execWindows[stage]
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...current,
+      shortOutcomesByCount: { ...(current.shortOutcomesByCount ?? {}), [count]: value } } })
+  }
   const sourceChoices=useMemo(()=>{const q=sourceFilter.trim().toLowerCase(),selected=new Set(draft.strategyIndicationSources as string[]);return STRATEGY_SOURCES.filter(s=>selected.has(s.id)||!q||`${s.id} ${s.label}`.toLowerCase().includes(q))},[sourceFilter,draft.strategyIndicationSources])
   const updateSourceFamily = (family: readonly {id:string}[], sources: string[]) => {
     const familyIds = new Set(family.map(source=>source.id))
@@ -282,9 +291,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               <label className="space-y-2 text-xs">
-                <span className="block terminal-muted">TP-step PF slope · 1–19 · default 3 = 30% of TP move</span>
-                <input aria-label="TP-step PF slope; default 3 means 30 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={19} step={1} value={Number(draft.tpStepMinPfMultiplier ?? 3)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
-                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 3) * 10}% · Default 30%; a 3-step TP at 0.1% per step starts at PF 1.09</span>
+                <span className="block terminal-muted">TP-step PF slope · 1–10 in 0.5 steps · default 2 = 20% of TP move</span>
+                <input aria-label="TP-step PF slope; default 2 means 20 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
+                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 20%; a 3-step TP at 0.1% per step starts at PF 1.06</span>
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
@@ -316,7 +325,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                   <MultiChoice title={label+" Long"} description={stage==="base"?"Completed positions in the oldest block.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>
-                  <MultiChoice title={label+" Short outcomes"} description="Each size and outcome has its own Set. The full window must pass its PF gate." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecBlock(stage,"shortOutcomes",value)}/>
+                  {windows.short.filter(short=>short>0).map(short=><MultiChoice key={`${stage}-short-${short}-outcome`} title={`${label} Short ${short} outcomes`} description="Each size and outcome is an independent Set. Negative Short requires a negative block; the complete Long + Short + Last window must still pass its PF floor." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomesByCount?.[short]??windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecShortOutcomes(stage,short,value)}/>)}
                   <MultiChoice title={label+" Last outcomes"} description="Each outcome has its own Set. Short and Last can both be negative when Long supplies enough profit for the full window to pass." values={EXEC_OUTCOMES} selected={[...(windows.lastOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecBlock(stage,"lastOutcomes",value)}/>
                 </section>
               }) : LAST_N_STAGES.map(stage => {
