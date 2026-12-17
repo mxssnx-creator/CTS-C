@@ -626,7 +626,7 @@ export class TradingEngine {
   /** Rechecked after asynchronous exchange preflight, immediately before a new risk write. */
   isLiveIntentEligible(positionId:string,before=Infinity):boolean {
     const lane=this.livePositions.get(positionId)
-    if(!lane?.open?.executionEligible||!this.currentLane(lane)||!this.processingAllows(lane))return false
+    if(!lane?.open?.executionEligible||!this.currentLane(lane)||!this.processingAllows(lane,before))return false
     if (lane.config.branch?.windows) {
       const exec = this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"exec")
       const {open} = lane
@@ -676,9 +676,26 @@ export class TradingEngine {
       ...(result.autoPf?{autoPf:result.autoPf}:{}),...(result.drawdownPct!==undefined?{drawdownPct:result.drawdownPct}:{}),
       ...(result.maxDrawdownPct!==undefined?{maxDrawdownPct:result.maxDrawdownPct}:{})}
   }
-  private processingAllows(lane: Pick<LaneState, "config" | "coordination">): boolean {
+  private processingAllows(lane: Pick<LaneState, "id" | "config" | "coordination" | "stage" | "symbol" | "configId" | "direction">, before=Infinity): boolean {
     const p = strategyProcessing(this.state.settings.catalog, lane.config)
-    return (lane.coordination !== "normal" || p.normal) && (lane.config.exitMode === "fixed" || !lane.config.trailing || p.trailing)
+    if ((lane.coordination === "normal" && !p.normal) || (lane.config.exitMode !== "fixed" && lane.config.trailing && !p.trailing)) return false
+    // Keep an already funded DCA/Block position mirrored across Exec and Live
+    // when its realized continuation window falls below the End floor: both
+    // books stop scaling in together, while exits remain active. New Live
+    // entries already use this same closed-outcome check in processBranches.
+    if (this.branches?.exec && lane.config.branch?.windows && (lane.stage === "exec" || lane.stage === "live") &&
+        (this.state.settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW) > 0) {
+      const live = lane.stage === "live" ? this.state.lanes[lane.id] :
+        this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"live")
+      const exec = lane.stage === "exec" ? this.state.lanes[lane.id] :
+        this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"exec")
+      const fundedMirror = Boolean(live?.open?.executed && exec?.open && live.open.parentPositionId === exec.open.id)
+      if (fundedMirror && live) {
+        const continuation = this.continuationWindow(live,before)
+        if (!continuation.enoughSamples || !continuation.qualified) return false
+      }
+    }
+    return true
   }
   private refreshCoordinationIds(): void {
     const s = this.state.settings
@@ -1149,7 +1166,7 @@ export class TradingEngine {
     const reason=exit.reason
     if (reason) return { type: "closed", laneId: lane.id, timestamp: candle.timestamp, stage: lane.stage, trade: this.close(lane, candle, reason) }
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return
-    if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||(lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane))))return
+    if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||(lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane,candle.timestamp))))return
     if(lane.stage==="live"&&open.parentPositionId){
       const parent=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,lane.config.branch?.windows?"exec":"real")?.open
       const fill=parent?.fills[open.addedSteps+1]

@@ -4,7 +4,7 @@ import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "
 import { DEFAULT_EXEC_END_WINDOW } from "../core/last-n-grid"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
-import type { Candle, EngineSettings } from "../core/types"
+import type { Candle, EngineSettings, EngineState, LaneState } from "../core/types"
 
 const symbol = "BTC-USDT"
 const bars: Candle[] = Array.from({ length: 202 }, (_, index) => {
@@ -88,4 +88,28 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.ok(proof?.qualified&&proof.count===20&&proof.required===20&&proof.checkedAt===trade.openedAt)
     assert.ok(proof.profitFactor!>=proof.minPF)
   }
+})
+
+test("a failed realized continuation window pauses mirrored Exec and Live scale-ins", () => {
+  const settings:Partial<EngineSettings>={...base,stageWindowScope:"context",execEndWindow:3,
+    coordinations:{axis:{...DEFAULT_ENGINE_SETTINGS.coordinations.axis,enabled:false},
+      block:{...DEFAULT_ENGINE_SETTINGS.coordinations.block,enabled:false},
+      dca:{...DEFAULT_ENGINE_SETTINGS.coordinations.dca,enabled:true}}}
+  const engine=new TradingEngine(settings)
+  engine.processCandles(symbol,bars,{eventLimit:0})
+  const internals=engine as unknown as {state:EngineState;processingAllows:(lane:LaneState,before:number)=>boolean}
+  const live=Object.values(internals.state.lanes).find(lane=>lane.stage==="live"&&lane.coordination==="dca"&&lane.parentProof?.length)
+  assert.ok(live,"the qualifying tape creates an independent DCA continuation Set")
+  const parent=internals.state.lanes[live.parentProof!.at(-1)!.laneId]
+  assert.ok(parent&&parent.stage==="exec")
+  const parentPositionId=`${parent.id}:position`
+  parent.open={id:parentPositionId} as NonNullable<LaneState["open"]>
+  live.open={id:`${live.id}:position`,executed:true,parentPositionId} as NonNullable<LaneState["open"]>
+  live.samples=Array(3).fill(-1)
+  live.sampleTimes=undefined
+  assert.equal(internals.processingAllows(parent,Infinity),false,"the Exec source pauses scale-ins with its funded continuation")
+  assert.equal(internals.processingAllows(live,Infinity),false,"the Live mirror pauses scale-ins on the same failed window")
+  live.samples=Array(3).fill(1)
+  assert.equal(internals.processingAllows(parent,Infinity),true,"both books resume after the closed window passes again")
+  assert.equal(internals.processingAllows(live,Infinity),true)
 })

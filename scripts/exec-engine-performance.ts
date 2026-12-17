@@ -10,7 +10,9 @@ async function main() {
   const gc = global.gc
   if (!gc) throw new Error("Run this performance test with --expose-gc")
   const active = mode === "profile"
-  const symbols=Array.from({length:active?50:500},(_,i)=>`PERF${i+1}-USDT`)
+  // Keep the active profile workload aligned with the supported 20-symbol
+  // replay while retaining the broad 500-symbol catalog-only allocation check.
+  const symbols=Array.from({length:active?20:500},(_,i)=>`PERF${i+1}-USDT`)
   const catalog = active ? {...DEFAULT_ENGINE_SETTINGS.catalog,strategyTrendDcaEnabled:true,strategySarDcaEnabled:true,
     strategyEnabledRanges:["Minimal"],strategyIndicationTypes:["MA_Cross"],strategyTpSteps:[6],strategySlRatios:[1],strategyExitModes:["fixed"]}
     : {...DEFAULT_ENGINE_SETTINGS.catalog,strategyTrendDcaEnabled:false}
@@ -39,7 +41,10 @@ async function main() {
   const live=snapshot.stages.find(s=>s.stage==="live")!
   const fundedLiveClosed=engine.exportState().lanes
   const liveExecuted=Object.values(fundedLiveClosed).filter(lane=>lane.stage==="live").reduce((n,lane)=>n+(lane.executed?.closed??0),0)
-  const fundedLiveOpen=snapshot.positions.filter(position=>position.stage==="live"&&position.executed)
+  // Snapshot positionLimit:0 intentionally omits the position rows. Read the
+  // authoritative lane state here so the invariant still checks open funded
+  // mirrors without turning the performance test into a dashboard materialize.
+  const fundedLiveOpen=Object.values(fundedLiveClosed).filter(lane=>lane.stage==="live"&&lane.open?.executed)
   assert.equal(snapshot.processedCandles,symbols.length*up.length)
   assert.equal(exec.executed!.closed,liveExecuted)
   assert.equal(exec.executed!.open,fundedLiveOpen.length)
