@@ -1171,7 +1171,7 @@ export class TradingEngine {
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return
     const branchContinuation=Boolean(lane.config.branch?.windows&&(lane.stage==="exec"||lane.stage==="live"))
     if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||
-      (branchContinuation&&!this.processingAllows(lane,candle.timestamp))||(!branchContinuation&&lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane,candle.timestamp))))return
+      (!branchContinuation&&lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane,candle.timestamp))))return
     if(lane.stage==="live"&&open.parentPositionId){
       const parent=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,lane.config.branch?.windows?"exec":"real")?.open
       const fill=parent?.fills[open.addedSteps+1]
@@ -1204,6 +1204,10 @@ export class TradingEngine {
       if (allowed) { addNotional = sizing.baseBudget * sizing.dca.multiplier; kind = "dca" }
     }
     if (addNotional > 0) {
+      // Re-evaluate the live End window only when an add is actually due. The
+      // Exec parent makes the same check before mutating; its Live child then
+      // mirrors that exact fill, so a failed window never splits the pair.
+      if(branchContinuation&&!this.processingAllows(lane,candle.timestamp))return
       const quantity = addNotional / candle.close
       open.fills.push({ price: candle.close, quantity, timestamp: candle.timestamp, kind })
       open.notional += addNotional; open.quantity += quantity; open.entryPrice = open.notional / open.quantity
