@@ -1,7 +1,7 @@
 export const AUTO_PF_DEFAULTS = {
   autoPfEnabled: true,
   autoPfMode: "set-history",
-  autoPfFallback: 1.10,
+  autoPfFallback: 1,
   autoPfMinSamples: 16,
   autoPfHistory: 40,
   autoPfAdjustment: .75,
@@ -34,10 +34,10 @@ export function autoPfPolicy(settings: Record<string, unknown>): AutoPfPolicy | 
     if (!Number.isFinite(value) || value < min || value > max || integer && !Number.isInteger(value)) throw new Error(`Invalid Auto PF setting: ${key}`)
     return value
   }
-  const cap = number("autoPfMax", 1.01, 10)
+  const cap = number("autoPfMax", 1, 10)
   number("autoPfRatio", 0, 2)
   if (autoPfMode === "tp-distance") return
-  const fallback = number("autoPfFallback", 1.01, cap)
+  const fallback = number("autoPfFallback", 1, cap)
   const history = number("autoPfHistory", 3, 250, true)
   const minSamples = number("autoPfMinSamples", 3, history, true)
   const adjustment = number("autoPfAdjustment", 0, 4)

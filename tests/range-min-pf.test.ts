@@ -19,7 +19,7 @@ const walk = (count: number, start = 1_800_000_000_000): Candle[] => {
 test('the minimum PF by range is optional, validated and round-trips through the settings form', () => {
   assert.deepEqual(DEFAULTS.rangeMinPF, {})
   assert.deepEqual(checkRangeMinPF({Micro: 1.05, Short: 1.15}), {Micro: 1.05, Short: 1.15})
-  assert.throws(() => checkRangeMinPF({Micro: 1}), /1\.01/)
+  assert.equal(checkRangeMinPF({Micro: 1}).Micro, 1)
   assert.throws(() => checkRangeMinPF({Tiny: 1.2}), /Unknown range/)
   assert.throws(() => checkRangeMinPF([1.2]), /map ranges/)
   const saved = validateConfiguration({...DEFAULTS, rangeMinPF: {Micro: 1.05}})
@@ -41,11 +41,11 @@ test('the engine gates each range with its own minimum PF and leaves the others 
   const lanes = engine.snapshot({laneLimit: 100_000, positionLimit: 0}).lanes
   const floors = (range: string) => new Set(lanes.filter(lane => lane.configId.includes(`_${range}_`)).map(lane => lane.minPF))
   assert.ok(lanes.length > 0, 'the walk produced lanes')
-  assert.deepEqual([...floors('Micro')], [1.5])
-  assert.deepEqual([...floors('Short')], [DEFAULT_ENGINE_SETTINGS.stageMinPF.base])
+  assert.deepEqual([...floors('Micro')].sort((a,b)=>a-b), [1.5, 1.6])
+  assert.deepEqual([...floors('Short')].sort((a,b)=>a-b), [1.24, 1.288])
 })
 
-test('a range floor below the Auto PF fallback becomes that range\'s fallback; a higher floor and other ranges keep the policy', () => {
+test('range floors compose with neutral Auto PF fallback and progressive TP-step thresholds', () => {
   const catalog = {...STEP_ENGINE_CATALOG, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
     strategyRangeTpSteps: {Micro: [2, 3], Short: [8]}, strategyRangeSlSteps: {Micro: [4], Short: [8]}, strategyStageCoordinations: {}}
   const policies = (rangeMinPF?: Record<string, number>) => {
@@ -54,12 +54,12 @@ test('a range floor below the Auto PF fallback becomes that range\'s fallback; a
     return {micro: fallback('Micro'), short: fallback('Short'), count: configs.length}
   }
   const none = policies()
-  assert.deepEqual([none.micro, none.short], [[1.1], [1.1]], 'without range floors every range keeps the Auto PF fallback')
+  assert.deepEqual([none.micro, none.short], [[1], [1]], 'the sparse-history Auto PF fallback is neutral')
   const lowered = policies({Micro: 1.05})
-  assert.deepEqual([lowered.micro, lowered.short], [[1.05], [1.1]], 'Micro falls back to its own floor, Short is untouched')
+  assert.deepEqual([lowered.micro, lowered.short], [[1], [1]], 'the TP-step floor, not the range floor, is higher for these configurations')
   assert.equal(lowered.count, none.count, 'the catalog keeps its configurations')
   const raised = policies({Micro: 1.5})
-  assert.deepEqual(raised.micro, [1.1], 'a floor above the fallback is applied by the stage gate instead and leaves the Auto PF policy unchanged')
+  assert.deepEqual(raised.micro, [1], 'the higher configured floor is enforced by the stage gate')
 })
 
 test('engine lanes of a range with a lower floor qualify at that floor, other ranges at the Auto PF fallback', () => {
@@ -73,14 +73,14 @@ test('engine lanes of a range with a lower floor qualify at that floor, other ra
     return {micro: lowest('Micro'), short: lowest('Short')}
   }
   const none = run(), lowered = run({Micro: 1.05})
-  assert.equal(none.micro, 1.1)
-  assert.equal(lowered.micro, 1.05, 'Micro lanes now start at the range floor, not at the 1.1 fallback')
-  assert.equal(lowered.short, none.short, 'Short is unaffected')
+  assert.equal(none.micro, 1.06, 'Micro TP step 2 has a 1.06 Base floor')
+  assert.equal(lowered.micro, 1.06, 'a lower range floor cannot reduce the TP-step minimum')
+  assert.equal(lowered.short, none.short, 'Short uses its own TP-step floor')
 })
 
 test('engine settings reject a floor for an unknown range or one that gates nothing in exec mode', () => {
   assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], rangeMinPF: {Nope: 1.3} as never}), /Unknown range/)
-  assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], stageGateMode: 'exec-branches', rangeMinPF: {Micro: 1}}), /Micro PF/)
+  assert.equal(validateEngineSettings({symbols: ['BTC-USDT'], stageGateMode: 'exec-branches', rangeMinPF: {Micro: 1}}).rangeMinPF?.Micro, 1)
   assert.throws(() => validateEngineSettings({symbols: ['BTC-USDT'], rangeMinPF: [1.2] as never}), /map ranges/)
 })
 

@@ -4,18 +4,19 @@ import { AUTO_PF_DEFAULTS, autoPfMinimum } from "../core/auto-pf"
 import { generateStrategyCatalog } from "../core/catalog"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
 import { DEFAULTS, flatEngineSettings, hydrate, validateConfiguration } from "../core/settings-schema"
+import { stageMinimumPf } from "../core/stage-pf"
 import { StateStore } from "../core/store"
 import type { Candle, ClosedTrade } from "../core/types"
 
 const catalog = {
-  ...AUTO_PF_DEFAULTS, autoPfMinSamples:3, autoPfHistory:6, autoPfAdjustment:1, autoPfRecalcEvery:1,
+  ...AUTO_PF_DEFAULTS, autoPfMinSamples:3, autoPfHistory:6, autoPfAdjustment:2, autoPfRecalcEvery:1,
   strategyTpSteps:[3], strategySlRatios:[1], strategyExitModes:["fixed"], strategyIndicationTypes:["Trend"], strategySignalPeriods:[10],
 }
 
 test("Auto PF raises an exact Set's floor from its own older dated returns", () => {
   const [config] = generateStrategyCatalog("test",catalog)
   const policy = config.autoPfPolicy!
-  const evaluate = (samples:number[],timedSampleCount=samples.length) => windowMetrics({config,samples,closedCount:samples.length,timedSampleCount},2,1.05)
+  const evaluate = (samples:number[],timedSampleCount=samples.length) => windowMetrics({config,samples,closedCount:samples.length,timedSampleCount},2,1)
   const recent = [1.2,-1]
   const good = evaluate([...recent,1,1,-1])
   const weak = evaluate([...recent,.1,-1,-.5])
@@ -65,11 +66,12 @@ test("Auto PF provenance survives checkpoint restart and children need fresh pro
   assert.ok(executed.length>10)
   assert.ok(executed.some(trade=>trade.executionProof?.autoPf?.mode === "fallback"))
   assert.ok(executed.every(trade=>trade.executionProof?.stage==="exec"&&trade.executionProof.checkedAt===trade.openedAt&&trade.executionProof.minPF>=1.15))
-  for (const [index,floor] of [1.1,1.1,1.1].entries()) {
+  for (const [index,stage] of (["base","main","real"] as const).entries()) {
     const proof = executed.find(trade=>trade.admission?.[index].autoPf?.mode==="set-history")!.admission![index]
     const lane = engine.snapshot().lanes.find(lane=>lane.id===proof.laneId)!
     assert.ok(lane.autoPf)
-    assert.equal(proof.minPF,Math.max(floor,autoPfMinimum(generateStrategyCatalog("test",catalog)[0].autoPfPolicy,proof.autoPf)))
+    const config=generateStrategyCatalog("test",catalog)[0]
+    assert.equal(proof.minPF,Math.max(stageMinimumPf(config,stage,engine.settings),autoPfMinimum(config.autoPfPolicy,proof.autoPf)))
   }
   const store = new StateStore(":memory:")
   try {

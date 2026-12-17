@@ -25,7 +25,7 @@ import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-contro
 import { STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
-import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
+import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
@@ -143,7 +143,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import configuration.") }
     finally { input.value = ""; setImporting(false) }
   }
-  const numberField = (field: (typeof NUMERIC_FIELDS)[number]) => (
+  const numberField = (field: (typeof ALL_NUMERIC_FIELDS)[number]) => (
     <label key={field.key} className="space-y-2 text-xs">
       <span className="block terminal-muted">{field.label}</span>
       <input aria-label={field.label} className="terminal-input w-full" type="number" min={field.min} max={field.max} step={field.step} required value={String(draft[field.key] ?? "")} onChange={event => change(field.key, event.target.value)} />
@@ -155,7 +155,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   )
   const windowOptions = [
     { value: "context", label: "Exact symbol and side" },
-    { value: "config", label: "Same configuration across symbols and sides" },
+    { value: "config", label: "Same configuration and side across symbols" },
     { value: "both", label: "Require both windows" },
   ]
   return (
@@ -273,14 +273,22 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mb-5 flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-[var(--terminal-accent)]" /><h3 className="text-sm font-semibold">Stage gates & completed evidence</h3></div>
             <p className="terminal-muted mb-5 text-xs">PF 1.0 is neutral. Each stage uses its own most recent completed samples. Exec accepts a fresh entry after its own blocks qualify. Live mirrors that entry using the same allocation and exit policy.</p>
             <div className="mb-5">{enumField("stageGateMode", "Stage progression", [{ value: "exec-branches", label: "Exec with independent Last N blocks" }, { value: "parent-branches", label: "Parent branches through Real" }, { value: "processed-sets", label: "Independent processed sets" }, { value: "continuous-ancestors", label: "Recheck all ancestor windows" }])}</div>
-            {!execEnabled&&<><div className="mb-3 grid gap-5 sm:grid-cols-2">
+            <div className="mb-3 grid gap-5 sm:grid-cols-2">
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
             </div>
-            <p className="terminal-muted mb-5 text-xs">Pooled windows use completed samples from the same configuration, strategy coordination and stage. Exchange entries still require the exact symbol and side to pass.</p>
-            <div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
+            <p className="terminal-muted mb-5 text-xs">Default qualification pools completed results across symbols for the same configuration, coordination, stage and direction, as in CTS-G. “Both” also requires the exact market lane. The final Exec End-20 check and every exchange entry use the exact symbol and side.</p>
+            {!execEnabled&&<><div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}</div>
+            <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="space-y-2 text-xs">
+                <span className="block terminal-muted">TP-step PF slope · 1–19 · default 3 = 30% of TP move</span>
+                <input aria-label="TP-step PF slope; default 3 means 30 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={19} step={1} value={Number(draft.tpStepMinPfMultiplier ?? 3)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
+                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 3) * 10}% · Default 30%; a 3-step TP at 0.1% per step starts at PF 1.09</span>
+              </label>
+              {PF_POLICY_FIELDS.map(numberField)}
+              {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
+            </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <div className="mt-4 space-y-1 text-xs">
               <label className="flex items-center gap-2">

@@ -109,6 +109,7 @@ test("Auto terms produce new lanes and an off policy keeps legacy lane identitie
   restored.processCandles("BTC-USDT", Array.from({ length: 300 }, (_, i) => bar(300 + i)))
   assert.ok(restored.snapshot().lanes.some(l => l.coordination === "dca" && l.current && !before.lanes[l.id]))
   const settings = flatEngineSettings(restored.settings, { symbolCount: 1, historyCandles: 100 })
+  settings.baseProfitFactor=1;settings.mainProfitFactor=1;settings.realProfitFactor=1
   assert.equal(validateConfiguration(settings).dcaAutoLastN, 4)
   assert.throws(() => validateConfiguration({ ...settings, dcaAutoMinSamples: 5 }), /cannot exceed/)
 })
