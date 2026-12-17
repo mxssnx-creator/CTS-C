@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ConfigStageWindows } from "../core/config-stage-windows"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
-import { flatEngineSettings, validateConfiguration } from "../core/settings-schema"
+import { DEFAULTS, flatEngineSettings, validateConfiguration } from "../core/settings-schema"
 import type { Candle, EngineState, LaneState, Stage } from "../core/types"
 
 const symbols = ["BTC-USDT", "ETH-USDT"]
@@ -25,12 +25,80 @@ function marketSeed() {
   return engine
 }
 
+test("pooled close counters include each settlement and exclude same-clock closes",()=>{
+  const engine=marketSeed(),internal=engine as any,lanes=Object.values(internal.state.lanes) as LaneState[]
+  const current=lanes.filter(lane=>internal.currentLane(lane)&&internal.stageScope(lane.config)!=="context")
+  assert.ok(current.length)
+  for(const lane of current){
+    const key=internal.configWindowKey(lane)
+    const members=current.filter(member=>internal.configWindowKey(member)===key)
+    const total=members.reduce((count,member)=>count+member.closedCount,0)
+    const latest=Math.max(0,...members.map(member=>member.sampleTimes?.[0]??0))
+    const all=internal.configWindows.evidence(lane,Infinity,250)
+    const atClock=internal.configWindows.evidence(lane,latest,250)
+    const sameClock=members.reduce((count,member)=>count+(member.sampleTimes??[]).filter(at=>at>=latest).length,0)
+    assert.equal(all.closedCount,total,`${lane.stage}/${lane.coordination}/${lane.direction}: lifetime pooled close count`)
+    assert.equal(atClock.closedCount,total-sameClock,`${lane.stage}/${lane.coordination}/${lane.direction}: same-clock closes must be excluded`)
+  }
+})
+
+test("seeded Base Set history is reconciled into its configuration window",()=>{
+  const engine=marketSeed(),template=Object.values(engine.exportState().lanes)[0]
+  const candidate:LaneState={...template,id:"seeded-base-set",stage:"base",samples:[],sampleTimes:[],closedCount:0}
+  const windows=new ConfigStageWindows()
+  windows.add(candidate,"base-config/normal/long")
+  candidate.samples=[3,-1]
+  candidate.sampleTimes=[300,100]
+  candidate.closedCount=3
+  windows.sync(candidate)
+  const evidence=windows.evidence(candidate,Infinity,3)
+  assert.deepEqual(evidence?.samples,[3,-1])
+  assert.equal(evidence?.closedCount,3,"bulk-copied lifetime closes are counted once")
+  assert.equal(windows.evidence(candidate,300,3)?.closedCount,2,"the close at the decision clock stays unavailable")
+})
+
+test("Exec branch config windows pool symbols by configuration and direction while preserving exact lanes", () => {
+  const engine=new TradingEngine({
+    ...settings, symbols, stageGateMode:"exec-branches", stageWindowScope:"config",
+    stageMinPF:{base:1,main:1,real:1},stageLastN:{base:4,main:3,real:4},
+    catalog:{...settings.catalog, strategyExecWindows:undefined},
+  })
+  const config=(engine as any).configs[0]
+  assert.ok(config)
+  assert.equal((engine as any).stageScope(config),"config","branch config scope pools the configuration tape")
+  const lane=(symbol:string,direction:"long"|"short")=>(engine as any).lane(symbol,config,direction,"normal","main") as LaneState
+  const btc=lane("BTC-USDT","long"), eth=lane("ETH-USDT","long"), short=lane("ETH-USDT","short")
+  const key=(value:LaneState)=>(engine as any).configWindowKey(value)
+  assert.equal(key(btc),key(eth),"same config, coordination, stage and direction pool across symbols")
+  assert.notEqual(key(eth),key(short),"long and short tapes stay independent")
+  btc.samples=[3,2];btc.sampleTimes=[300,100];btc.closedCount=2;eth.samples=[1];eth.sampleTimes=[200];eth.closedCount=1
+  const pooled=(engine as any).configWindows.evidence(btc,Infinity,3).samples
+  assert.deepEqual(pooled,[3,1,2])
+  assert.equal((engine as any).stageWindow(btc,"main",Infinity).qualified,true,"three pooled closes pass while the BTC lane alone has only two")
+  assert.deepEqual((engine as any).configWindows.evidence(short,Infinity,3).samples,[])
+
+  const autoPfEngine=new TradingEngine({
+    ...settings,symbols,stageGateMode:"exec-branches",stageWindowScope:"config",
+    stageMinPF:{base:1,main:1,real:1},stageLastN:{base:4,main:3,real:4},
+    catalog:{...settings.catalog,autoPfEnabled:true,autoPfMode:"set-history",autoPfFallback:1,autoPfMinSamples:3,
+      autoPfHistory:3,autoPfAdjustment:.75,autoPfMax:2,autoPfRecalcEvery:1,strategyExecWindows:undefined},
+  })
+  const autoConfig=(autoPfEngine as any).configs[0]
+  const autoLane=(symbol:string)=>(autoPfEngine as any).lane(symbol,autoConfig,"long","normal","main") as LaneState
+  const a=autoLane(symbols[0]),b=autoLane(symbols[1])
+  a.samples=[3,-1,-1];a.sampleTimes=[600,300,100];a.closedCount=3
+  b.samples=[1,2,-1];b.sampleTimes=[500,400,200];b.closedCount=3
+  const pooledAuto=(autoPfEngine as any).stageWindow(a,"main",Infinity)
+  assert.deepEqual(pooledAuto.autoPf,{mode:"set-history",samples:3,profit:0,loss:3})
+  assert.equal(pooledAuto.minPF,1.75,"Auto PF history and its recalc count are pooled with the configuration tape")
+})
+
 test("config windows select strictly earlier, newest own closes with stable ties and isolate sibling policies", () => {
   const engine = marketSeed()
   const template = Object.values(engine.exportState().lanes)[0]
   const lane = (id:string,samples:number[],sampleTimes?:number[]):LaneState => ({...template,id,samples,sampleTimes,closedCount:samples.length})
   const a = lane("a",[5,0,-2],[50,40,10]), b = lane("b",[8,4,-1],[60,40,20])
-  const legacy = lane("legacy",[99]), adjacent = lane("other",[199],[45])
+  const legacy = lane("legacy",[]), adjacent = lane("other",[199],[45])
   const book = new ConfigStageWindows()
   book.add(b,"group");book.add(a,"group");book.add(legacy,"group");book.add(adjacent,"other-stage-or-policy")
   assert.deepEqual(book.evidence(a,40,5)?.samples,[-1,-2])
@@ -165,7 +233,15 @@ test("Micro override requires both windows and setting edits cannot reuse derive
   assert.ok(newMain.every(lane=>!before.lanes[lane.id]&&lane.windowScope==="both"&&lane.configWindow))
   assert.deepEqual(Object.values(engine.exportState().lanes).filter(lane=>lane.stage==="base").map(lane=>lane.id),
     Object.values(before.lanes).filter(lane=>lane.stage==="base").map(lane=>lane.id))
-  const flat=validateConfiguration(flatEngineSettings(engine.settings,{symbolCount:2,historyCandles:100}))
+  const form=flatEngineSettings(engine.settings,{symbolCount:2,historyCandles:100})
+  form.baseProfitFactor=1;form.mainProfitFactor=1;form.realProfitFactor=1
+  const flat=validateConfiguration(form)
   assert.equal(flat.stageWindowScope,"config");assert.equal(flat.microStageWindowScope,"both")
   assert.throws(()=>validateConfiguration({stageWindowScope:"other"},{partial:true}),/stageWindowScope/)
+})
+
+test("Exec defaults pool configuration windows while legacy engine defaults remain exact-lane",()=>{
+  assert.equal(validateEngineSettings().stageWindowScope,"context")
+  assert.equal(validateEngineSettings({stageGateMode:"exec-branches"}).stageWindowScope,"config")
+  assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"config")
 })

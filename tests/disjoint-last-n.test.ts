@@ -36,7 +36,7 @@ test("unknown retained outcomes cannot qualify ordinary, disjoint or Axis window
  assert.equal(disjoint.qualified,false);assert.equal(disjoint.pfState,'unknown');assert.equal(disjoint.profitFactor,null);
  assert.equal(formatProfitFactor(null,'unknown'),'— · unknown');
 
- const engine=new TradingEngine({symbols:['BTC-USDT'],catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Trend']},coordinations:{axis:{enabled:true,previous:2,last:1,outcome:'any'},block:{enabled:false,steps:2,ratio:.2,mode:'shared'},dca:{enabled:false,steps:1,distancePct:1,multiplier:1}}});
+ const engine=new TradingEngine({symbols:['BTC-USDT'],stageWindowScope:'context',catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Trend']},coordinations:{axis:{enabled:true,previous:2,last:1,outcome:'any'},block:{enabled:false,steps:2,ratio:.2,mode:'shared'},dca:{enabled:false,steps:1,distancePct:1,multiplier:1}}});
  const internal=engine as any,config=internal.configs[0],normal=internal.lane('BTC-USDT',config,'long','normal','base');
  normal.samples=[1,null,2];normal.closedCount=3;
  assert.equal(internal.axisAllows('BTC-USDT',config,'long','base'),false);

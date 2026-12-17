@@ -46,6 +46,12 @@ def table(title, key_heads, rows, note=""):
     return f"<section><h3>{html.escape(title)}</h3>{('<p class=note>' + html.escape(note) + '</p>') if note else ''}<table class=sortable><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"
 
 
+def detail_table(title, headers, rows):
+    head = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{html.escape(str(v if v is not None else '—'))}</td>" for v in row) + "</tr>" for row in rows)
+    return f"<section><h3>{html.escape(title)}</h3><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"
+
+
 def split_stage(table_data, stage):
     out = []
     prefix = stage + "/"
@@ -75,6 +81,33 @@ def main():
             f"Memory guard: engaged={guard.get('engaged')}, refused lane spawns={guard.get('blockedSpawns')}, heap {guard.get('heapMB')} of {guard.get('limitMB')} MB.") + "</p>")
     parts.append("<p class=note>Every close is net of the modeled round-trip cost. PF = profit / loss of the net returns of the closes; cash PF weights by position size. "
                  "Orders = entries + additions + closes. Symbols: " + html.escape(", ".join(S["symbols"])) + "</p>")
+    if d.get("settings"):
+        settings_text = html.escape(json.dumps(d["settings"], indent=2, ensure_ascii=False, sort_keys=True))
+        parts.append(f"<details><summary>Exact effective simulation settings</summary><pre class=settings>{settings_text}</pre></details>")
+    for window in windows:
+        counters = window.get("counters", {})
+        parts.append(f"<h2>Run window {window.get('window', '?')} · {html.escape(str(window.get('simStart', '')))} — {html.escape(str(window.get('simEnd', '')))}</h2>")
+        parts.append("<p>" + html.escape(
+            f"Events: {counters.get('events', 0):,}; opens {counters.get('opened', 0):,}; adds {counters.get('added', 0):,}; closes {counters.get('closed', 0):,}; "
+            f"intents {window.get('intents', 0):,}; Live net {window.get('liveNet', 0):,.4f} USDT; Live max drawdown {window.get('liveMaxDrawdownUsdt', 0):,.4f} USDT; "
+            f"engine max drawdown {window.get('engineMaxDrawdownPct', 0):,.3f}%.") + "</p>")
+        stage_rows = []
+        for stage, row in window.get("stages", {}).items():
+            stage_rows.append([stage, row.get("lanes"), row.get("enoughSamples"), row.get("enoughPct"), row.get("qualified"), row.get("qualifiedPct"),
+                               row.get("closedInWindow"), row.get("pfInWindow", row.get("pfStateInWindow"))])
+        if stage_rows:
+            parts.append(detail_table("Current gate state at end of window", ["stage", "current lanes", "enough samples", "enough %", "qualified", "qualified %", "closes in window", "PF in window"], stage_rows))
+        stage_rows = [[row.get("stage"), row.get("closed"), row.get("profitFactor", row.get("pfState")), row.get("netPnl"),
+                       row.get("postClosed"), row.get("postProfitFactor", row.get("postPfState")), row.get("executedClosed"), row.get("executedProfitFactor", row.get("executedPfState"))]
+                      for row in window.get("allAvailableStages", [])]
+        if stage_rows:
+            parts.append(detail_table("All available outcomes, including prehistory and post-stage children", ["stage", "closes", "PF", "net PnL", "post closes", "post PF", "executed closes", "executed PF"], stage_rows))
+        last_n_rows = [[row.get("stage"), row.get("long"), row.get("short"), row.get("minimal"), row.get("shortPolarity"), row.get("minimalPolarity"),
+                        row.get("lanes"), row.get("closed"), row.get("profitFactor"), row.get("gateProfitFactor"), row.get("netPnl"),
+                        row.get("qualifiedLanes"), row.get("postClosed"), row.get("postProfitFactor")]
+                       for row in window.get("lastNConfigs", [])]
+        if last_n_rows:
+            parts.append(detail_table("Every configured Last-N lane policy", ["stage", "Long", "Short", "Last", "Short outcome", "Last outcome", "lanes", "closes", "all PF", "gate PF", "net PnL", "qualified lanes", "post closes", "post PF"], last_n_rows))
     # Stage summary
     rows = [row_cells([st], T["stage"][st]) for st in STAGES if st in T["stage"]]
     parts.append(table("Stages", ["stage"], rows))
@@ -84,6 +117,7 @@ def main():
         ("Indication types", "stageType", ["type"]),
         ("Types by coordination", "stageTypeCoord", ["type", "coordination"]),
         ("Ranges and exit families", "stageRangeFam", ["range", "exit family"]),
+        ("Configurations and strategies", "config", ["range / TP / SL / strategy / exit"]),
         ("Take-profit and stop steps (1 step = 0.1 % of price)", "stageTpSl", ["range / TP / SL steps"]),
         ("Side", "stageDir", ["side"]),
     ]

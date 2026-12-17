@@ -103,6 +103,7 @@ test("manual Block keeps its existing Set IDs and new Auto settings form a disti
   assert.ok(ids().length)
   assert.ok(ids().every(id => !previous.includes(id)))
   const fields = flatEngineSettings(engine.settings, { symbolCount: 1, historyCandles: 100 })
+  fields.baseProfitFactor=1;fields.mainProfitFactor=1;fields.realProfitFactor=1
   assert.equal(validateConfiguration(fields).blockAutoLastN, 4)
   assert.throws(() => validateConfiguration({ ...fields, blockAutoMinSamples: 5 }), /Block Auto minimum observations/)
 })

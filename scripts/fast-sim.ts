@@ -19,7 +19,7 @@ import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
-import {execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
+import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -155,11 +155,27 @@ async function main() {
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
-    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
+    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', stageWindowScope: 'config', catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
     engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting
     const configs = new Map(generateEngineCatalog(engine.settings).map(c => [c.id, c] as const)); catalogCount = configs.size
+    if (!report.settings) {
+      const effective=engine.settings, catalog=effective.catalog as Record<string, unknown>, rows=[...configs.values()]
+      const values=(key:keyof StrategyConfig)=>[...new Set(rows.map(config=>config[key]).filter(value=>value!==undefined))]
+      report.settings={
+        stageGateMode:effective.stageGateMode,stageWindowScope:effective.stageWindowScope,microStageWindowScope:effective.microStageWindowScope,
+        stageLastN:effective.stageLastN,stageMinPF:effective.stageMinPF,execMinPF:effective.execMinPF??DEFAULT_EXEC_MIN_PF,
+        execEndWindow:effective.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:effective.execEndMinPF??effective.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:effective.rangeMinPF??{},
+        tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??3,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthPct:catalog.stageMinPfGrowthPct??20,
+        strategyExecWindows:catalog.strategyExecWindows,strategyStageCoordinations:catalog.strategyStageCoordinations,
+        volumeFactor:effective.volumeFactor,volumeRatios:effective.volumeRatios,coordinations:effective.coordinations,
+        strategy:{geometry:catalog.strategyGeometry,ranges:values("range"),indicationTypes:values("type"),indicationSources:values("indicationSourceId"),
+          tpSteps:values("tpStep"),slSteps:values("slStep"),exitModes:values("exitMode"),signalPeriods:catalog.strategySignalPeriods,
+          signalTimeframes:values("signalTimeframeMinutes"),enabledRanges:catalog.strategyEnabledRanges,lowRangeSources:catalog.strategyLowRangeSources,
+          signalsSources:catalog.strategySignalsSources,stepAddsCosts:catalog.stepAddsCosts,maxSlTpRatio:catalog.strategyMaxSlTpRatio},
+      }
+    }
     let t0 = performance.now()
     for (let at = 0; at < prehistBars; at += 240) for (const s of symbols) engine.processCandles(s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240)), {allowExecution: false, eventLimit: 0})
     const prehistWindowMs = performance.now() - t0; prehistMs += prehistWindowMs
@@ -308,7 +324,7 @@ async function main() {
   console.log('\nInvariants')
   let failed = 0
   for (const [name, c] of [...checks].sort((a, b) => a[0].localeCompare(b[0]))) { failed += c.fail ? 1 : 0; console.log(`  ${c.fail ? 'FAIL' : 'ok  '} ${name}  (${c.pass} ok, ${c.fail} failed)${c.fail ? '\n        e.g. ' + c.examples.join('\n             ') : ''}`) }
-  report.summary = {symbols, configsPerSymbol: catalogCount, simCandles: totalSimCandles, prehistMs, simMs, candlesPerSecond: totalSimCandles / simSeconds, chunkP50Ms: pct(chunkMs, .5), chunkP95Ms: pct(chunkMs, .95), peakHeapMB: peakHeap / 1e6, failedInvariants: failed}
+  report.summary = {symbols, configsPerSymbol: catalogCount, simCandles: totalSimCandles, prehistMs, simMs, candlesPerSecond: totalSimCandles / simSeconds, chunkP50Ms: pct(chunkMs, .5), chunkP95Ms: pct(chunkMs, .95), peakHeapMB: peakHeap / 1e6, peakRssMB: peakRss / 1e6, failedInvariants: failed}
   report.tables = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, Object.fromEntries([...m].map(([key, a]) => [key, a.row()]))]))
   report.invariants = Object.fromEntries(checks)
   flushNdjson()

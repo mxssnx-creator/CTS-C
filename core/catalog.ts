@@ -196,9 +196,9 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
 }
 
 /**
- * A range with its own minimum PF owns the whole floor of its lanes. Auto PF's fallback is a floor too (1.10 by default), so a
- * range floor below it would never take effect; the fallback of that range's configurations drops to the range floor, and weak
- * recent history still raises the burden on top of it. A range floor at or above the fallback leaves the policy unchanged.
+ * A range floor raises, but never replaces, the TP-step and progressive stage floors. Auto PF's fallback is another floor; lower
+ * per-range fallbacks are aligned to the configured range floor so the range setting remains effective, while weak recent history
+ * can still raise the burden further.
  */
 function rangeAutoFallback(configs: StrategyConfig[], floors: EngineSettings["rangeMinPF"]): StrategyConfig[] {
   if (!floors) return configs

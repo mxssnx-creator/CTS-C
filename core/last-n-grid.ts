@@ -19,8 +19,8 @@ export const EXEC_LONG_MODES = ["none", "inherit"] as const
 export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
 export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
-export const DEFAULT_EXEC_MIN_PF = 1.1
-/** The End gate: an Exec lane reaches Live only while its last 20 closes still reach the minimum PF. 0 switches it off. */
+export const DEFAULT_EXEC_MIN_PF = 1
+/** Before Live, Exec must also pass an independent positive Short-only window of 20 closes. 0 switches it off. */
 export const DEFAULT_EXEC_END_WINDOW = 20
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
@@ -39,28 +39,28 @@ export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
  * 355 candles per second and 182 MB for this grid (12 Base windows and 6 per later stage, 2,592 paths). The Base counts are cheap (the
  * probe lane is shared), the later stages are not (`docs/step-geometry.md`, "Window grid and memory").
  */
-/** Base counts of the stage-policy table: long 10-60, short 6, 9, 12, negative last 0-5; Main and Real use last only; Exec adds a short 10 that needs two wins. */
+/** Base uses Long 10-60, Short 6/9/12, and negative Last 0-5. Main, Real, and Exec each test Short 5/10/20 plus negative Last 1. */
 const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
 const specLast = { last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
-const specChild = { ...specLast, short: [0], long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+const specChild = { last: [1], lastOutcomes: NEGATIVE_EXEC_OUTCOME, short: [5, 10, 20], long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 export const SPEC_EXEC_WINDOWS: ExecWindows = {
   base: { ...specLast, long: SPEC_LONG, short: [6, 9, 12] }, main: specChild, real: specChild,
-  exec: { ...specChild, short: [10] },
+  exec: { ...specChild },
 }
-/** Minimum winning closes of the Exec short block of 10. */
+/** Minimum winning closes for the separate Exec Short-10 qualification policy when selected. */
 export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
 const compactBase = { short: [6, 9] as const, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
-const leanChild = { short: [4] as readonly number[], last: [1, 2] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
+const leanChild = { short: [5, 10, 20] as readonly number[], last: [1] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 /**
- * 96 paths: 12 Base windows (long 10 and 30, short 6 and 9, last 1-3) and short 4 with last 1 and 2 at each later stage. On 30 symbols
+ * 324 paths: 12 Base windows (long 10 and 30, short 6 and 9, last 1-3) and Short 5, 10 and 20 with Last 1 at each later stage. On 30 symbols
  * (72 h prehistory, 72 h trading) the earlier 2,592-path grid engaged the memory guard (7.7 GB peak heap, 67 candles per second, 540,000
  * refused lanes) while this grid never did (3.9 GB, 110 candles per second) and the stage PFs were the same (`docs/step-geometry.md`).
  */
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: { ...compactBase, long: COMPACT_LONG_COUNTS }, main: leanChild, real: leanChild, exec: leanChild }
-/** The 2,592-path grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
+/** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
 export const WIDE_COMPACT_EXEC_WINDOWS: ExecWindows = { base: { ...compactShortLast, short: [6, 9], long: COMPACT_LONG_COUNTS }, main: compactInherited, real: compactInherited, exec: compactInherited }
@@ -85,9 +85,9 @@ export const REQUESTED_EXEC_WINDOWS: ExecWindows = {
 
 export function stageShortCounts(stage: EvaluationStage): readonly number[] {
   if (stage === "base") return BASE_SHORT_COUNTS
-  const counts = stage === "main" ? [0, ...DEFAULT_SHORT_COUNTS, 10, 15, 20, 25]
-    : stage === "real" ? [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25]
-    : [0, ...EXTENDED_SHORT_COUNTS, 10, 15, 25, 40]
+  const counts = stage === "main" ? [0, 5, ...DEFAULT_SHORT_COUNTS, 10, 15, 20, 25]
+    : stage === "real" ? [0, 5, ...EXTENDED_SHORT_COUNTS, 10, 15, 25]
+    : [0, 5, ...EXTENDED_SHORT_COUNTS, 10, 15, 25, 40]
   return [...new Set(counts)].sort((a,b)=>a-b)
 }
 

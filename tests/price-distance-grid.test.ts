@@ -5,6 +5,8 @@ import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
 import { LAST_N_STAGES } from "../core/last-n-grid"
 import { STOP_DISTANCE_PCTS, TRAIL_DISTANCE_PCTS } from "../core/protection-grid"
 import { DEFAULTS, configurationCount, hydrate, validateConfiguration } from "../core/settings-schema"
+import { autoPfMinimum } from "../core/auto-pf"
+import { stageMinimumPf } from "../core/stage-pf"
 import { LEGACY_EXIT_MODES, type Candle } from "../core/types"
 
 test("all exact protection distances and both trailing types have their own catalog IDs and Auto PF", () => {
@@ -17,7 +19,7 @@ test("all exact protection distances and both trailing types have their own cata
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length)
   assert.deepEqual([...new Set(rows.map(row => +(row.stoploss * 100).toFixed(1)))], STOP_DISTANCE_PCTS)
   assert.deepEqual([...new Set(rows.filter(row => row.trailing).map(row => row.trailDistancePct))], TRAIL_DISTANCE_PCTS)
-  assert.ok(rows.every(row => (row.autoPfPolicy?.fallback ?? 0) > 1 && row.stageLastN?.base))
+  assert.ok(rows.every(row => (row.autoPfPolicy?.fallback ?? 0) >= 1 && row.stageLastN?.base))
   assert.deepEqual(hydrate(Object.fromEntries(Object.entries(settings).map(([key, value]) =>
     [key, typeof value === "object" ? JSON.stringify(value) : String(value)]))), settings)
   assert.throws(() => generateStrategyCatalog("offline", { ...settings, strategyStopDistancePcts: [.21] }), /0.1 percentage-point/)
@@ -58,7 +60,7 @@ test("Base, Main, Real and restored Live retain the owning exact geometry and La
       const stage = LAST_N_STAGES[i]
       assert.equal(proof.required, lane.config.stageLastN?.[stage])
       assert.equal(proof.windowScope, "both")
-      assert.equal(proof.minPF, Math.max(settings.stageMinPF[stage], lane.config.autoPfFloor!))
+      assert.equal(proof.minPF, Math.max(stageMinimumPf(lane.config, stage, engine.settings), lane.config.autoPfFloor ?? 0, autoPfMinimum(lane.config.autoPfPolicy, proof.autoPf)))
       assert.equal(actual.lanes[proof.laneId].configId, lane.configId)
       assert.equal(actual.lanes[proof.laneId].stage, stage)
     }

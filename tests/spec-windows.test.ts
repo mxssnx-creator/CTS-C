@@ -7,16 +7,14 @@ import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
 import { generateStrategyCatalog } from "../core/catalog"
 import type { Candle } from "../core/types"
 
-test("the stage-policy table is a valid grid: 108 Base profiles per configuration, six children per admitted parent", () => {
+test("the stage-policy table includes the configured Short windows for every downstream stage", () => {
   const windows = checkExecWindows(SPEC_EXEC_WINDOWS)
   assert.deepEqual(windows.base.long, [10, 20, 30, 40, 50, 60])
   assert.deepEqual(windows.base.short, [6, 9, 12])
   assert.deepEqual(windows.base.last, [0, 1, 2, 3, 4, 5])
-  for (const stage of ["main", "real"] as const) assert.deepEqual([windows[stage].long, windows[stage].short, windows[stage].last], [["none"], [0], [0, 1, 2, 3, 4, 5]])
-  assert.deepEqual([windows.exec.long, windows.exec.short, windows.exec.last], [["none"], [10], [0, 1, 2, 3, 4, 5]])
+  for (const stage of ["main", "real", "exec"] as const) assert.deepEqual([windows[stage].long, windows[stage].short, windows[stage].last], [["none"], [5, 10, 20], [1]])
   assert.equal(6 * 3 * 6, 108)
-  // Main and Real with last 0 would check nothing at all and are skipped (5 variants each); Exec keeps its short block of 10 (6).
-  assert.equal(execPathCount(windows), 108 * 5 * 5 * 6)
+  assert.equal(execPathCount(windows), 108 * 3 * 3 * 3)
 })
 
 test("the Exec short block of 10 also needs two wins, and a block without the rule is unchanged", () => {
@@ -39,8 +37,9 @@ test("only the Exec stage gets the two-win rule, in the id, the policy and a res
   const base = plan.variants(geometry, undefined, "base")
   assert.equal(base.length, 108)
   const real = plan.variants(plan.variants(plan.variants(base[0], "normal", "main")[0], "normal", "real")[0], "normal", "exec")
-  assert.equal(real.length, 6)
-  assert.ok(real.every(config => config.branch!.windows!.exec!.shortMinWins === 2 && config.id.includes("-w2")))
+  assert.equal(real.length, 3)
+  assert.ok(real.filter(config=>config.branch!.windows!.exec!.short===10).every(config => config.branch!.windows!.exec!.shortMinWins === 2 && config.id.includes("-w2")))
+  assert.ok(real.filter(config=>config.branch!.windows!.exec!.short!==10).every(config => config.branch!.windows!.exec!.shortMinWins === undefined))
   assert.ok(plan.variants(base[0], "normal", "main").every(config => config.branch!.windows!.main!.shortMinWins === undefined))
 })
 

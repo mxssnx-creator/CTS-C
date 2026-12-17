@@ -8,9 +8,9 @@ export interface BlockPolicy { long:number; short:number; minimal:number; shortP
   shortMinWins?:number }
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
-  if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>200||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
+  if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
     (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||(p.shortMinWins!==undefined&&(!Number.isSafeInteger(p.shortMinWins)||p.shortMinWins<1||p.shortMinWins>p.short))||
-    !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity))throw new Error('Invalid disjoint Last-N policy');
+    !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity))throw new Error(`Invalid disjoint Last-N policy: ${JSON.stringify(p)}`);
 }
 export const blockRequired=(p:BlockPolicy)=>p.long+p.short+p.minimal;
 const blockKeys = new WeakMap<BlockPolicy,string>();
@@ -68,7 +68,7 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
 }
 /** One prefix per exact configuration can evaluate all 1,560 policies without copying position arrays. */
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
-  checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
+  checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<1)throw new Error('Last-N PF floor must be at least one');
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,!p.lastRequiresPF);
   let short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity);
   if(p.shortMinWins&&short.state==='qualified'&&pre.wins[Math.min(pre.n,p.minimal+p.short)]-pre.wins[Math.min(pre.n,p.minimal)]<p.shortMinWins)short={...short,state:'failed'};

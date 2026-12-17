@@ -5,6 +5,8 @@ interface Row { at: number; laneId: string; value: number }
 interface Group {
   lanes: LaneState[]
   latest: number
+  closedCount: number
+  counts: Map<LaneState, number>
   unknownClock: boolean
   memo?: { before: number; limit: number; value: WindowEvidence }
 }
@@ -18,22 +20,32 @@ export class ConfigStageWindows {
     if (this.membership.has(lane)) return
     let group = this.groups.get(key)
     if (!group) {
-      group = { lanes: [], latest: 0, unknownClock: false }
+      group = { lanes: [], latest: 0, closedCount: 0, counts:new Map(), unknownClock: false }
       this.groups.set(key, group)
     }
     group.lanes.push(lane)
     this.membership.set(lane, group)
-    const times = lane.sampleTimes ?? []
-    const badClock = times.length > lane.samples.length || times.some((time, i) =>
-      !Number.isFinite(time) || time <= 0 || (i > 0 && time > times[i - 1]))
-    group.unknownClock ||= badClock
-    this.settled(lane, times[0] ?? 0)
+    this.sync(lane)
   }
 
   settled(lane: LaneState, at: number): void {
     const group = this.membership.get(lane)
     if (group) {
       group.latest = Math.max(group.latest, at)
+      this.sync(lane)
+    }
+  }
+
+  /** Reconcile a lane whose retained history or lifetime counters were copied in bulk. */
+  sync(lane: LaneState): void {
+    const group = this.membership.get(lane)
+    if (group) {
+      const previous=group.counts.get(lane)??0
+      group.closedCount+=lane.closedCount-previous
+      group.counts.set(lane,lane.closedCount)
+      const times=lane.sampleTimes??[]
+      group.latest=Math.max(group.latest,times[0]??0)
+      group.unknownClock ||= times.length!==lane.samples.length || times.some((time,i)=>!Number.isFinite(time)||time<=0||(i>0&&time>times[i-1]))
       group.memo = undefined
     }
   }
@@ -67,7 +79,13 @@ export class ConfigStageWindows {
       rows = merged
     }
     const samples = group.unknownClock ? [NaN] : rows.map(row => row.value)
-    const value = {config: lane.config, samples, closedCount: samples.length}
+    let excluded = 0
+    if (!group.unknownClock && cutoff!==Infinity) for (const member of group.lanes) {
+      const times = member.sampleTimes ?? []
+      for (const time of times) { if(time<cutoff)break; excluded++ }
+    }
+    const closedCount=group.unknownClock?0:Math.max(0,group.closedCount-excluded)
+    const value = {config: lane.config, samples, closedCount, timedSampleCount: samples.length}
     group.memo = {before: cutoff, limit, value}
     return value
   }

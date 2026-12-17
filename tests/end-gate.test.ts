@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
 import { DEFAULT_EXEC_END_WINDOW } from "../core/last-n-grid"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
+import { blockPolicyKey } from "../shared/cts-lastn/blocks"
 import type { Candle, EngineSettings } from "../core/types"
 
 const symbol = "BTC-USDT"
@@ -38,11 +39,13 @@ test("the End gate defaults to the last 20 closes and is a setting of the form, 
   assert.equal(DEFAULT_EXEC_END_WINDOW, 20)
   assert.equal(DEFAULTS.execEndWindow, 20)
   assert.equal(hydrate({}).execEndWindow, 20)
+  assert.equal(DEFAULTS.execEndMinPF, 1)
+  assert.equal(DEFAULTS.execMinPF, 1)
   assert.equal(validateConfiguration({ ...DEFAULTS, execEndWindow: 0 }).execEndWindow, 0)
   assert.throws(() => validateConfiguration({ ...DEFAULTS, execEndWindow: 251 }))
-  assert.throws(() => validateConfiguration({ ...DEFAULTS, execEndMinPF: 1 }))
+  assert.equal(validateConfiguration({ ...DEFAULTS, execEndMinPF: 1 }).execEndMinPF, 1)
   assert.throws(() => validateEngineSettings({ ...base, execEndWindow: 1.5 }), /End window/)
-  assert.throws(() => validateEngineSettings({ ...base, execEndMinPF: 1 }), /End PF/)
+  assert.equal(validateEngineSettings({ ...base, execEndMinPF: 1 }).execEndMinPF, 1)
   assert.equal(validateEngineSettings(base).execEndWindow, undefined, "an unset engine value means the default of 20")
 })
 
@@ -64,5 +67,11 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     if (lane.stage !== "live") continue
     const exec = Object.values(gated.engine.exportState().lanes).find(item => item.id === lane.parentProof!.at(-1)!.laneId)!
     assert.ok(exec.closedCount >= 20, "every Live entry of the gated run came from an Exec lane with at least 20 closes")
+    const proof=lane.open?.admission?.at(-1)?.endGate ?? lane.parentProof?.at(-1)?.endGate
+    assert.ok(proof, "the Exec proof records the additional End evaluation")
+    assert.equal(proof.count,20)
+    assert.equal(proof.required,20)
+    assert.ok(proof.minPF>=1, "the End evaluation carries its own resolved PF floor")
+    assert.equal(proof.blockPolicyKey,blockPolicyKey({long:0,short:20,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
   }
 })
