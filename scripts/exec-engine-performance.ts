@@ -37,9 +37,12 @@ async function main() {
   const snapshot=engine.snapshot({laneLimit:0,positionLimit:0})
   const exec=snapshot.stages.find(s=>s.stage==="exec")!
   const live=snapshot.stages.find(s=>s.stage==="live")!
+  const fundedLiveClosed=engine.exportState().lanes
+  const liveExecuted=Object.values(fundedLiveClosed).filter(lane=>lane.stage==="live").reduce((n,lane)=>n+(lane.executed?.closed??0),0)
+  const fundedLiveOpen=snapshot.positions.filter(position=>position.stage==="live"&&position.executed)
   assert.equal(snapshot.processedCandles,symbols.length*up.length)
-  assert.equal(exec.executed!.closed,live.closed)
-  assert.equal(exec.executed!.open,live.open)
+  assert.equal(exec.executed!.closed,liveExecuted)
+  assert.equal(exec.executed!.open,fundedLiveOpen.length)
   assert.equal(snapshot.intents.length,0)
   if(active) {
     assert.equal(snapshot.catalogCount,4)

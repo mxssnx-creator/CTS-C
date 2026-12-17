@@ -100,7 +100,7 @@ function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<Trad
 }
 
 function allAvailableStageMetrics(stages: ReturnType<TradingEngine['snapshot']>['stages']) {
-  return stages.filter(row=>['base','main','real','exec'].includes(row.stage)).map(row=>({
+  return stages.filter(row=>['base','main','real','exec','live'].includes(row.stage)).map(row=>({
     stage:row.stage,closed:row.closed,profitFactor:measuredPf(row),pfState:row.pfState,netPnl:row.netPnl,
     validatedWindow:row.validatedWindow,
     postClosed:row.postStage?.closed??null,postProfitFactor:measuredPf(row.postStage),postPfState:row.postStage?.pfState??'empty',
@@ -188,7 +188,7 @@ async function main() {
         if (e.type === 'closed' && e.trade) {
           counters.closed++
           const t = e.trade, cfg = ((engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined) ?? configs.get(baseId(t.configId)), fam = familyOf(cfg), range = cfg?.range ?? '?'
-          if (t.stage === 'live') win.trades.push(t) // only Live closes are replayed afterwards; everything else is accumulated, so a day of Base closes is not kept in memory
+          if (t.stage === 'live' && t.executed) win.trades.push(t) // Only funded Live outcomes feed realized equity; rejected continuation shadows remain in stage PF totals.
           if (ndjsonFile && t.stage === ndjsonStage && (!ndjsonCoord || t.coordination === ndjsonCoord)) {
             ndjson.push([baseId(t.configId), t.symbol, t.direction, t.coordination, t.openedAt, t.closedAt, t.netReturnPct.toFixed(5), t.reason].join('\t'))
             if (ndjson.length >= 20000) flushNdjson()
@@ -235,6 +235,10 @@ async function main() {
           if (t.stage !== 'base') {
             check('staged trade carries its admission chain', (t.admission?.length ?? 0) > 0, () => `${t.id} ${t.stage}`)
             check('every admission proof was qualified', (t.admission ?? []).every(p => p.qualified), () => `${t.id} ${t.stage}`)
+            if(t.stage==='live'&&t.executed&&(engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0){
+              const proof=t.executionProof?.continuation,required=engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
+              check('funded Live trade passed its prior continuation PF window',Boolean(proof?.qualified&&proof.required===required&&proof.count===required&&proof.checkedAt===t.openedAt&&proof.profitFactor!==null&&proof.profitFactor>=proof.minPF),()=>`${t.id} continuation ${JSON.stringify(proof)}`)
+            }
           }
         }
       }})
@@ -256,10 +260,11 @@ async function main() {
     }
     // Last-N lane audit.
     for (const lane of after.lanes) {
-      // A mirrored Live lane (the Exec position it copies carries the evidence) has no window of its own: 0 of 0, never enough.
-      check('lane: enough samples iff count >= required', lane.required === 0 || lane.enoughSamples === (lane.count >= lane.required), () => `${lane.id} ${lane.count}/${lane.required}`)
+      // Config scope pools across matching lanes; Both requires its exact and pooled windows.
+      check('lane: enough samples requires complete exact and pooled windows', !lane.enoughSamples ||
+        (lane.count >= lane.required && (!lane.configWindow || lane.configWindow.count >= lane.required)), () => `${lane.id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
       check('lane: qualified implies enough samples and PF at or above the floor', !lane.qualified || (lane.enoughSamples && (lane.profitFactor ?? 0) >= lane.minPF - 1e-9), () => `${lane.id} pf ${lane.profitFactor} floor ${lane.minPF}`)
-      check('lane: sample count within the window', lane.count <= lane.required, () => `${lane.id} ${lane.count}/${lane.required}`)
+      check('lane: sample count within the window', lane.count <= lane.required && (!lane.configWindow || lane.configWindow.count <= lane.required), () => `${lane.id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
     }
     // The snapshot already carries the intents. A full export clones every lane
     // and retained sample, even though the audit only reads intent fields.
@@ -271,6 +276,7 @@ async function main() {
     const liveClosed = win.trades.filter(t => t.stage === 'live')
     let equity = 0, peak = 0, maxDd = 0
     for (const t of [...liveClosed].sort((a, b) => a.closedAt - b.closedAt)) { equity += t.netPnl; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
+    check('engine realized equity equals funded Live settlements',close(after.equity-before.equity,equity,1e-8,1e-7),()=>`engine delta ${after.equity-before.equity} vs funded Live ${equity}`)
     const stages = Object.fromEntries(after.stages.map(stage => {
       const row = bucket(win.stage, stage.stage)
       const pf = describeProfitFactor(row.profit, row.loss, row.n)

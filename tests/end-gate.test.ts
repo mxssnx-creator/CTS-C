@@ -71,7 +71,21 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.ok(proof, "the Exec proof records the additional End evaluation")
     assert.equal(proof.count,20)
     assert.equal(proof.required,20)
+    assert.equal(proof.windowScope,"config","the final gate uses the same pooled per-configuration scope as the stages")
     assert.ok(proof.minPF>=1, "the End evaluation carries its own resolved PF floor")
     assert.equal(proof.blockPolicyKey,blockPolicyKey({long:0,short:20,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
+  }
+  assert.ok(gated.engine.snapshot().stages.find(stage=>stage.stage==="live")?.validatedWindow,
+    "Live exposes the rolling Exec-window check on its own realized outcomes")
+  const funded=gated.engine.exportState().lanes
+  const liveFundedCloses=Object.values(funded).filter(lane=>lane.stage==="live").reduce((n,lane)=>n+(lane.executed?.closed??0),0)
+  assert.equal(gated.engine.snapshot().stages.find(stage=>stage.stage==="exec")!.executed!.closed,liveFundedCloses,
+    "Executed PF counts only the Live positions that actually passed continuation")
+  const actual=gated.engine.retainedLiveCloses().filter(trade=>trade.executed)
+  assert.equal(actual.length,liveFundedCloses)
+  for(const trade of actual){
+    const proof=trade.executionProof?.continuation
+    assert.ok(proof?.qualified&&proof.count===20&&proof.required===20&&proof.checkedAt===trade.openedAt)
+    assert.ok(proof.profitFactor!>=proof.minPF)
   }
 })

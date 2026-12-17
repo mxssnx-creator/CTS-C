@@ -527,12 +527,11 @@ export class TerminalRuntime {
     const s=this.engine.snapshot({laneLimit:500,positionLimit:1000,positionStage:'live',includeCoordinationStats:true}), account=this.store.get<{equity:number;updatedAt:number}>('account')
     const exec = s.settings.stageGateMode === "exec-branches"
     const stages=Object.fromEntries(s.stages.filter(stage=>stage.stage!=="exec"||exec||stage.lanes).map(stage=>{
-      const mirror = exec && stage.stage === "live"
-      const sampleSizes = exec ? { ...(mirror && { directMirror: true }) } : { required: stage.stage === "exec" ? undefined : s.settings.stageLastN[stage.stage === "live" ? "real" : stage.stage] }
+      const sampleSizes = exec ? {} : { required: stage.stage === "exec" ? undefined : s.settings.stageLastN[stage.stage === "live" ? "real" : stage.stage] }
       const candidates = stage.baseCandidates
       const eligibleForSampling = candidates?.observed ?? stage.currentLanes
       const enoughSamples = candidates?.enoughSamples ?? stage.currentEnoughSamples
-      return [stage.stage,{sets:stage.currentLanes,allSets:stage.lanes,retiredSets:stage.lanes-stage.currentLanes,eligible:stage.stage==='live'?stage.admissionReady:stage.currentQualified,enoughSamples:mirror?null:enoughSamples,sampleSetCount:eligibleForSampling,samplesPercent:!mirror&&eligibleForSampling?100*enoughSamples/eligibleForSampling:null,pf:stage.closed?stage.profitFactor:null,pfState:stage.pfState,windowPF:mirror?null:stage.currentProfitFactor,windowPfState:mirror?undefined:stage.currentPfState,open:stage.open,closed:stage.closed,blockedByParent:stage.blockedByParent,admissionReady:stage.admissionReady,validatedWindow:mirror?undefined:stage.validatedWindow,admittedForward:stage.admittedForward,postStage:stage.postStage,executed:stage.executed,execProfiles:stage.execProfiles,autoPf:stage.autoPf,...sampleSizes}]
+      return [stage.stage,{sets:stage.currentLanes,allSets:stage.lanes,retiredSets:stage.lanes-stage.currentLanes,eligible:stage.stage==='live'?stage.admissionReady:stage.currentQualified,enoughSamples,sampleSetCount:eligibleForSampling,samplesPercent:eligibleForSampling?100*enoughSamples/eligibleForSampling:null,pf:stage.closed?stage.profitFactor:null,pfState:stage.pfState,windowPF:stage.currentProfitFactor,windowPfState:stage.currentPfState,open:stage.open,closed:stage.closed,blockedByParent:stage.blockedByParent,admissionReady:stage.admissionReady,validatedWindow:stage.validatedWindow,admittedForward:stage.admittedForward,postStage:stage.postStage,executed:stage.executed,execProfiles:stage.execProfiles,autoPf:stage.autoPf,...sampleSizes}]
     }))
     const settings=Object.fromEntries(Object.entries(flatEngineSettings(s.settings,this.control)).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):String(v)]))
     const positions=s.positions.filter(p=>p.stage==='live')

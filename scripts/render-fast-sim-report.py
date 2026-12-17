@@ -81,7 +81,7 @@ def main():
             f"Memory guard: engaged={guard.get('engaged')}, refused lane spawns={guard.get('blockedSpawns')}, heap {guard.get('heapMB')} of {guard.get('limitMB')} MB.") + "</p>")
     parts.append("<p class=note>Every close is net of the modeled round-trip cost. PF = profit / loss of the net returns of the closes; cash PF weights by position size. "
                  "Orders = entries + additions + closes. Symbols: " + html.escape(", ".join(S["symbols"])) + "</p>")
-    parts.append("<p class=note>Gate validation is per independent Set and lane. The lowest and highest PF columns show the actual validated-set range; the floor columns show each set's effective required PF range. Pooled gate PF is descriptive and is not compared with one shared floor. Post-stage PF measures continuation after admission.</p>")
+    parts.append("<p class=note>Gate validation is per independent Set and lane. The lowest and highest PF columns show the actual validated-set range; the floor columns show each set's effective required PF range. Pooled gate PF is descriptive and is not compared with one shared floor. After a child Set has a full closed-outcome window, new entries pause until its own PF passes again. Post-stage PF measures realized continuation after admission.</p>")
     if d.get("settings"):
         settings_text = html.escape(json.dumps(d["settings"], indent=2, ensure_ascii=False, sort_keys=True))
         parts.append(f"<details><summary>Exact effective simulation settings</summary><pre class=settings>{settings_text}</pre></details>")
@@ -94,8 +94,9 @@ def main():
             f"engine max drawdown {window.get('engineMaxDrawdownPct', 0):,.3f}%.") + "</p>")
         end_count = (d.get("settings") or {}).get("execEndWindow", 20)
         end_floor = (d.get("settings") or {}).get("execEndMinPF")
+        end_scope = (d.get("settings") or {}).get("stageWindowScope", "context")
         exec_stage = next((row for row in window.get("allAvailableStages", []) if row.get("stage") == "exec"), {})
-        end_policy = "disabled" if not end_count else f"Short {end_count} only (Long 0, Last 0); configured floor {num(end_floor)}, raised by any higher Exec-stage or Auto PF floor"
+        end_policy = "disabled" if not end_count else f"Short {end_count} only (Long 0, Last 0); {end_scope} evidence scope; configured floor {num(end_floor)}, raised by any higher Exec-stage or Auto PF floor"
         parts.append("<p class=note>" + html.escape(
             f"Exec End, evaluated immediately before Live eligibility: {end_policy}. "
             f"This offline paper replay produced {window.get('intents', 0):,} execution intents; "

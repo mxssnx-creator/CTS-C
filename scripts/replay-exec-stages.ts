@@ -88,6 +88,7 @@ function run({files,family,profile,scenario}: Job) {
     },
   })
   const stages = Object.fromEntries([...STAGES,"executed"].map(stage=>[stage,cohort()]))
+  const continuation=cohort(), continuationFunded=cohort()
   const postStages = Object.fromEntries(STAGES.filter(stage=>stage!=="live").map(stage=>[stage,cohort()]))
   const settings = engine.settings
   const execShorts = [...new Set([...checkExecWindows(settings.catalog.strategyExecWindows).exec.short,
@@ -108,7 +109,7 @@ function run({files,family,profile,scenario}: Job) {
   const distinct = {fit:new Map<string,{n:number;returns:number}>(),holdout:new Map<string,{n:number;returns:number}>()}
   const shortPaths = Object.fromEntries(execShorts.map(count=>[count,{fit:new Set<string>(),holdout:new Set<string>()}]))
   const awaitingMirror = new Map<string,Readonly<ClosedTrade>>()
-  let crossingCloses = 0
+  let crossingCloses = 0, fundedClosed = 0
   engine.observeStageCloses(trade=>{
     let signed: ReturnType<typeof signedWindow>[] | undefined
     if (trade.executed) {
@@ -116,9 +117,10 @@ function run({files,family,profile,scenario}: Job) {
       if(proof.length!==4||proof.some((gate,i)=>!gate||gate.stage!==STAGES[i]||!gate.qualified||gate.checkedAt!==trade.openedAt||gate.count!==gate.required||gate.profitFactor===null||gate.profitFactor<gate.minPF))throw new Error(`Invalid Exec admission for ${trade.id}`)
       signed = proof.map(gate=>signedWindow(trade,gate!))
       if (signed.slice(1).some(window=>window.long!==0&&window.long!==signed![0].long)) throw new Error(`Incorrect inherited Long for ${trade.id}`)
-      awaitingMirror.set(trade.id,trade)
+      if(trade.stage==="exec")awaitingMirror.set(trade.id,trade)
     }
-    if (trade.stage==="live") {
+    if (trade.stage==="live"&&trade.executed) {
+      fundedClosed++
       const parent = awaitingMirror.get(trade.parentPositionId??"")
       if (!parent||parent.openedAt!==trade.openedAt||parent.closedAt!==trade.closedAt||parent.direction!==trade.direction||
           parent.netReturnPct!==trade.netReturnPct||parent.cost!==trade.cost||parent.quantity!==trade.quantity||
@@ -130,7 +132,7 @@ function run({files,family,profile,scenario}: Job) {
     }
     if (trade.openedAt < from) return
     if (trade.openedAt < split && trade.closedAt >= split) {
-      if (trade.executed) crossingCloses++
+      if (trade.stage==="live"&&trade.executed) crossingCloses++
       return
     }
     const period = trade.openedAt < split ? "fit" : "holdout"
@@ -145,6 +147,10 @@ function run({files,family,profile,scenario}: Job) {
       row.cashLoss += Math.max(0,-trade.netPnl)
     }
     record(stages[trade.stage][period])
+    if(trade.stage==="live"){
+      record(continuation[period])
+      if(trade.executed)record(continuationFunded[period])
+    }
     const progression = trade.executed ? trade.executionProof : trade.progressionProof
     if (progression) {
       record(postStages[trade.stage][period])
@@ -176,16 +182,19 @@ function run({files,family,profile,scenario}: Job) {
       for (const group of new Set([source,family])) {
         const key = `${group}/${trade.stage}`
         record((groups[key]??=cohort())[period])
-        if (trade.executed) record((groups[`${group}/executed`]??=cohort())[period])
+        if (trade.stage==="live"&&trade.executed) record((groups[`${group}/executed`]??=cohort())[period])
       }
-      if (trade.executed) {
+      if (trade.stage==="live"&&trade.executed) {
         const key = ["setup",source,config.range,config.tpStep,config.slRatio,config.exitMode,trade.coordination].join("/")
         record((groups[key]??=cohort())[period])
       }
     }
     if (trade.executed) {
-      for (const {key} of signed!) record((executedSigns[key]??=cohort())[period])
-      record(stages.executed[period])
+      if(trade.stage==="live"){
+        for (const {key} of signed!) record((executedSigns[key]??=cohort())[period])
+        record(stages.executed[period])
+      }
+      if(trade.stage==="live"){
       const key = [trade.configId,trade.coordination,trade.direction].join("/")
       record((variants[key]??=cohort())[period])
       const [type,range] = geometry.slice(3).split(/_(?=(?:Micro|Low-Range|Minimal|Short|Normal|Long|Wide)_)/,2)
@@ -198,14 +207,19 @@ function run({files,family,profile,scenario}: Job) {
       outcome.returns += trade.netReturnPct
       distinct[period].set(path,outcome)
       shortPaths[shortWidth(trade.configId)][period].add(path)
+      }
     }
   })
   if(scenario.market)engine.processMarketCandles(Object.fromEntries(inputs.map(input=>[input.symbol,input.bars])))
   else engine.processCandles(symbol,bars,{eventLimit:0})
-  const snapshot = engine.snapshot({laneStage:"exec",positionStage:"exec"})
+  const snapshot = engine.snapshot({laneStage:"exec"})
   const executed = snapshot.stages.find(row=>row.stage==="exec")!.executed!
-  if (awaitingMirror.size || executed.closed !== snapshot.stages.find(row=>row.stage==="live")!.closed ||
-      stages.executed.fit.closes !== stages.live.fit.closes || stages.executed.holdout.closes !== stages.live.holdout.closes) {
+  const pendingMirrors=snapshot.positions.filter(position=>position.stage==="live"&&position.executed)
+    .map(position=>position.parentPositionId).filter((id):id is string=>Boolean(id))
+  const openExecIds=new Set(snapshot.positions.filter(position=>position.stage==="exec"&&position.executed).map(position=>position.id))
+  if (awaitingMirror.size || pendingMirrors.some(id=>!openExecIds.has(id)) ||
+      executed.closed !== fundedClosed ||
+      stages.executed.fit.closes !== continuationFunded.fit.closes || stages.executed.holdout.closes !== continuationFunded.holdout.closes) {
     throw new Error(`Exec/Live paper close divergence for ${symbol}`)
   }
   const shortCoverage = Object.fromEntries(execShorts.map(count=>[count,{sets:0,ready:0}]))
@@ -230,7 +244,7 @@ function run({files,family,profile,scenario}: Job) {
     enoughSamples:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentEnoughSamples])),
     baseCandidates:snapshot.stages[0].baseCandidates,
     open:snapshot.positions.filter(position=>position.executed&&position.openedAt>=from).length,
-    unique,distinctReturns,crossingCloses,stages,postStages,shortBooks,shortAccepted,shortCoverage,variants,groups,postSigns,executedSigns,
+    unique,distinctReturns,crossingCloses,stages,postStages,continuation,continuationFunded,shortBooks,shortAccepted,shortCoverage,variants,groups,postSigns,executedSigns,
     ...(detailKeys&&{detail,detailCatalog:[...new Set(detailKeys.values())],hourly}),
     shortUnique:Object.fromEntries(execShorts.map(n=>[n,{fit:shortPaths[n].fit.size,holdout:shortPaths[n].holdout.size}])) }
 }
