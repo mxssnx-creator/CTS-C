@@ -689,8 +689,11 @@ export class TradingEngine {
         this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"live")
       const exec = lane.stage === "exec" ? this.state.lanes[lane.id] :
         this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"exec")
-      const fundedMirror = Boolean(live?.open?.executed && exec?.open && live.open.parentPositionId === exec.open.id)
-      if (fundedMirror && live) {
+      const local = this.state.lanes[lane.id]
+      const funded = lane.stage === "live" ? Boolean(local?.open?.executed) :
+        Boolean(local?.open?.executed || live?.open?.executed)
+      if (funded) {
+        if (!live?.open?.executed || !exec?.open || live.open.parentPositionId !== exec.open.id || !this.currentLane(live)) return false
         const continuation = this.continuationWindow(live,before)
         if (!continuation.enoughSamples || !continuation.qualified) return false
       }
@@ -1166,7 +1169,9 @@ export class TradingEngine {
     const reason=exit.reason
     if (reason) return { type: "closed", laneId: lane.id, timestamp: candle.timestamp, stage: lane.stage, trade: this.close(lane, candle, reason) }
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return
-    if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||(lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane,candle.timestamp))))return
+    const branchContinuation=Boolean(lane.config.branch?.windows&&(lane.stage==="exec"||lane.stage==="live"))
+    if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||
+      (branchContinuation&&!this.processingAllows(lane,candle.timestamp))||(!branchContinuation&&lane.stage==="live"&&(!this.currentLane(lane)||!this.processingAllows(lane,candle.timestamp))))return
     if(lane.stage==="live"&&open.parentPositionId){
       const parent=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,lane.config.branch?.windows?"exec":"real")?.open
       const fill=parent?.fills[open.addedSteps+1]
