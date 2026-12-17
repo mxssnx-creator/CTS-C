@@ -53,7 +53,7 @@ try{
  await page.getByLabel('Block Auto minimum observations',{exact:true}).fill('6')
  await main.fill('7');await page.getByLabel('Axis budget ratio',{exact:true}).fill('1.5');await page.getByLabel('TP distance factor',{exact:true}).fill('1.2');await page.getByRole('button',{name:'Save configuration',exact:true}).click()
  await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
- const saved=(await (await page.request.get(origin+'/api/terminal')).json()).settings;assert.equal(saved.mainEvalPosCount,'7');assert.equal(saved.axisVolumeRatio,'1.5');assert.equal(saved.strategyTpFactor,'1.2');await page.getByRole('heading',{name:'Coordination versus Normal'}).waitFor()
+ const saved=(await (await page.request.get(origin+'/api/terminal')).json()).settings;assert.equal(saved.mainEvalPosCount,'7');assert.equal(saved.axisVolumeRatio,'1.5');assert.equal(saved.strategyTpFactor,'1.2');assert.equal(saved.execEndWindow,'20');await page.getByRole('heading',{name:'Coordination versus Normal'}).waitFor()
  assert.equal(saved.liveEntryMode,'real-mirror');assert.deepEqual(new Set(JSON.parse(saved.strategyIndicationSources)),new Set(['tactic-dca-bounce-8-percent-0.5-1-0.25','inverse-known-ema-9-21']));assert.deepEqual(JSON.parse(saved.strategyProcessingByRange),{Micro:{normal:false,trailing:false}});assert.equal(JSON.parse(saved.relationalVolumeRatios).overall,1.1)
  assert.equal(JSON.parse(saved.relationalVolumeRatios).indicationTypes.inverse,2);assert.equal(JSON.parse(saved.relationalVolumeRatios).ranges.micro,1.5)
  assert.deepEqual([saved.blockAutoEnabled,saved.blockAutoLastN,saved.blockAutoMinSamples],['true','12','6'])
@@ -143,14 +143,15 @@ try{
  const execLong=page.getByRole('group',{name:/^Exec Long/})
  // A new connection starts on the lean requested grid: no Long block after Base, Short 5/10/20, Last 1, and a negative last close.
  assert.deepEqual(await pressed(execLong),['No Long'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Short/}).filter({has:thirty})),['5','10','20'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Main Short/})),['5','10','20'])
+ for(const stage of ['Real','Exec']) assert.deepEqual(await pressed(page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})),['5','10','20'])
  assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1'])
  assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
  await choose(execLong,['Base Long'])
  await choose(execLong,['No Long'],false)
  for(const stage of ['Real','Exec']){
   const short=page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})
-  await choose(short,['4','8','12','16','30'])
+  await choose(short,['30'])
   await choose(page.getByRole('group',{name:new RegExp(`^${stage} Short outcomes`)}),['positive','negative'])
  }
  await page.getByRole('button',{name:'Prepare Signals preset',exact:true}).click()
@@ -166,7 +167,7 @@ try{
  const savedWindows=JSON.parse(signals.strategyExecWindows)
  assert.deepEqual(savedWindows.exec.long,['inherit'])
  for(const stage of ['real','exec']){
-  assert.deepEqual(savedWindows[stage].short,[4,8,12,16,30])
+  assert.deepEqual(savedWindows[stage].short,[5,10,20,30])
   assert.deepEqual(savedWindows[stage].shortOutcomes,['positive','negative'])
   assert.deepEqual(savedWindows[stage].lastOutcomes,['negative'],'the negative last close of a new connection survives a save')
  }
