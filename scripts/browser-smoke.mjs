@@ -143,9 +143,9 @@ try{
  const execLong=page.getByRole('group',{name:/^Exec Long/})
  // A new connection starts on the lean requested grid: no Long block after Base, Short 5/10/20, Last 1, and a negative last close.
  assert.deepEqual(await pressed(execLong),['No Long'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:'Main Short',exact:true})),['5','10','20'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Main Short/}).first()),['5','10','20'])
  for(const stage of ['Real','Exec']) assert.deepEqual(await pressed(page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})),['5','10','20'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).filter({hasNotText:'outcomes'})),['1'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).first()),['1'])
  assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
  await choose(execLong,['Base Long'])
  await choose(execLong,['No Long'],false)
