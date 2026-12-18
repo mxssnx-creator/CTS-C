@@ -85,7 +85,7 @@ try{
  assert.equal(x01.execMinPF,'1.2')
  assert.deepEqual([x01.strategyGeometry,x01.stepUnitPct,x01.strategyMaxSlTpRatio],['steps','0.12','1.8'])
  assert.equal(JSON.parse(x01.rangeMinPF).Micro,1.05)
- assert.equal(x01.strategyExecSingleEntry,'true')
+ assert.equal(x01.strategyExecSingleEntry,'false')
  assert.equal((await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings.mainEvalPosCount,'7')
  await page.getByLabel('Trading connection',{exact:true}).selectOption('bingx-x02');await page.getByLabel('Main completed samples',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('input[type=number]')!==null)
 
@@ -127,9 +127,7 @@ try{
  assert.deepEqual([lowRange.relateStepMode,lowRange.relateAutoEnabled,lowRange.relateAutoMinSamples],['wins','true','12'])
 
  await page.getByLabel('Stage progression',{exact:true}).selectOption('exec-branches')
- const singleExecEntry=page.getByLabel('One funded Exec sibling per signal',{exact:true})
- assert.ok(await singleExecEntry.isChecked())
- await singleExecEntry.uncheck()
+ assert.ok(await page.getByText(/Every qualified Exec configuration continues into its own Live lane/).isVisible())
  const trendDca=page.getByRole('checkbox',{name:'Trend + DCA execution profile',exact:true})
  assert.ok(await trendDca.isChecked())
  assert.ok(await page.getByRole('checkbox',{name:'Parabolic SAR + DCA execution profile',exact:true}).isChecked())
@@ -212,12 +210,12 @@ try{
  await replay.getByText(/^bingx:public ·/).waitFor()
 
  await page.getByRole('button',{name:'Prepare Trend + SAR reference',exact:true}).click()
- assert.ok(await page.getByLabel('One funded Exec sibling per signal',{exact:true}).isChecked())
+ assert.ok(await page.getByText(/Every qualified Exec configuration continues into its own Live lane/).isVisible())
  await page.getByRole('button',{name:'Save configuration',exact:true}).click()
  await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
  const reference=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings
  assert.deepEqual([reference.historyCandles,reference.strategyExecSingleEntry,reference.strategyTrendDcaEnabled,
-   reference.strategySarDcaEnabled,reference.strategySar04DcaEnabled],['14400','true','true','true','false'])
+   reference.strategySarDcaEnabled,reference.strategySar04DcaEnabled],['14400','false','true','true','false'])
  assert.deepEqual(JSON.parse(reference.strategyEnabledRanges),['Minimal'])
 
  await page.getByRole('button',{name:'Integrations',exact:true}).click();await page.getByLabel('Search integrations').fill('unmatched');await page.getByText('No integration matches this search.').waitFor()
