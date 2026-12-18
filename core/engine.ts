@@ -132,11 +132,12 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     if (Math.abs((value - 1) * 2 - Math.round((value - 1) * 2)) > 1e-8) throw new Error(`Invalid ${name}; use 0.5 steps`)
   }
   checkStageCoordinations(settings.catalog.strategyStageCoordinations)
-  if (settings.catalog.strategyExecSingleEntry === undefined) {
-    settings.catalog.strategyExecSingleEntry = DEFAULT_EXEC_SINGLE_ENTRY
-  } else if (typeof settings.catalog.strategyExecSingleEntry !== "boolean") {
+  if (settings.catalog.strategyExecSingleEntry !== undefined && typeof settings.catalog.strategyExecSingleEntry !== "boolean") {
     throw new Error("Exec single entry must be enabled or disabled")
   }
+  // The old single-sibling selector dropped every other qualified Exec Set
+  // before Live could build its independent continuation history.
+  settings.catalog.strategyExecSingleEntry = false
   for (const profile of EXEC_PROFILES) {
     const enabled = settings.catalog[profile.setting]
     if (enabled !== undefined && typeof enabled !== "boolean") throw new Error(`${profile.label} profile must be enabled or disabled`)
@@ -1271,8 +1272,6 @@ export class TradingEngine {
     coordinations: readonly Coordination[], allowExecution: boolean, emit: (event: EngineEvent) => void): void {
     const plan = this.branches!, s = this.state.settings
     const enabled = geometry.execProfile ? PROFILE_BASE_COORDINATIONS : coordinations
-    const singleEntry = plan.exec && s.catalog.strategyExecSingleEntry === true
-    let selected: Map<Coordination,{config:StrategyConfig;position:PaperPosition;proof:GateProof[];samples:number;validatedPF:number;endPF:number;continuationQualified:boolean}> | undefined
     const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult) => {
       let lane = this.cachedLane(symbol,config.id,direction,coordination,stage)
       if (lane?.open || lane && (lane.lastTimestamp >= candle.timestamp || !this.validLineage(lane))) return
@@ -1326,7 +1325,7 @@ export class TradingEngine {
       // across symbols. `both` explicitly adds the exact market lane check.
       const qualified = scoped.qualified
       const final = stage === this.finalGate
-        let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined, validationPF=-1, endPF=-1, continuationQualified=false
+        let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
       if (final) {
         if (!qualified || (plan.exec && !this.processingAllows(lane))) return
         if(plan.exec){
@@ -1335,23 +1334,14 @@ export class TradingEngine {
           const continuationLane=this.cachedLane(symbol,config.id,direction,coordination,"live")
           const continuationCount=this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined
-          continuationQualified=continuationCount<=0||Boolean(continuationResult?.enoughSamples&&continuationResult.qualified)
         }
-        validationPF=scoped.configWindow?.profitFactor??scoped.profitFactor??-1
-        endPF=endResult?.configWindow?.profitFactor??endResult?.profitFactor??-1
-        const incumbent = selected?.get(coordination)
-        if (incumbent && (Number(continuationQualified)<Number(incumbent.continuationQualified) ||
-            (continuationQualified===incumbent.continuationQualified&&validationPF<incumbent.validatedPF) ||
-            (continuationQualified===incumbent.continuationQualified&&validationPF===incumbent.validatedPF&&endPF<incumbent.endPF) ||
-            (continuationQualified===incumbent.continuationQualified&&validationPF===incumbent.validatedPF&&endPF===incumbent.endPF&&exact.count<incumbent.samples) ||
-            (continuationQualified===incumbent.continuationQualified&&validationPF===incumbent.validatedPF&&endPF===incumbent.endPF&&exact.count===incumbent.samples&&config.id>=incumbent.config.id))) return
       }
       const currentProof=this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult)
       const nextProof = plan.exec && qualified ? [...(entryProof ?? []),this.immutableProof(currentProof)] : undefined
       if (final) {
-        // The Exec books keep every position. Only the funded sibling is mirrored.
-        if (singleEntry) (selected ??= new Map()).set(coordination,{config,position,proof:nextProof!,samples:exact.count,validatedPF:validationPF,endPF,continuationQualified})
-        else visit(config,coordination,"live",position,nextProof)
+        // Every Exec configuration with its own qualified End proof gets an
+        // independent Live continuation lane and funding decision.
+        visit(config,coordination,"live",position,nextProof)
         return
       }
       const next = stage === "base" ? "main" : stage === "main" ? "real" : "exec"
@@ -1455,8 +1445,6 @@ export class TradingEngine {
         visit(config,coordination,"base",undefined,undefined,gate)
       }
     }
-    if (selected) for (const [coordination,{config,position,proof}] of selected)
-      visit(config,coordination,"live",position,proof)
   }
 
   processCandles(symbolInput: string, candles: Candle[], options: CandleProcessing = {}): EngineEvent[] {

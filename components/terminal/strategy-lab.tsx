@@ -299,13 +299,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
             </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
-            {execEnabled && <div className="mt-4 space-y-1 text-xs">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={draft.strategyExecSingleEntry === true} onChange={event=>change("strategyExecSingleEntry",event.target.checked)}/>
-                One funded Exec sibling per signal
-              </label>
-              <p className="terminal-muted">Enabled by default. All Sets qualify independently. When the same symbol, side, configuration and coordination qualify together, the largest complete Exec window gets the order.</p>
-            </div>}
+            {execEnabled && <p className="terminal-muted mt-4 text-xs">Every qualified Exec configuration continues into its own Live lane. Live keeps each Set’s closed-outcome PF and funding decision independent, including while a lane is gathering its continuation window.</p>}
             {!execEnabled&&(["base","main","real"] as const).map(stage=><BlockPolicyFields key={stage} label={stage+" Last-N blocks"} value={(draft.stageBlocks as Partial<Record<string,BlockPolicy>>|undefined)?.[stage]} onChange={policy=>{const next={...(draft.stageBlocks as Partial<Record<string,BlockPolicy>>??{})};if(policy)next[stage]=policy;else delete next[stage];change("stageBlocks",next)}}/>)}
             <details className="mt-5 space-y-4">
               <summary className="cursor-pointer text-sm font-semibold">Independent Last-N Sets</summary>

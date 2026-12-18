@@ -186,16 +186,16 @@ test("additional signals reuse an unchanged Base observation", (t) => {
   assert.equal(cache.mock.callCount(),0,"no identity or registration work for the open probe")
 })
 
-test("the default Exec selection retains all exact Set samples and mirrors a complete proof after restart", () => {
+test("every qualified Exec Set receives an independent Live continuation despite the legacy selector flag", () => {
   const legacyForm = {...DEFAULTS}
   delete legacyForm.strategyExecSingleEntry
-  assert.equal(validateConfiguration(legacyForm).strategyExecSingleEntry,true)
-  assert.equal(hydrate({}).strategyExecSingleEntry,true)
+  assert.equal(validateConfiguration(legacyForm).strategyExecSingleEntry,false)
+  assert.equal(hydrate({}).strategyExecSingleEntry,false)
   assert.equal(hydrate({strategyExecSingleEntry:"false"}).strategyExecSingleEntry,false)
   assert.throws(()=>new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecSingleEntry:"true"}}),/Exec single entry/)
 
   const all = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecSingleEntry:false}})
-  const limited = new TradingEngine(settings)
+  const limited = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecSingleEntry:true}})
   const closing: Record<"all"|"limited",ClosedTrade[]> = {all:[],limited:[]}
   all.observeStageCloses(trade=>closing.all.push(trade))
   limited.observeStageCloses(trade=>closing.limited.push(trade))
@@ -207,35 +207,27 @@ test("the default Exec selection retains all exact Set samples and mirrors a com
   const execBook = (book:ClosedTrade[])=>book.filter(trade=>trade.stage==="exec")
     .map(trade=>[trade.id,trade.openedAt,trade.closedAt,trade.netReturnPct,trade.netPnl,trade.admission])
   assert.deepEqual(execBook(closing.limited),execBook(closing.all),"all Exec Sets still maintain their own close and gate history")
-  const potential = closing.all.filter(trade=>trade.stage==="live"&&trade.executed)
-  const mirrored = closing.limited.filter(trade=>trade.stage==="live"&&trade.executed)
-  assert.ok(mirrored.length>0 && mirrored.length<potential.length)
-  assert.equal(mirrored.length,new Set(mirrored.map(trade=>trade.openedAt)).size)
-  assert.ok(mirrored.length<=new Set(potential.map(trade=>trade.openedAt)).size)
-  const validationPF=(trade:ClosedTrade)=>trade.executionProof!.configWindow?.profitFactor??trade.executionProof!.profitFactor??-1
-  const endPF=(trade:ClosedTrade)=>trade.executionProof!.endGate?.configWindow?.profitFactor??trade.executionProof!.endGate?.profitFactor??-1
-  for (const trade of mirrored) {
-    const available = potential.filter(candidate=>candidate.openedAt===trade.openedAt&&candidate.coordination===trade.coordination&&candidate.direction===trade.direction)
-    const best=available.reduce((winner,candidate)=>{
-      const currentPF=validationPF(winner),nextPF=validationPF(candidate)
-      if(nextPF!==currentPF)return nextPF>currentPF?candidate:winner
-      const currentEnd=endPF(winner),nextEnd=endPF(candidate)
-      if(nextEnd!==currentEnd)return nextEnd>currentEnd?candidate:winner
-      if(candidate.executionProof!.count!==winner.executionProof!.count)return candidate.executionProof!.count>winner.executionProof!.count?candidate:winner
-      return candidate.configId<winner.configId?candidate:winner
-    })
-    assert.equal(trade.id,best.id,"single-entry execution selects the highest validated PF candidate with stable tie-breaks")
-    const parent=closing.limited.find(candidate=>candidate.stage==="exec"&&candidate.id===trade.parentPositionId)
+  const allLive = closing.all.filter(trade=>trade.stage==="live")
+  const legacyFlagLive = closing.limited.filter(trade=>trade.stage==="live")
+  assert.ok(allLive.length>0)
+  const liveBook = (book:ClosedTrade[])=>book.map(trade=>[trade.id,trade.parentPositionId,trade.executed,trade.openedAt,trade.closedAt,trade.netPnl,trade.admission])
+  assert.deepEqual(liveBook(legacyFlagLive),liveBook(allLive),"legacy single-entry settings cannot suppress independent Live Sets")
+  const funded = allLive.filter(trade=>trade.executed)
+  assert.ok(funded.length>0)
+  assert.ok(funded.length>new Set(funded.map(trade=>trade.openedAt)).size,"several qualified configs can enter Live on the same candle")
+  for (const trade of funded) {
+    const parent=closing.all.find(candidate=>candidate.stage==="exec"&&candidate.id===trade.parentPositionId)
+    assert.ok(parent?.executionProof)
     assert.equal(parent?.netPnl,trade.netPnl)
     assert.deepEqual(trade.admission,[...parent!.admission!,parent!.executionProof])
   }
   const intents = reloaded.pendingIntents().filter(intent=>intent.kind==="entry")
   assert.ok(intents.length>0)
-  assert.equal(intents.length,new Set(intents.map(intent=>intent.timestamp)).size)
+  assert.equal(intents.length,new Set(intents.map(intent=>intent.id)).size)
 })
 
-test("a checkpoint adopting default Exec selection still closes every previously funded sibling", () => {
-  const old = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecSingleEntry:false}})
+test("a legacy checkpoint keeps every funded Live sibling after selector migration", () => {
+  const old = new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecSingleEntry:true}})
   old.processCandles(symbol,bars.slice(0,110),{eventLimit:0})
   let cursor = 110
   let open = old.snapshot({positionStage:"live"}).positions
@@ -247,7 +239,7 @@ test("a checkpoint adopting default Exec selection still closes every previously
   const checkpoint = old.exportState()
   delete checkpoint.settings.catalog.strategyExecSingleEntry
   const upgraded = TradingEngine.fromOwnedCheckpoint(checkpoint)
-  assert.equal(upgraded.settings.catalog.strategyExecSingleEntry,true)
+  assert.equal(upgraded.settings.catalog.strategyExecSingleEntry,false)
   assert.deepEqual(upgraded.snapshot({positionStage:"live"}).positions,open)
 
   const closes:ClosedTrade[] = []

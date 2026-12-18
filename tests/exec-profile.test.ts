@@ -42,7 +42,7 @@ test("the narrow Trend and SAR reference saves and reloads the historical geomet
     assert.deepEqual(plan.choices("exec","dca",geometries[0]),["normal"])
     assert.deepEqual(plan.choices("exec","normal",geometries[1]),["dca"])
     assert.equal(runtime.control.historyCandles,14_400)
-    assert.equal(runtime.engine.settings.catalog.strategyExecSingleEntry,true)
+    assert.equal(runtime.engine.settings.catalog.strategyExecSingleEntry,false)
     runtime.saveFlatSettings({strategyExecSingleEntry:false})
     assert.equal(TradingEngine.fromSerialized(runtime.engine.serializeState()).settings.catalog.strategyExecSingleEntry,false)
   } finally {
@@ -114,7 +114,7 @@ test("new and old Exec connections enable validated profiles and save independen
   const store=new StateStore(":memory:")
   const fresh=new TerminalRuntime("bingx-x02",store)
   const defaults=fresh.snapshot().settings
-  assert.equal(defaults.strategyExecSingleEntry,"true")
+  assert.equal(defaults.strategyExecSingleEntry,"false")
   for(const profile of EXEC_PROFILES)assert.equal(defaults[profile.setting],String(profile.enabledByDefault))
   assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,507,'498 lean default configurations (six sources x Micro, Minimal, Short; the 2.5 stop limit drops Micro TP 2 / SL 8) plus the nine Exec profile geometries')
   const sarGeometries=generateEngineCatalog(fresh.engine.settings).filter(config=>config.execProfile===sar.id)
@@ -128,7 +128,7 @@ test("new and old Exec connections enable validated profiles and save independen
   store.saveEngineJSON(JSON.stringify(legacy),[],legacy.settings)
   const upgraded=new TerminalRuntime("bingx-x02",store)
   assert.equal(upgraded.snapshot().settings.strategyTrendDcaEnabled,"true")
-  assert.equal(upgraded.snapshot().settings.strategyExecSingleEntry,"true")
+  assert.equal(upgraded.snapshot().settings.strategyExecSingleEntry,"false")
   assert.deepEqual(upgraded.engine.settings.catalog.strategyExecWindows,configured.catalog.strategyExecWindows)
   assert.equal(upgraded.engine.settings.coordinations.dca.multiplier,2)
   upgraded.saveFlatSettings({strategyTrendDcaEnabled:false,strategyExecSingleEntry:false})
