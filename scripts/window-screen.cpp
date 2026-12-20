@@ -84,7 +84,10 @@ int main(int argc,char**argv){
  ios::sync_with_stdio(false);cin.tie(nullptr);
  // Each argument is one parent path, with four signed integers per stage.
  vector<vector<W>> paths;
- for(int i=1;i<argc;i++){
+ // --steps uses 0.1% increments plus one cost allowance on each distance.
+ const bool steps=argc>1&&string(argv[1])=="--steps";
+ const double excess=steps?.020:.022;
+ for(int i=steps?2:1;i<argc;i++){
   string x=argv[i];replace(x.begin(),x.end(),',',' ');istringstream ss(x);
   vector<W> path;W w;
   while(ss>>ws&&!ss.eof()){
@@ -105,13 +108,15 @@ int main(int argc,char**argv){
   vector<double> c(count);vector<array<int,6>> sig(count);
   for(int i=0;i<count;i++){if(!(cin>>c[i])||!(c[i]>0))return 1;for(int&v:sig[i])if(!(cin>>v)||v < -1||v>1)return 1;}
   for(int src:{0,1,2,3,4,5})for(int side:{-1,1})for(int step:{7,12})for(double ratio:{.6,1.4})for(int dca:{0,1}){
+   const double tp=steps?step*.1+.11:step*.11;
+   const double sl=steps?step*.1*ratio+.11:tp*ratio;
    Tape tape;
    for(int i=0;i<count;i++)if(sig[i][src]==side){
     double entry=c[i],last=entry,notional=1,qty=1/entry,ret=0;
     int adds=0,j=i+1;
     for(;j<count;j++){
      double price=c[j],move=side*(price-entry)/entry*100;
-     if(side*(price-entry*(1-side*step*.0011*ratio))<=0||move>=.11*step||j-i>=(step==7?90:180)){
+     if(side*(price-entry*(1-side*sl/100))<=0||move>=tp||j-i>=(step==7?90:180)){
       ret=move-.11;break;
      }
      if(dca&&adds<2&&-side*(price-last)/last*100>=.25){
@@ -129,11 +134,11 @@ int main(int argc,char**argv){
     Tape work[2];const Tape* input=&tape;int depth=0;
     for(auto w:path){
      Pair dummy;
-     run(*input,w,1+step*.022*pow(1.1,depth),dummy,&work[depth%2],depth==0);
+     run(*input,w,1+step*excess*pow(1.1,depth),dummy,&work[depth%2],depth==0);
      input=&work[depth%2];depth++;
     }
     if(input->empty())continue;
-    double floor=1+step*.022*pow(1.1,depth);
+    double floor=1+step*excess*pow(1.1,depth);
     for(size_t j=0;j<windows.size();j++)run(*input,windows[j],floor,rows[dca][j],nullptr,depth==0);
    }
   }
