@@ -39,6 +39,8 @@ const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stage
  strategyIndicationTypes:['Trend','VWAP_Reclaim','CMF_Reversal','Keltner_Impulse'].map(type=>plan==='unfiltered'?type:'Active_'+type),
  strategyEnabledRanges:['Micro','Minimal','Short'],
  strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
+// Optional per-entry audit keeps the historical events format unchanged.
+const fundingAudit=process.env.CTS_FUNDING_AUDIT==="1"?[]:undefined
 const rows={},events=[],decisions={},byStep={}
 const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
 const stepById=new Map()
@@ -63,7 +65,7 @@ engine.observeStageCloses(t=>{
  if(stageIndex&&(!t.parentPositionId||t.admission?.length!==stageIndex))throw Error('Orphan')
  for(const [i,p] of (t.admission??[]).entries()){
   const [,market,id,side,c,stage]=JSON.parse(p.laneId)
-  if(market!==symbol||side!==t.direction||c!==coord||stage!==stages[i]||p.checkedAt!==t.openedAt||!p.qualified||p.count!==p.required||!(p.profitFactor>=p.minPF)||(i===3?id!==t.configId:!t.configId.startsWith(id+'.'+c+'.')))throw Error('Lineage')
+  if(market!==symbol||side!==t.direction||c!==coord||stage!==stages[i]||p.checkedAt!==t.openedAt||!p.qualified||!Number.isSafeInteger(p.count)||p.count<1||p.count!==p.required||!(p.profitFactor>=p.minPF)||(i===3?id!==t.configId:!t.configId.startsWith(id+'.'+c+'.')))throw Error('Lineage')
   proofs++
  }
  if(tapes&&stageIndex>=1&&stageIndex<=3){
@@ -82,6 +84,15 @@ engine.observeStageCloses(t=>{
   if(endWindow>0&&(!t.executionProof?.continuation?.qualified||!t.executionProof.endGate?.qualified))throw Error('Missing execution gate')
   const pair=tpEndWindows[/_tp(\d+)_/.exec(t.configId)[1]]
   if(endWindow>0&&(t.executionProof.endGate.count!==(pair?.exec??endWindow)||t.executionProof.continuation.count!==(pair?.live??endWindow)))throw Error('Incorrect TP window')
+  if(endWindow>0){
+   const {endGate,continuation}=t.executionProof
+   for(const gate of [endGate,continuation]){
+    if(gate.checkedAt!==t.openedAt||gate.count!==gate.required||!Number.isFinite(gate.profitFactor)||
+       !Number.isFinite(gate.minPF)||gate.minPF<1||gate.profitFactor<gate.minPF)throw Error('Invalid funded PF proof')
+   }
+   if(t.stage==='exec')fundingAudit?.push({start,end,config:t.configId,side:t.direction,net:t.netPnl,
+    execPF:endGate.profitFactor,execFloor:endGate.minPF,livePF:continuation.profitFactor,liveFloor:continuation.minPF})
+  }
   a.funded++;a.fg+=Math.max(0,t.netPnl);a.fl+=Math.max(0,-t.netPnl);a.fee+=t.cost
   if(t.stage==='exec')events.push([end,t.netPnl])
  }
@@ -100,4 +111,4 @@ const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination==
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
-console.log(JSON.stringify({tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,proofs,rows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({fundingAudit,tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,proofs,rows,events,policies:snapshot.lastNPolicies}))
