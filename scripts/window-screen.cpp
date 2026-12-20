@@ -42,7 +42,7 @@ struct Prefix {
   return g>0&&g>=b*floor;
  }
 };
-constexpr int warm=7200,cut=28800;
+int warm=7200,cut=28800,finish=43200;
 void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
  Prefix book;
  int left=0;bool armed=false;
@@ -58,8 +58,8 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
    if(!armed&&(w.m>0?book.run>=w.m:book.run<=w.m)){armed=true;left=w.p;}
    if(left){left--;if(t.start>=warm)r.paused++;k++;continue;}
   }
-  if(t.end>=43200)break;
-  if(admitted&&t.start>=warm&&t.end<(f?43200:cut)){
+  if(t.end>=finish)break;
+  if(admitted&&t.start>=warm&&t.end<(f?finish:cut)){
    if(!seen[f]){seen[f]=true;r.lanes++;}
    r.eligible++;
    if(pass){r.passed++;r.gateGp+=g;r.gateGl+=b;r.add(t.ret);r.cashGp+=max(0.,t.ret*t.amount);r.cashGl+=max(0.,-t.ret*t.amount);}
@@ -82,6 +82,33 @@ vector<W> grid(bool base){
 }
 int main(int argc,char**argv){
  ios::sync_with_stdio(false);cin.tie(nullptr);
+ // --tapes projects alternative gates on independent, already settled lane
+ // histories. Fills and sizing are frozen. Confirm changes with a fresh engine.
+ if(argc==2&&string(argv[1])=="--tapes"){
+  if(!(cin>>warm>>cut>>finish)||warm<0||cut<=warm||finish<=cut)return 2;
+  const auto choices=grid(false);
+  vector<Pair> rows(choices.size());
+  int count;double floor;
+  while(cin>>count){
+   if(count<1||!(cin>>floor)||!isfinite(floor)||floor<1)return 2;
+   Tape lane;
+   for(int i=0;i<count;i++){
+    T t{};
+    if(!(cin>>t.start>>t.end>>t.ret>>t.amount)||t.start<0||t.end<t.start||
+       t.end>=finish||!isfinite(t.ret)||!isfinite(t.amount)||t.amount<=0||
+       (i&&lane.back().end>=t.start))return 2;
+    lane.push_back(t);
+   }
+   for(size_t j=0;j<choices.size();j++)run(lane,choices[j],floor,rows[j],nullptr,false);
+  }
+  if(!cin.eof())return 2;
+  cout.precision(15);
+  for(size_t j=0;j<choices.size();j++)for(int f:{0,1}){
+   auto w=choices[j];auto r=rows[j].fold[f];
+   cout<<w.l<<','<<w.s<<','<<w.m<<','<<w.p<<','<<f<<','<<r.lanes<<','<<r.eligible<<','<<r.paused<<','<<r.n<<','<<r.gp<<','<<r.gl<<','<<r.cashGp<<','<<r.cashGl<<'\n';
+  }
+  return 0;
+ }
  // Each argument is one parent path, with four signed integers per stage.
  vector<vector<W>> paths;
  // --steps uses 0.1% increments plus one cost allowance on each distance.

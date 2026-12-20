@@ -15,7 +15,7 @@ const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(fi
 if(!['thin','default','squeeze','recovery','trail'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
 const coordinations={
- axis:{...defaults.coordinations.axis,enabled:coord==='axis'},
+ axis:{...defaults.coordinations.axis,...(process.env.CTS_AXIS_BASE==='1'?{reference:'base'}:{}),enabled:coord==='axis'},
  dca:{enabled:coord==='dca',steps:d.dcaSteps,distancePct:d.dcaDistancePct,multiplier:d.dcaMultiplier},
  block:{enabled:coord==='block',steps:b.blockSteps,ratio:b.blockVolumeRatio,mode:b.blockMode,behavior:b.blockBehavior},
  relate:{...defaults.coordinations.relate,enabled:coord==='relate',ratio:r.relateRatio,steps:r.relateSteps,stepMode:r.relateStepMode,maxMultiplier:r.relateMaxMultiplier,
@@ -38,6 +38,7 @@ const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stage
  strategyEnabledRanges:['Micro','Minimal','Short'],
  strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
 const rows={},events=[],decisions={}
+const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
 engine.observeStageDecisions(d=>{if(d.timestamp<bars[warmup].timestamp)return; const key=[d.stage,d.reason].join('|');decisions[key]=(decisions[key]??0)+1})
 let proofs=0
 engine.observeStageCloses(t=>{
@@ -49,6 +50,10 @@ engine.observeStageCloses(t=>{
   const [,market,id,side,c,stage]=JSON.parse(p.laneId)
   if(market!==symbol||side!==t.direction||c!==coord||stage!==stages[i]||p.checkedAt!==t.openedAt||!p.qualified||p.count!==p.required||!(p.profitFactor>=p.minPF)||(i===3?id!==t.configId:!t.configId.startsWith(id+'.'+c+'.')))throw Error('Lineage')
   proofs++
+ }
+ if(tapes&&stageIndex>=1&&stageIndex<=3){
+  const lane=JSON.stringify([t.stage,t.configId,t.direction])
+  ;(tapes[lane]??=[]).push([start,end,t.netReturnPct,t.notional])
  }
  if(start<warmup||start<split&&end>=split)return
  const key=[Number(start>=split),t.stage,t.configId].join('|')
@@ -78,4 +83,4 @@ const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination==
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
-console.log(JSON.stringify({geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))
