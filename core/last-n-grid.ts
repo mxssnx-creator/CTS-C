@@ -22,7 +22,8 @@ export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1
 /** Before Live, Exec must also pass an independent positive Short-only window of 20 closes. 0 switches it off. */
 export const DEFAULT_EXEC_END_WINDOW = 20
-type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[] }
+export type SelectedWindow = { long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number }
+type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
 /**
@@ -47,9 +48,70 @@ const DEFAULT_BASE_SHORT_OUTCOMES: Partial<Record<number, readonly Polarity[]>> 
   8: NEGATIVE_EXEC_OUTCOME,
   12: EXEC_OUTCOMES,
 }
-const defaultBase = { ...specLast, long: SPEC_LONG, short: DEFAULT_BASE_SHORTS, shortOutcomesByCount: DEFAULT_BASE_SHORT_OUTCOMES }
+/** Base windows whose own later book stayed at or above PF 1.1 on the five-symbol, five-day paper replay (at least 30 later closes). */
+export const MEASURED_BASE_WINDOWS: readonly SelectedWindow[] = [
+  {long:30,short:12,last:1,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:8,last:0,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:8,last:1,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:12,last:2,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:4,last:2,shortPolarity:"negative",minimalPolarity:"negative"},
+  {long:40,short:8,last:1,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:8,last:0,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:4,last:2,shortPolarity:"negative",minimalPolarity:"negative"},
+  {long:20,short:4,last:3,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:0,last:3,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:0,last:4,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:4,last:0,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:20,short:4,last:2,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:4,last:3,shortPolarity:"negative",minimalPolarity:"negative"},
+  {long:20,short:4,last:4,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:4,last:3,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:0,last:5,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:4,last:1,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:20,short:12,last:2,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:20,short:8,last:0,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:0,last:1,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:4,last:2,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:4,last:1,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:30,short:12,last:3,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:10,short:4,last:4,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:20,short:8,last:1,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:40,short:8,last:2,shortPolarity:"positive",minimalPolarity:"negative"},
+  {long:20,short:0,last:5,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:8,last:2,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:10,short:8,last:1,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:10,short:4,last:3,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:40,short:0,last:2,shortPolarity:"positive",minimalPolarity:"positive"},
+  {long:30,short:4,last:3,shortPolarity:"negative",minimalPolarity:"positive"},
+  {long:10,short:8,last:2,shortPolarity:"negative",minimalPolarity:"positive"},
+]
+const specBase = { ...specLast, long: SPEC_LONG, short: DEFAULT_BASE_SHORTS, shortOutcomesByCount: DEFAULT_BASE_SHORT_OUTCOMES }
+/** Base windows from the 10-day DCA book: later PF at least 1.10, at least 30 later closes, and at least 3 validated sets. */
+export const BEST_PROCESS_WINDOWS: readonly SelectedWindow[] = [
+  { long: 10, short: 8, last: 2, shortPolarity: "negative", minimalPolarity: "positive", pause: 1 },
+  { long: 20, short: 8, last: 2, shortPolarity: "negative", minimalPolarity: "positive", pause: 1 },
+  { long: 30, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive", pause: 2 },
+  { long: 20, short: 12, last: 3, shortPolarity: "positive", minimalPolarity: "positive", pause: 4 },
+  { long: 30, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 10, short: 8, last: 1, shortPolarity: "negative", minimalPolarity: "positive", pause: 2 },
+  { long: 10, short: 4, last: 3, shortPolarity: "positive", minimalPolarity: "positive", pause: 1 },
+  { long: 20, short: 12, last: 4, shortPolarity: "positive", minimalPolarity: "positive", pause: 3 },
+  { long: 10, short: 8, last: 3, shortPolarity: "negative", minimalPolarity: "positive" },
+  { long: 20, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive", pause: 1 },
+  { long: 10, short: 4, last: 4, shortPolarity: "positive", minimalPolarity: "positive" },
+]
+/** Child stages process the same winning short/last/pause patterns, with long none, so each stage decides on its own last-N. */
+export const BEST_CHILD_WINDOWS: readonly SelectedWindow[] = [
+  { long: 0, short: 4, last: 3, shortPolarity: "positive", minimalPolarity: "positive", pause: 1 },
+  { long: 0, short: 4, last: 4, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 0, short: 8, last: 1, shortPolarity: "negative", minimalPolarity: "positive", pause: 2 },
+  { long: 0, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive", pause: 2 },
+]
+const selectedCounts = (windows: readonly SelectedWindow[], field: "long" | "short" | "last") => [...new Set(windows.map(window => window[field]))].sort((a, b) => a - b)
+const bestBase = { long: selectedCounts(BEST_PROCESS_WINDOWS, "long"), short: selectedCounts(BEST_PROCESS_WINDOWS, "short"), last: selectedCounts(BEST_PROCESS_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: BEST_PROCESS_WINDOWS }
+const bestChild = { long: ["none"] as readonly typeof EXEC_LONG_MODES[number][], short: selectedCounts(BEST_CHILD_WINDOWS, "short"), last: selectedCounts(BEST_CHILD_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: BEST_CHILD_WINDOWS }
 export const SPEC_EXEC_WINDOWS: ExecWindows = {
-  base: defaultBase, main: specChild, real: specChild,
+  base: specBase, main: specChild, real: specChild,
   exec: { ...specChild },
 }
 /** Minimum winning closes for the separate Exec Short-10 qualification policy when selected. */
@@ -57,9 +119,9 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
-const leanChild = { short: [5, 10, 20] as readonly number[], last: [1] as readonly number[], lastOutcomes: NEGATIVE_EXEC_OUTCOME, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
-/** Base: six Long widths × six signed Short policies × six negative Last windows. Children keep their independent Short 5/10/20 × Last-1 grid. */
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: defaultBase, main: leanChild, real: leanChild, exec: leanChild }
+/** New connections process the 10-day windows that cleared later PF 1.10 with at least 3 validated sets.
+ * A later 12-symbol, 15-day replay did not keep that bar. Each stage still re-evaluates its own last-N; lanes are not frozen. */
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: bestBase, main: bestChild, real: bestChild, exec: bestChild }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
@@ -84,7 +146,7 @@ export const REQUESTED_EXEC_WINDOWS: ExecWindows = {
 }
 
 export function stageShortCounts(stage: EvaluationStage): readonly number[] {
-  if (stage === "base") return BASE_SHORT_COUNTS
+  if (stage === "base") return [0, ...BASE_SHORT_COUNTS]
   const counts = stage === "main" ? [0, 5, ...DEFAULT_SHORT_COUNTS, 10, 15, 20, 25]
     : stage === "real" ? [0, 5, ...EXTENDED_SHORT_COUNTS, 10, 15, 25]
     : [0, 5, ...EXTENDED_SHORT_COUNTS, 10, 15, 25, 40]
@@ -110,7 +172,34 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   const result = {} as ExecWindows
   for (const stage of EXEC_EVALUATION_STAGES) {
     const fields = record(input[stage])
-    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes"].includes(name))) throw new Error("Invalid Exec window block")
+    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes","lastOutcomesByCount","selected"].includes(name))) throw new Error("Invalid Exec window block")
+    let selected: SelectedWindow[] | undefined
+    if (fields.selected !== undefined) {
+      if (!Array.isArray(fields.selected) || !fields.selected.length) throw new Error("Select at least one measured window")
+      const seen = new Set<string>()
+      selected = []
+      for (const rawPolicy of fields.selected) {
+        const item = record(rawPolicy)
+        const long = Number(item.long), short = Number(item.short), last = Number(item.last)
+        const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
+        const minimalPolarity = (item.minimalPolarity ?? "positive") as Polarity
+        const pause = item.pause === undefined ? undefined : Number(item.pause)
+        const legalLong = stage === "base" ? (EXEC_LONG_COUNTS as readonly number[]).includes(long) : long === 0
+        if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
+            !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(minimalPolarity) || (short === 0 && shortPolarity !== "positive") ||
+            (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1 || minimalPolarity !== "positive"))) {
+          throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
+        }
+        const key = `${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        selected.push({ long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}) })
+      }
+      fields.long = stage === "base" ? [...new Set(selected.map(item => item.long))].sort((a, b) => a - b) : ["none"]
+      fields.short = [...new Set(selected.map(item => item.short))].sort((a, b) => a - b)
+      fields.last = [...new Set(selected.map(item => item.last))].sort((a, b) => a - b)
+      if (fields.lastOutcomes === undefined) fields.lastOutcomes = [...new Set(selected.map(item => item.minimalPolarity))]
+    }
     const rawShort = stage === "base" && Array.isArray(fields.short)
       ? [...new Set(fields.short.map(value => BASE_SHORT_MIGRATION[Number(value)] ?? value))]
       : fields.short
@@ -131,10 +220,22 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       shortOutcomesByCount=Object.fromEntries(Object.entries(defaults.shortOutcomesByCount).filter(([count])=>short.includes(Number(count))))
     }
     const shortOutcomes=fields.shortOutcomes!==undefined?choices(fields.shortOutcomes,EXEC_OUTCOMES):fields.short!==undefined?undefined:defaults.shortOutcomes
+    let lastOutcomesByCount: ShortLast["lastOutcomesByCount"]
+    if (fields.lastOutcomesByCount !== undefined) {
+      const byCount = record(fields.lastOutcomesByCount)
+      lastOutcomesByCount = {}
+      for (const [rawCount, outcomes] of Object.entries(byCount)) {
+        const count = Number(rawCount)
+        if (!Number.isSafeInteger(count) || !last.includes(count)) throw new Error("Last outcomes must name an enabled last window")
+        ;(lastOutcomesByCount as Record<number, readonly Polarity[]>)[count] = choices(outcomes, EXEC_OUTCOMES)
+      }
+    }
     const windows: ShortLast = { short,last,
       ...(shortOutcomes&&{shortOutcomes}),
       ...(shortOutcomesByCount&&{shortOutcomesByCount}),
       lastOutcomes:fields.lastOutcomes!==undefined?choices(fields.lastOutcomes,EXEC_OUTCOMES):POSITIVE_EXEC_OUTCOME,
+      ...(lastOutcomesByCount&&{lastOutcomesByCount}),
+      ...(selected&&{selected}),
     }
     if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_COUNTS) }
     else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
@@ -148,11 +249,12 @@ export function execPathCount(windows: ExecWindows): number {
   return EXEC_EVALUATION_STAGES.reduce((count, stage) => {
     const w = windows[stage]
     const longs = stage === "base" ? w.long : w.long
+    if (w.selected?.length) return count * w.selected.length
     let variants = 0
     for (const long of longs) for (const short of w.short) for (const last of w.last) {
       const longCount = typeof long === "number" ? long : long === "inherit" ? 1 : 0
       if (longCount + short + last === 0) continue
-      variants += execShortOutcomesForCount(w, short).length * execLastOutcomes(w).length
+      variants += execShortOutcomesForCount(w, short).length * execLastOutcomesForCount(w, last).length
     }
     return count * variants
   }, 1)
@@ -172,8 +274,13 @@ export function execLastOutcomes(windows: ShortLast): readonly Polarity[] {
   return windows.lastOutcomes ?? POSITIVE_EXEC_OUTCOME
 }
 
-export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number): BlockPolicy {
-  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}) }
+/** Outcomes of one last-window width. A width named in `lastOutcomesByCount` uses that list; every other width uses the stage list. */
+export function execLastOutcomesForCount(windows: ShortLast, last: number): readonly Polarity[] {
+  return windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
+}
+
+export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number): BlockPolicy {
+  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}), ...(pause?{pause}:{}) }
 }
 
 export function checkLastNGrid(input: unknown, max = 250): LastNGrid {

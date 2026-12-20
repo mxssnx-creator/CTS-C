@@ -197,13 +197,14 @@ export class DemoExecutor {
     for (const lot of openLots) (lot.direction === "long" ? long : short).add(JSON.stringify([lot.connectionId,lot.symbol]))
     const positions = { open:long.size+short.size,long:long.size,short:short.size }
     const complete = lots.every((lot) => lot.fees !== null), exchangeComplete = lots.every((lot) => lot.exchangeRealizedPnl !== null)
+    const openNotional = this.store.database.prepare("SELECT SUM(quantity) AS quantity,SUM(quantity*json_extract(data,'$.price')) AS notional FROM execution_fill_ledger WHERE lot_id=? AND upper(json_extract(data,'$.side'))=?")
     const resultPF=(qualifiedOnly:boolean)=>{
       let profit=0,loss=0,monetaryProfit=0,monetaryLoss=0,closed=0,incomplete=0
       for(const lot of lots){
         if(lot.quantity>EPSILON||lot.openedQuantity<=0||(qualifiedOnly&&!lot.executionIntent.qualificationId))continue
         let notional=lot.openedNotional
         if(notional===undefined){
-          const row=this.store.database.prepare("SELECT SUM(quantity) AS quantity,SUM(quantity*json_extract(data,'$.price')) AS notional FROM execution_fill_ledger WHERE lot_id=? AND upper(json_extract(data,'$.side'))=?").get(lot.id,lot.direction==='long'?'BUY':'SELL') as {quantity:number|null;notional:number|null}
+          const row=openNotional.get(lot.id,lot.direction==='long'?'BUY':'SELL') as {quantity:number|null;notional:number|null}
           if(row.quantity!==null&&Math.abs(row.quantity-lot.openedQuantity)<EPSILON)notional=row.notional??undefined
         }
         if(typeof lot.realizedNetPnl!=='number'||!Number.isFinite(lot.realizedNetPnl)||typeof lot.fees!=='number'||!Number.isFinite(lot.fees)||typeof notional!=='number'||!Number.isFinite(notional)||notional<=0){incomplete++;continue}
@@ -234,7 +235,7 @@ export class DemoExecutor {
     }); this.tail = run.catch(() => {}); return run
   }
   private async processSerial(intents: ExecutionIntent[], reconcileFirst: boolean): Promise<ExecutionUpdate[]> {
-    if (!this.venue.configured) return intents.map((intent) => ({ id: intent.id, status: "unknown", error: "Dedicated x02 credentials unavailable; no order submitted" }))
+    if (!this.venue.configured) return intents.map((intent) => ({ id: intent.id, status: "unknown", error: `Dedicated credentials unavailable for ${this.venue.environment}; no order submitted` }))
     const byId = new Map((reconcileFirst ? await this.reconcile() : []).map((result) => [result.id, result]))
     for (const intent of intents) {
       const clientId = this.clientOrderId(intent.connectionId, intent.id), previous = this.findRow(clientId)

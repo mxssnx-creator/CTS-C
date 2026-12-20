@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { checkExecWindows, execPathCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS } from "../core/last-n-grid"
+import { checkExecWindows, execLastOutcomesForCount, execPathCount, execShortOutcomesForCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS } from "../core/last-n-grid"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
 import { ParentBranches } from "../core/stage-branches"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
@@ -45,6 +45,28 @@ test("only the Exec stage gets the two-win rule, in the id, the policy and a res
   assert.ok(real.filter(config=>config.branch!.windows!.exec!.short===10).every(config => config.branch!.windows!.exec!.shortMinWins === 2 && config.id.includes("-w2")))
   assert.ok(real.filter(config=>config.branch!.windows!.exec!.short!==10).every(config => config.branch!.windows!.exec!.shortMinWins === undefined))
   assert.ok(plan.variants(base[0], "normal", "main").every(config => config.branch!.windows!.main!.shortMinWins === undefined))
+})
+
+test("the requested long/short/last grid signs only short 4 and 8 and last 1-3 as negative", () => {
+  const signed = {
+    short: [0, 4, 8, 12], last: [0, 1, 2, 3, 4, 5], lastOutcomes: ["positive"],
+    shortOutcomesByCount: { 4: ["positive", "negative"], 8: ["positive", "negative"], 12: ["positive"] },
+    lastOutcomesByCount: { 1: ["positive", "negative"], 2: ["positive", "negative"], 3: ["positive", "negative"] },
+  }
+  const raw = { base: { long: [10, 20, 30, 40, 50], ...signed }, main: { long: ["none"], ...signed }, real: { long: ["none"], ...signed }, exec: { long: ["none"], ...signed } }
+  const windows = checkExecWindows(raw)
+  assert.deepEqual(execShortOutcomesForCount(windows.base, 0), ["positive"])
+  assert.deepEqual(execShortOutcomesForCount(windows.base, 4), ["positive", "negative"])
+  assert.deepEqual(execShortOutcomesForCount(windows.base, 8), ["positive", "negative"])
+  assert.deepEqual(execShortOutcomesForCount(windows.base, 12), ["positive"])
+  assert.deepEqual(execLastOutcomesForCount(windows.base, 0), ["positive"])
+  assert.deepEqual(execLastOutcomesForCount(windows.base, 2), ["positive", "negative"])
+  assert.deepEqual(execLastOutcomesForCount(windows.base, 5), ["positive"])
+  const settings = { ...DEFAULT_ENGINE_SETTINGS, symbols: ["BTC-USDT"], stageGateMode: "exec-branches" as const,
+    catalog: { ...DEFAULT_ENGINE_SETTINGS.catalog, strategyEnabledRanges: ["Micro"], strategyIndicationTypes: ["Trend"], strategySignalPeriods: [10], strategyTpSteps: [3], strategySlRatios: [1], strategyExitModes: ["fixed"], strategyExecWindows: raw } }
+  const plan = new ParentBranches(settings.catalog, true)
+  const [geometry] = generateStrategyCatalog("x", settings.catalog)
+  assert.equal(plan.baseWindows(geometry).length, 5 * (1 + 2 + 2 + 1) * (1 + 2 + 2 + 2 + 1 + 1))
 })
 
 test("the table grid runs end to end on a rising tape", () => {

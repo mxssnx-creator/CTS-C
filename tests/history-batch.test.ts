@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {historyBatchSize} from '../core/runtime'
+import {historyBatchSize, klineIntervalForSymbolCount} from '../core/runtime'
 
 test('history batches default to the 8-candle cap and grow, shrink and cap with the pacing arguments', () => {
   assert.equal(historyBatchSize(4, 1), 8, 'default cap is eight candles per engine call')
@@ -14,4 +14,13 @@ test('history batches default to the 8-candle cap and grow, shrink and cap with 
     const size = historyBatchSize(processed, ms, 64, 40)
     assert.ok(size >= 1 && size <= 64, `batch ${size} out of range for ${processed} candles in ${ms} ms`)
   }
+})
+
+test('kline pacing stays at one per second until the book cannot finish inside the minute', () => {
+  assert.equal(klineIntervalForSymbolCount(50), 1050)
+  assert.equal(klineIntervalForSymbolCount(80), 687, '80 reads at 687 ms finish inside the 55 s budget')
+  assert.equal(klineIntervalForSymbolCount(80) * 80 <= 55_000, true)
+  assert.equal(klineIntervalForSymbolCount(500), 250, 'the queue never goes below the 250 ms floor')
+  assert.equal(klineIntervalForSymbolCount(80, 400), 400, 'an explicit interval of at least 250 ms wins')
+  assert.equal(klineIntervalForSymbolCount(80, 100), 687, 'a value under 250 ms is ignored')
 })

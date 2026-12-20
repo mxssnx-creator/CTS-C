@@ -77,14 +77,16 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const budget = Number(draft.baseNotional) * Number(draft.volumeFactor) / SYSTEM_VOLUME_DIVISOR
   const updateExecBlock = (stage: keyof ExecWindows, block: "long" | "short" | "last" | "shortOutcomes" | "lastOutcomes", value: (string | number)[]) => {
     const current=execWindows[stage]
-    const shortOutcomesByCount=block==="short"&&current.shortOutcomesByCount
-      ? Object.fromEntries(Object.entries(current.shortOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : current.shortOutcomesByCount
-    change("strategyExecWindows", { ...execWindows, [stage]: { ...current, [block]: value, ...(shortOutcomesByCount?{shortOutcomesByCount}:{}) } })
+    const { selected: _measured, ...currentGrid } = current
+    const shortOutcomesByCount=block==="short"&&currentGrid.shortOutcomesByCount
+      ? Object.fromEntries(Object.entries(currentGrid.shortOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : currentGrid.shortOutcomesByCount
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...currentGrid, [block]: value, ...(shortOutcomesByCount?{shortOutcomesByCount}:{}) } })
   }
   const updateExecShortOutcomes = (stage: keyof ExecWindows, count: number, value: (string | number)[]) => {
     const current = execWindows[stage]
-    change("strategyExecWindows", { ...execWindows, [stage]: { ...current,
-      shortOutcomesByCount: { ...(current.shortOutcomesByCount ?? {}), [count]: value } } })
+    const { selected: _measured, ...currentGrid } = current
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...currentGrid,
+      shortOutcomesByCount: { ...(currentGrid.shortOutcomesByCount ?? {}), [count]: value } } })
   }
   const sourceChoices=useMemo(()=>{const q=sourceFilter.trim().toLowerCase(),selected=new Set(draft.strategyIndicationSources as string[]);return STRATEGY_SOURCES.filter(s=>selected.has(s.id)||!q||`${s.id} ${s.label}`.toLowerCase().includes(q))},[sourceFilter,draft.strategyIndicationSources])
   const updateSourceFamily = (family: readonly {id:string}[], sources: string[]) => {

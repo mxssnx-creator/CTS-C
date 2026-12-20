@@ -155,6 +155,9 @@ export interface LaneState {
   /** Upper bound for the untimed suffix of samples restored from an older checkpoint. */
   untimedSamplesThrough?: number
   open?: PaperPosition; admittedAt?: number; lastTimestamp: number; admissionCount: number
+  /** Eligible opens still skipped by this lane's Pause run, and the streak that armed it. */
+  pauseLeft?: number
+  pauseRun?: number
   costTotal?: number
   admittedClosed?:number;admittedProfit?:number;admittedLoss?:number;admittedNetPnl?:number
   executed?: SettledCohort
@@ -212,6 +215,7 @@ export interface LaneGuardStatus { engaged: boolean; blockedSpawns: number; heap
 export interface LastNPolicyMetrics {
   stage: EvaluationStage; long: number; short: number; minimal: number
   shortPolarity: "positive" | "negative"; minimalPolarity: "positive" | "negative"; shortMinWins?: number
+  pause?: number; coordination?: Coordination
   lanes: number; closed: number; wins: number; profit: number; loss: number; netPnl: number
   qualifiedLanes: number; validSets: number; gateSamples: number; gateProfit: number; gateLoss: number; gateUnknownLanes: number
   minPF: number | null; maxPF: number | null; minSetPF: number | null; maxSetPF: number | null; meetsMinPF: boolean | null
