@@ -99,6 +99,7 @@ interface SettledCohort {
   closed:number;profit:number;loss:number;netPnl:number
   /** Optional because earlier checkpoints only kept net cash, not gross cash gains and losses. */
   cashClosed?:number;cashProfit?:number;cashLoss?:number
+  wins?:number;fees?:number
 }
 type ForwardMetrics = Pick<SettledCohort,"closed"|"netPnl"> & {
   open:number;profitFactor:number;pfState:ProfitFactorState
@@ -208,6 +209,7 @@ export interface StageMetrics { stage: Stage; lanes: number; open: number; close
   validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null;configWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null}}
   admittedForward?:{closes:number;profitFactor:number;pfState:ProfitFactorState;netPnl:number;unprovenCloses:number}
   postStage?: ForwardMetrics
+  fundedLive?: ForwardMetrics & {wins:number|null;fees:number|null;longOpen:number;shortOpen:number}
   executed?: ForwardMetrics
   execProfiles?: Partial<Record<ExecProfile["id"],ForwardMetrics>>
 }

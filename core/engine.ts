@@ -18,7 +18,7 @@ import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import { stageMinimumPf } from "./stage-pf"
+import { progressiveStagePfFloors } from "./stage-pf"
 import type { Candle, ClosedTrade, Coordination, Direction, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
@@ -209,7 +209,7 @@ function laneKey(connectionId: string, symbol: string, config: StrategyConfig, d
 type WindowResult={pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
-type SnapshotOptions={laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
+type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
 type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
 const forwardTotals = () => ({open:0,closed:0,profit:0,loss:0,netPnl:0,cashClosed:0,cashProfit:0,cashLoss:0})
 function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, settled: LaneState["postStage"]) {
@@ -491,7 +491,8 @@ export class TradingEngine {
     this.internLineageProofs()
     this.configs = generateEngineCatalog(validated)
     this.refreshSymbolCatalogs()
-    this.state.recentLiveTrades??=this.state.recentTrades.filter(trade=>trade.stage==="live")
+    this.state.recentLiveTrades??=this.state.recentTrades.filter(trade=>trade.stage==="live" &&
+      (trade.executed || !this.state.lanes[trade.laneId]?.config.branch?.windows))
     this.state.recentTrades.reverse()
     this.refreshCoordinationIds()
     this.refreshCurrentLaneIds()
@@ -527,6 +528,7 @@ export class TradingEngine {
     })
     if(JSON.stringify(previous)===JSON.stringify(this.state.settings))return
     this.stageSnapshot=undefined
+    this.floorCache=new WeakMap()
     this.configs = generateEngineCatalog(this.state.settings)
     this.refreshSymbolCatalogs()
     this.refreshCoordinationIds()
@@ -596,13 +598,13 @@ export class TradingEngine {
     const ancestor = this.branches?.get(configId)?.branch?.ancestors[STAGE_INDEX[stage]]
     return this.contexts.get(symbol)?.get(ancestor?.configId ?? configId)?.[contextIndex(direction,ancestor?.coordination ?? coordination,stage)]
   }
-  private cacheLane(lane:LaneState):void{
+  private cacheLane(lane:LaneState, deferPool=false):void{
     this.stageSnapshot=undefined
     let configs=this.contexts.get(lane.symbol);if(!configs){configs=new Map();this.contexts.set(lane.symbol,configs)}
     let context=configs.get(lane.configId);if(!context){context=[];configs.set(lane.configId,context)}
     context[contextIndex(lane.direction,lane.coordination,lane.stage)]=lane
     const hidden=lane as LaneBookkeeping;hidden[LANE_CONTEXT]=context;hidden[CONTEXT_GENERATION]=this.contextGeneration
-    if(this.stageScope(lane.config)!=="context")this.configWindows.add(lane,this.configWindowKey(lane))
+    if(!deferPool&&this.stageScope(lane.config)!=="context")this.configWindows.add(lane,this.configWindowKey(lane))
   }
   private refreshCurrentLaneIds():void {
     const s=this.state.settings
@@ -610,6 +612,7 @@ export class TradingEngine {
     this.contexts.clear();this.contextGeneration=++tokenSequence;this.validLineages.clear();this.configWindows=new ConfigStageWindows()
     this.childrenByLane.clear()
     this.groupKeys = new WeakMap()
+    const pooledChildren: LaneState[] = []
     for (const lane of Object.values(this.state.lanes)) {
       if (!symbols.has(lane.symbol) || !this.coordinationEnabled(lane.coordination) ||
           (lane.config.execProfile && !PROFILE_BASE_COORDINATIONS.includes(lane.coordination))) continue
@@ -628,14 +631,21 @@ export class TradingEngine {
         lane.config = canonical
       } else if (!this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId)) continue
       if (lane.id !== laneKey(s.connectionId,lane.symbol,lane.config,lane.direction,lane.coordination,lane.stage,this.coordinationIdentity(lane.coordination,lane.stage,lane.config,lane.symbol))) continue
-      this.cacheLane(lane)
+      const deferPool = !!this.branches?.exec && lane.stage !== "base" && this.stageScope(lane.config)!=="context"
+      this.cacheLane(lane,deferPool)
+      if(deferPool)pooledChildren.push(lane)
       if (this.branches && !this.branches.exec && lane.parentProof && lane.stage !== "live") this.registerChild(lane)
+    }
+    // Checkpoint order can put children first. Resolve all parent identities before
+    // admitting their outcomes into a shared configuration window.
+    for(const lane of pooledChildren) {
+      if(this.validLineage(lane))this.configWindows.add(lane,this.configWindowKey(lane))
     }
   }
   /** Rechecked after asynchronous exchange preflight, immediately before a new risk write. */
   isLiveIntentEligible(positionId:string,before=Infinity):boolean {
     const lane=this.livePositions.get(positionId)
-    if(!lane?.open?.executionEligible||!this.currentLane(lane)||!this.processingAllows(lane,before))return false
+    if(!lane?.open?.executionEligible||lane.open.id!==positionId||!this.currentLane(lane)||!this.processingAllows(lane,before))return false
     if (lane.config.branch?.windows) {
       const exec = this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"exec")
       const {open} = lane
@@ -662,12 +672,12 @@ export class TradingEngine {
     const minPF = Math.max(this.stageMinimum(lane.config, "exec"), settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF)
     const policy = endBlockPolicy(count)
     const required=blockRequired(policy), scope=this.stageScope(lane.config)
-    const exact=windowMetrics(this.contextEvidence(lane,before),required,minPF,policy)
-    if(scope==="context")return {...exact,windowScope:scope}
+    if(scope==="context")return {...windowMetrics(this.contextEvidence(lane,before),required,minPF,policy),windowScope:scope}
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const evidence=this.configWindows.evidence(lane,before,required+autoHistory)
     const pooled=windowMetrics(evidence,required,minPF,policy)
     if(scope==="config")return {...pooled,windowScope:scope,windowKey:this.configWindowKey(lane)}
+    const exact=windowMetrics(this.contextEvidence(lane,before),required,minPF,policy)
     return {...exact,windowScope:scope,enoughSamples:exact.enoughSamples&&pooled.enoughSamples,
       qualified:exact.qualified&&pooled.qualified,configWindow:{count:pooled.count,pfSampleCount:pooled.pfSampleCount??pooled.count,
         profitFactor:pooled.profitFactor,pfState:pooled.pfState,qualified:pooled.qualified,minPF:pooled.minPF,
@@ -845,12 +855,19 @@ export class TradingEngine {
     return {config: lane.config, samples, closedCount: lane.closedCount, timedSampleCount: Math.max(0, (times?.length ?? 0) - start)}
   }
   /** Resolve the configuration's TP-step floor, stage growth, and any higher configured range floor. */
+  private floorCache = new WeakMap<StrategyConfig,Record<EvaluationStage,number>>()
   private stageMinimum(config: StrategyConfig | undefined, source: EvaluationStage): number {
     const settings = this.state.settings
     const configured = source === "exec" ? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF : settings.stageMinPF[source]
     // A zero stage floor remains the explicit legacy-mode switch used by research fixtures.
     if (settings.stageGateMode !== "exec-branches" && configured <= 0) return configured
-    return stageMinimumPf(config, source, settings)
+    if(!config)return progressiveStagePfFloors(config,settings)[source]
+    let floors=this.floorCache.get(config)
+    if(!floors){
+      floors=progressiveStagePfFloors(config,settings)
+      this.floorCache.set(config,floors)
+    }
+    return floors[source]
   }
   private stageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage) {
     const settings = this.state.settings
@@ -865,7 +882,7 @@ export class TradingEngine {
   private stageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
     const { required, minPF, blocks } = this.stageWindowPolicy(lane?.config, source)
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
-    const context=lane&&this.contextEvidence(lane,before)
+    const context=lane&&scope!=="config"?this.contextEvidence(lane,before):undefined
     if(!lane||scope==="context")return windowMetrics(context,required,minPF,blocks)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const configEvidence=this.configWindows.evidence(lane,before,(blocks?blockRequired(blocks):required)+autoHistory)
@@ -1142,6 +1159,11 @@ export class TradingEngine {
     }
     const settleForward=(ledger:"executed"|"postStage")=>{
       const cohort = lane[ledger] ??= { closed: 0, profit: 0, loss: 0, netPnl: 0 }
+      if (ledger==="executed" && lane.stage==="live") {
+        // Never reconstruct missing lifetime counts from the bounded recent-trade list.
+        if (!cohort.closed || cohort.wins!==undefined) cohort.wins=(cohort.wins??0)+Number(netPnl>0)
+        if (!cohort.closed || cohort.fees!==undefined) cohort.fees=(cohort.fees??0)+cost
+      }
       cohort.closed++
       cohort.profit += Math.max(0, netReturnPct)
       cohort.loss += Math.max(0, -netReturnPct)
@@ -1158,8 +1180,11 @@ export class TradingEngine {
     lane.open = undefined; this.active.get(lane.symbol)?.delete(lane.id)
     this.activeMicro.get(lane.symbol)?.delete(lane.id);this.activeMinute.get(lane.symbol)?.delete(lane.id)
     if (!lane.calculationOnly) this.rememberTrade(trade)
-    if (lane.stage === "live" && !lane.calculationOnly && (!lane.config.branch?.windows || open.executed)) {
-      this.livePositions.delete(open.id)
+    // Every Live position is indexed at activation, including unfunded continuation
+    // samples. A settled ID must never point to the next position in that lane.
+    if (lane.stage === "live") this.livePositions.delete(open.id)
+    const fundedLive = lane.stage === "live" && !lane.calculationOnly && (!lane.config.branch?.windows || open.executed)
+    if (fundedLive) {
       this.state.recentLiveTrades!.unshift(trade);this.state.recentLiveTrades!.length=Math.min(this.state.recentLiveTrades!.length,this.maxRecentTrades)
       this.state.equity += netPnl; this.state.peakEquity = Math.max(this.state.peakEquity, this.state.equity)
       const dd = this.state.peakEquity > 0 ? 100 * (this.state.peakEquity - this.state.equity) / this.state.peakEquity : 0
@@ -1168,7 +1193,7 @@ export class TradingEngine {
       if (this.state.equityHistory.length > 1000) this.state.equityHistory.shift()
     }
     if (!lane.calculationOnly) this.stageCloseObserver?.(trade)
-    if(lane.stage==='live')this.liveCloseObserver?.(trade)
+    if(fundedLive)this.liveCloseObserver?.(trade)
     return trade
   }
   private mark(lane: LaneState, candle: Candle, ordered=false): EngineEvent | undefined {
@@ -1355,12 +1380,12 @@ export class TradingEngine {
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
       const scoped: StageWindowResult = gate!
-      if (plan.exec && scoped.count < blockRequired(config.branch!.windows![stage]!)) return
+      if (plan.exec && (!scoped.qualified || scoped.count !== blockRequired(config.branch!.windows![stage]!))) return
       // Config scope follows CTS-G: the direction-specific set tape is pooled
       // across symbols. `both` explicitly adds the exact market lane check.
       const qualified = scoped.qualified
       const final = stage === this.finalGate
-        let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
+      let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
       if (final) {
         if (!qualified || (plan.exec && !this.processingAllows(lane))) return
         if(plan.exec){
@@ -1371,8 +1396,8 @@ export class TradingEngine {
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined
         }
       }
-      const currentProof=this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult)
-      const nextProof = plan.exec && qualified ? [...(entryProof ?? []),this.immutableProof(currentProof)] : undefined
+      const nextProof = plan.exec ? [...(entryProof ?? []),
+        this.immutableProof(this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult))] : undefined
       if (final) {
         // Every Exec configuration with its own qualified End proof gets an
         // independent Live continuation lane and funding decision.
@@ -1727,7 +1752,7 @@ export class TradingEngine {
     // Keep only one bounded dashboard view. Price marks and intents are read
     // from current state even when the underlying stage books did not change.
     const key=options.includeCoordinationStats&&laneLimit<=500&&positionLimit<=1000
-      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.includeLastNPolicies===true,options.lastNByCoordination===true]) : undefined
+      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.fundedPositionsOnly===true,options.includeLastNPolicies===true,options.lastNByCoordination===true]) : undefined
     if(key!==undefined&&this.stageSnapshot?.key===key)return this.snapshotView(this.stageSnapshot,options.sharedReadOnly===true)
     const s = this.state.settings
     const lanes: EngineSnapshot["lanes"] = [], openLanes:LaneState[]=[]
@@ -1735,7 +1760,8 @@ export class TradingEngine {
     const coordinationReport=options.includeCoordinationStats?this.coordinationReport():undefined
     const stageStats = Object.fromEntries(STAGES.map(stage => [stage, { stage, lanes: 0, open: 0, closed: 0, enoughSamples: 0, enoughSamplesPct: 0, qualified: 0, profitFactor: 1, netPnl: 0, profit: 0, loss: 0,wins:0,fees:0 as number|null,longOpen:0,shortOpen:0,currentLanes:0,currentEnoughSamples:0,currentQualified:0,admissionReady:0,blockedByParent:0,currentProfit:0,currentLoss:0,currentCount:0,currentUnknown:0,validatedProfit:0,validatedLoss:0,validatedCount:0,validatedSets:0,validatedMinPF:Infinity,validatedMaxPF:0,validatedMinSetPF:Infinity,validatedMaxSetPF:0,validatedConfigProfit:0,validatedConfigLoss:0,validatedConfigCount:0,validatedConfigSets:0,validatedConfigMinPF:Infinity,validatedConfigMaxPF:0,validatedConfigMinSetPF:Infinity,validatedConfigMaxSetPF:0,admittedCount:0,admittedProfit:0,admittedLoss:0,admittedNet:0 }])) as Record<Stage,StageMetricsAccumulator>
     const forwarded = STAGES.map(forwardTotals)
-    const fundedExec=forwardTotals()
+    const fundedExec=forwardTotals(), fundedLive=forwardTotals()
+    let fundedWins:number|null=0, fundedFees:number|null=0, longOpen=0, shortOpen=0
     const profileTotals = new Map<NonNullable<StrategyConfig["execProfile"]>,typeof forwarded[number]>()
     for (const profile of EXEC_PROFILES) if (execProfileEnabled(s,profile)) profileTotals.set(profile.id,forwardTotals())
     let baseObserved = 0, baseEnough = 0
@@ -1785,6 +1811,19 @@ export class TradingEngine {
       const postOpen=Boolean(lane.open?.progressionProof)
       if (postOpen || lane.postStage) addForward(forwarded[STAGE_INDEX[lane.stage]],postOpen,lane.postStage)
       const acceptedOpen=Boolean(lane.open?.executed)
+      const liveOpen=Boolean(lane.open && (!lane.config.branch?.windows || acceptedOpen))
+      if (lane.stage==="live") {
+        const ledger=lane.config.branch?.windows ? lane.executed : {
+          closed:lane.closedCount,profit:lane.grossProfit,loss:lane.grossLoss,netPnl:lane.netPnl,
+          wins:lane.wins,fees:lane.costTotal,
+        }
+        addForward(fundedLive,liveOpen,ledger)
+        if(liveOpen){if(lane.direction==="long")longOpen++;else shortOpen++}
+        if(ledger?.closed){
+          if(fundedWins!==null)fundedWins=ledger.wins===undefined?null:fundedWins+ledger.wins
+          if(fundedFees!==null)fundedFees=ledger.fees===undefined?null:fundedFees+ledger.fees
+        }
+      }
       if(lane.stage==="exec"&&(acceptedOpen||lane.executed))addForward(fundedExec,acceptedOpen,lane.executed)
       if (lane.stage==="exec" && lane.config.execProfile) {
         const id = lane.config.execProfile
@@ -1876,7 +1915,7 @@ export class TradingEngine {
         const {windowKey:_,...display}=metrics
         lanes.push({ id: lane.id, symbol: lane.symbol, configId: lane.configId, stage: lane.stage, direction: lane.direction, coordination: lane.coordination, ...display, current,admissionReady:parentReady&&axisReady,validated,isOpen:Boolean(lane.open),netPnl: lane.netPnl })
       }
-      if (lane.open && (!options.positionStage || options.positionStage === lane.stage) && openLanes.length < positionLimit) openLanes.push(lane)
+      if (lane.open && (!options.fundedPositionsOnly || lane.stage!=="live" || liveOpen) && (!options.positionStage || options.positionStage === lane.stage) && openLanes.length < positionLimit) openLanes.push(lane)
     }
     const stages = STAGES.filter(stage=>stage!=="exec"||this.branches?.exec||stageStats.exec.lanes>0).map(stage => {
       const { profit, loss,currentProfit,currentLoss,currentCount,currentUnknown,validatedProfit,validatedLoss,validatedCount,validatedSets,validatedMinPF,validatedMaxPF,validatedMinSetPF,validatedMaxSetPF,validatedConfigProfit,validatedConfigLoss,validatedConfigCount,validatedConfigSets,validatedConfigMinPF,validatedConfigMaxPF,validatedConfigMinSetPF,validatedConfigMaxSetPF,admittedCount,admittedProfit,admittedLoss,admittedNet, ...stats } = stageStats[stage]
@@ -1895,6 +1934,7 @@ export class TradingEngine {
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
         ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {postStage:post}),
         ...(stage === "exec" && {executed:summarizeForward(fundedExec)}),
+        ...(stage === "live" && {fundedLive:{...summarizeForward(fundedLive),longOpen,shortOpen,wins:fundedWins,fees:fundedFees}}),
         ...(stage === "exec" && profileTotals.size && {execProfiles:Object.fromEntries([...profileTotals].map(([id,totals])=>
           [id,summarizeForward(totals)]))}) }
     })

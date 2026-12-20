@@ -113,3 +113,55 @@ test("a failed realized continuation window pauses mirrored Exec and Live scale-
   assert.equal(internals.processingAllows(parent,Infinity),true,"both books resume after the closed window passes again")
   assert.equal(internals.processingAllows(live,Infinity),true)
 })
+
+test("Live continuation shadows settle only in stage history and release their active IDs",()=>{
+  const engine=new TradingEngine({...base,execEndWindow:3})
+  const reported:string[]=[],funded:string[]=[],shadow:string[]=[]
+  engine.observeLiveCloses(t=>reported.push(t.id))
+  engine.observeStageCloses(t=>{
+    if(t.stage==="live")(t.executed?funded:shadow).push(t.id)
+  })
+  engine.processCandles(symbol,bars,{allowExecution:true,eventLimit:0})
+  assert.ok(shadow.length && funded.length)
+  assert.deepEqual(reported,funded)
+  const open=Object.values(engine.exportState().lanes).flatMap(l=>l.stage==="live"&&l.open?[l.open.id]:[])
+  assert.deepEqual(engine.activeLivePositionIds(),new Set(open))
+  for(const id of shadow)assert.equal(engine.isLiveIntentEligible(id),false)
+})
+
+test("restored child outcomes with a sibling parent cannot feed a valid market's pooled Set",()=>{
+  const other="ETH-USDT"
+  const engine=new TradingEngine({...base,symbols:[symbol,other],stageWindowScope:"config",execEndWindow:3})
+  engine.processMarketCandles({[symbol]:bars,[other]:bars})
+  const state=engine.exportState()
+  const lanes=Object.values(state.lanes)
+  const invalid=lanes.find(l=>l.symbol===other&&l.stage==="main"&&l.closedCount>10)!
+  const valid=lanes.find(l=>l.symbol===symbol&&l.configId===invalid.configId&&l.coordination===invalid.coordination&&l.direction===invalid.direction)!
+  assert.ok(valid.closedCount>10)
+  invalid.parentProof=[{...invalid.parentProof![0],laneId:valid.parentProof![0].laneId}]
+  state.lanes=Object.fromEntries(Object.entries(state.lanes).reverse())
+  const restored=TradingEngine.fromOwnedCheckpoint(state)
+  const pool=(restored as any).configWindows
+  assert.equal(pool.evidence(invalid,Infinity,10),undefined)
+  assert.deepEqual(pool.evidence(valid,Infinity,4).samples,valid.samples.slice(0,4))
+  assert.equal(pool.evidence(valid,Infinity,4).closedCount,valid.closedCount)
+})
+
+test("funded Live totals reconcile with closed positions, fees and equity across restart",()=>{
+  const engine=new TradingEngine({...base,execEndWindow:3})
+  engine.processCandles(symbol,bars,{allowExecution:true,eventLimit:0})
+  const snap=engine.snapshot({fundedPositionsOnly:true,positionStage:"live"})
+  const live=snap.stages.find(s=>s.stage==="live")!
+  const actual=live.fundedLive!
+  assert.ok(live.closed>actual.closed&&actual.closed>0)
+  assert.equal(actual.closed,snap.liveTrades.length)
+  assert.equal(actual.wins,snap.liveTrades.filter(t=>t.netPnl>0).length)
+  assert.ok(Math.abs(actual.fees!-snap.liveTrades.reduce((s,t)=>s+t.cost,0))<1e-8)
+  assert.ok(Math.abs(actual.netPnl-(snap.equity-snap.settings.initialEquity))<1e-8)
+  assert.ok(snap.positions.every(p=>p.executed))
+  const state=engine.exportState()
+  delete state.recentLiveTrades
+  const restored=TradingEngine.fromOwnedCheckpoint(state)
+  assert.ok(restored.retainedLiveCloses().every(t=>t.executed))
+  assert.deepEqual(restored.snapshot().stages.find(s=>s.stage==="live")!.fundedLive,actual)
+})

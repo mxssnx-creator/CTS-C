@@ -544,24 +544,24 @@ export class TerminalRuntime {
   }
   marketDataStatus(){return {...this.tradeStream?.status,barsRecorded:this.tradeBarsRecorded,duplicates:this.tradeBars.duplicates,lateTrades:this.tradeBars.late,gaps:this.tradeBars.gaps,barSeconds:10}}
   snapshot() {
-    const s=this.engine.snapshot({laneLimit:500,positionLimit:1000,positionStage:'live',includeCoordinationStats:true}), account=this.store.get<{equity:number;updatedAt:number}>('account')
+    const s=this.engine.snapshot({laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true}), account=this.store.get<{equity:number;updatedAt:number}>('account')
     const exec = s.settings.stageGateMode === "exec-branches"
     const stages=Object.fromEntries(s.stages.filter(stage=>stage.stage!=="exec"||exec||stage.lanes).map(stage=>{
       const sampleSizes = exec ? {} : { required: stage.stage === "exec" ? undefined : s.settings.stageLastN[stage.stage === "live" ? "real" : stage.stage] }
       const candidates = stage.baseCandidates
       const eligibleForSampling = candidates?.observed ?? stage.currentLanes
       const enoughSamples = candidates?.enoughSamples ?? stage.currentEnoughSamples
-      return [stage.stage,{sets:stage.currentLanes,allSets:stage.lanes,retiredSets:stage.lanes-stage.currentLanes,eligible:stage.stage==='live'?stage.admissionReady:stage.currentQualified,enoughSamples,sampleSetCount:eligibleForSampling,samplesPercent:eligibleForSampling?100*enoughSamples/eligibleForSampling:null,pf:stage.closed?stage.profitFactor:null,pfState:stage.pfState,windowPF:stage.currentProfitFactor,windowPfState:stage.currentPfState,open:stage.open,closed:stage.closed,blockedByParent:stage.blockedByParent,admissionReady:stage.admissionReady,validatedWindow:stage.validatedWindow,admittedForward:stage.admittedForward,postStage:stage.postStage,executed:stage.executed,execProfiles:stage.execProfiles,autoPf:stage.autoPf,...sampleSizes}]
+      return [stage.stage,{sets:stage.currentLanes,allSets:stage.lanes,retiredSets:stage.lanes-stage.currentLanes,eligible:stage.stage==='live'?stage.admissionReady:stage.currentQualified,enoughSamples,sampleSetCount:eligibleForSampling,samplesPercent:eligibleForSampling?100*enoughSamples/eligibleForSampling:null,pf:stage.closed?stage.profitFactor:null,pfState:stage.pfState,windowPF:stage.currentProfitFactor,windowPfState:stage.currentPfState,open:stage.open,closed:stage.closed,blockedByParent:stage.blockedByParent,admissionReady:stage.admissionReady,validatedWindow:stage.validatedWindow,admittedForward:stage.admittedForward,postStage:stage.postStage,executed:stage.executed,fundedLive:exec?stage.fundedLive:undefined,execProfiles:stage.execProfiles,autoPf:stage.autoPf,...sampleSizes}]
     }))
     const settings=Object.fromEntries(Object.entries(flatEngineSettings(s.settings,this.control)).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):String(v)]))
     const positions=s.positions.filter(p=>p.stage==='live')
-    const trades=s.liveTrades, live=s.stages.find(stage=>stage.stage==='live')!,ownedLots=this.executor.lots()
+    const trades=s.liveTrades, live=s.stages.find(stage=>stage.stage==='live')!.fundedLive!,ownedLots=this.executor.lots()
     const warmedCount=this.control.warmed.filter(symbol=>s.settings.symbols.includes(symbol)).length
     const latestClosedMinute = Math.floor(Date.now()/60_000)*60_000
     const observedCurrent = s.settings.symbols.filter(symbol=>(this.engine.lastProcessedAt(symbol)??0)>=latestClosedMinute).length
     const unrealized=(p:typeof positions[number])=>{const mark=this.marks.get(p.symbol);return mark&&Date.now()-mark.timestamp<=15_000?(mark.price-p.entryPrice)*p.quantity*(p.direction==='long'?1:-1):null}
     return {updatedAt:Date.now(),equity:account&&Date.now()-account.updatedAt<60_000?account.equity:null,paperEquity:s.equity,
-      realizedPnl:live.netPnl,fees:live.fees,paperTotals:{closed:live.closed,wins:live.wins,winRate:live.closed?100*live.wins/live.closed:null,longOpen:live.longOpen,shortOpen:live.shortOpen,retainedCloses:trades.length},
+      realizedPnl:live.netPnl,fees:live.fees,paperTotals:{closed:live.closed,wins:live.wins,winRate:live.closed&&live.wins!==null?100*live.wins/live.closed:null,longOpen:live.longOpen,shortOpen:live.shortOpen,retainedCloses:trades.length},
       openPositions:positions.map(p=>({id:p.id,connectionId:s.settings.connectionId,symbol:p.symbol,direction:p.direction,entryPrice:p.entryPrice,quantity:p.quantity,status:'paper-open',unrealizedPnl:unrealized(p),realizedPnl:0,fee:null,createdAt:p.openedAt,closedAt:null,source:'paper'})),
       closedPositions:trades.map(p=>({id:p.id,connectionId:s.settings.connectionId,symbol:p.symbol,direction:p.direction,entryPrice:p.entryPrice,quantity:p.quantity,status:'paper-closed',unrealizedPnl:0,realizedPnl:p.netPnl,fee:p.cost,createdAt:p.openedAt,closedAt:p.closedAt,source:'paper'})),
       stages,settings,connectionId:this.connectionId,connections:CONNECTIONS.map(c=>({...c,configured:Boolean(connectionCredentials(c.id)),enabled:c.id===this.connectionId&&this.control.running,liveEnabled:c.id===this.connectionId&&this.control.exchangeExecution})),
