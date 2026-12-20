@@ -172,7 +172,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   if (Object.keys(input).some(stage => !EXEC_EVALUATION_STAGES.includes(stage as EvaluationStage))) throw new Error("Invalid Exec window stage")
   const result = {} as ExecWindows
   for (const stage of EXEC_EVALUATION_STAGES) {
-    const fields = record(input[stage])
+    const fields = { ...record(input[stage]) }
     if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes","lastOutcomesByCount","selected"].includes(name))) throw new Error("Invalid Exec window block")
     let selected: SelectedWindow[] | undefined
     if (fields.selected !== undefined) {
@@ -183,14 +183,15 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const item = record(rawPolicy)
         const long = Number(item.long), short = Number(item.short), last = Number(item.last)
         const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
-        const minimalPolarity = (item.minimalPolarity ?? "positive") as Polarity
+        const requestedMinimal = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
         const legalLong = (stage !== "base" && long === 0) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
         if (!legalLong || long + short + last === 0 || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
-            !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(minimalPolarity) || (short === 0 && shortPolarity !== "positive") ||
+            !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(requestedMinimal) || (short === 0 && shortPolarity !== "positive") ||
             (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1))) {
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
         }
+        const minimalPolarity = last === 0 ? "positive" : requestedMinimal
         const key = `${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
         if (seen.has(key)) continue
         seen.add(key)

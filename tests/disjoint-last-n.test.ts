@@ -47,3 +47,26 @@ test("unknown retained outcomes cannot qualify ordinary, disjoint or Axis window
  assert.equal(restored.lanes.find(x=>x.id===normal.id)!.pfState,'unknown');
  assert.equal(restored.stages.find(x=>x.stage==='base')!.currentProfitFactor,null);
 });
+
+import {lastNVariants} from "../core/last-n-grid";
+test("expanded Last-N grid preserves every stage tuple above the old 100k ceiling",()=>{
+ const counts=Array.from({length:50},(_,i)=>i+1);
+ const variants=lastNVariants({base:counts,main:counts,real:counts});
+ assert.equal(variants.length,125000);
+ for(const [i,v] of variants.entries()){
+  assert.equal(v?.base,1+Math.floor(i/2500));
+  assert.equal(v?.main,1+Math.floor(i/50)%50);
+  assert.equal(v?.real,1+i%50);
+ }
+ assert.throws(()=>lastNVariants({base:counts,main:counts,real:Array.from({length:101},(_,i)=>i+1)}),/too large/);
+});
+
+import {checkExecWindows} from "../core/last-n-grid";
+test("selected windows do not mutate a shared stage template or double a disabled last block",()=>{
+ const main=Object.freeze({selected:[{long:10,short:4,last:0},{long:10,short:4,last:0,minimalPolarity:"negative"},{long:10,short:4,last:1,minimalPolarity:"negative"}]});
+ const checked=checkExecWindows({main,real:main});
+ assert.equal(checked.main.selected?.length,2);
+ assert.equal(checked.main.selected?.[1].minimalPolarity,"negative");
+ assert.deepEqual(checked.main,checked.real);
+ assert.notEqual(checked.main.selected,checked.real.selected);
+});
