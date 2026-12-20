@@ -896,6 +896,9 @@ export class TradingEngine {
     const settings = this.state.settings
     const ownBlocks = config?.branch?.windows?.[source]
     const minPF = this.stageMinimum(config, source)
+    // Zero disables signed filters only. The first closed result starts the
+    // independent PF evaluation, which grows to the last 20 closed results.
+    if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true}
     if (ownBlocks) return { required: blockRequired(ownBlocks), minPF, blocks: ownBlocks }
     if (source === "exec") return { required: 1, minPF, blocks: undefined }
     const own = config?.stageLastN?.[source]
@@ -903,15 +906,16 @@ export class TradingEngine {
       blocks: own === undefined ? settings.stageBlocks?.[source] : undefined }
   }
   private stageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
-    const { required, minPF, blocks } = this.stageWindowPolicy(lane?.config, source)
+    const { required, minPF, blocks, direct } = this.stageWindowPolicy(lane?.config, source)
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
     const context=lane&&scope!=="config"?this.contextEvidence(lane,before):undefined
-    if(!lane||scope==="context")return windowMetrics(context,required,minPF,blocks)
+    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const configEvidence=this.configWindows.evidence(lane,before,(blocks?blockRequired(blocks):required)+autoHistory)
-    const wide=windowMetrics(configEvidence,required,minPF,blocks)
+    const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
+    const wide=windowMetrics(configEvidence,width,minPF,blocks)
     if(scope==="config")return {...wide,windowScope:scope,windowKey:this.configWindowKey(lane)}
-    const own=windowMetrics(context,required,minPF,blocks)
+    const own=windowMetrics(context,width,minPF,blocks)
     return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,configWindowKey:this.configWindowKey(lane),
       configWindow:{count:wide.count,pfSampleCount:wide.pfSampleCount??wide.count,profitFactor:wide.profitFactor,pfState:wide.pfState,qualified:wide.qualified,minPF:wide.minPF,profit:wide.profit,loss:wide.loss,
         ...(wide.autoPf?{autoPf:wide.autoPf}:{}),...(wide.drawdownPct!==undefined?{drawdownPct:wide.drawdownPct}:{}),
@@ -931,14 +935,14 @@ export class TradingEngine {
     return this.state.lanes[id]
   }
   private validGateProof(proof: GateProof, config: StrategyConfig, source: EvaluationStage, scope: StageWindowScope): boolean {
-    const { required, blocks, minPF } = this.stageWindowPolicy(config,source)
+    const { required, blocks, minPF, direct } = this.stageWindowPolicy(config,source)
     if (!validAutoPfEvidence(config.autoPfPolicy,proof.autoPf)) return false
     const floor = Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,proof.autoPf))
     const cap = config.maxWindowDrawdownPct
     if (proof.stage!==source||!proof.qualified||!passedRatio(proof)||(proof.windowScope??"context")!==scope||
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
-        proof.count!==proof.required||proof.required!==(blocks?blockRequired(blocks):required)||
+        proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<1||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
         !matchesBlockKey(proof.blockPolicyKey,blocks)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
@@ -1417,7 +1421,7 @@ export class TradingEngine {
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
       const scoped: StageWindowResult = gate!
-      if (plan.exec && (!scoped.qualified || scoped.count !== blockRequired(config.branch!.windows![stage]!))) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
+      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
       if(scoped.qualified)decision("qualified")
       // Config scope follows CTS-G: the direction-specific set tape is pooled
       // across symbols. `both` explicitly adds the exact market lane check.
@@ -1487,6 +1491,9 @@ export class TradingEngine {
         resumeBase(coordination)
         continue
       }
+      // Direct Base owns its positions from the first opportunity. Never copy
+      // probe returns into it or revisit it when resuming measured siblings.
+      if (windows[0]?.required===0) visit(plan.baseConfig(geometry,windows[0],true),coordination,"base")
       const observation = this.cachedLane(symbol,geometry.id,direction,coordination,"base") ??
         this.lane(symbol,geometry,direction,coordination,"base",true)
       if (observation.open || observation.lastTimestamp >= candle.timestamp) {
@@ -1507,6 +1514,7 @@ export class TradingEngine {
       }
       let preparedPrefix = false
       for (const window of windows) {
+        if (window.required===0) continue
         if (window.required > evidence.samples.length) {
           resumeBase(coordination,evidence.samples.length)
           break
@@ -1823,7 +1831,7 @@ export class TradingEngine {
           const counts = this.branches.baseSampleCounts(lane.config)
           baseObserved += counts.length
           let count = 0
-          while (count < counts.length && counts[count] <= lane.samples.length) count++
+          while (count < counts.length && Math.max(1,counts[count]) <= lane.samples.length) count++
           baseEnough += count
         }
         continue

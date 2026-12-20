@@ -38,8 +38,8 @@ const settings: Partial<EngineSettings> = {
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   assert.equal(execPathCount(checkExecWindows(LEGACY_MEASURED_WINDOWS)), 704)
-  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 3)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 54)
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 4)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 232)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
   assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
@@ -63,9 +63,9 @@ test("Base accepts the added 4-step negative Short windows while retaining prior
   assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
   assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows(undefined).base.short, [4])
-  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 30, 50])
-  assert.equal(checkExecWindows(undefined).base.selected?.length, 3)
+  assert.deepEqual(checkExecWindows(undefined).base.short, [0,4])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [0,10, 30, 50])
+  assert.equal(checkExecWindows(undefined).base.selected?.length, 4)
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -81,7 +81,7 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
     assert.deepEqual(windows[stage].last, [0,1,2,3,4,5])
     assert.deepEqual(windows[stage].lastOutcomes, ["negative"])
   }
-  assert.equal(execPathCount(windows), 26_250, "empty short+last policies are omitted instead of bypassing a gate")
+  assert.equal(execPathCount(windows),45_360)
   const plan = new ParentBranches({strategyExecWindows:windows},true)
   const geometry = generateStrategyCatalog("requested",settings.catalog)[0]
   const base = plan.variants(geometry,undefined,"base")
@@ -92,7 +92,7 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
   assert.ok(base.some(config=>config.branch!.windows!.base!.short===9&&config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short>=12).every(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
   const child = plan.variants(base[0],"normal","main")
-  assert.equal(child.length,5)
+  assert.equal(child.length,6)
   assert.ok(child.every(config=>plan.restore(config,geometry,()=>true)===config))
 
   const wideMain = checkExecWindows({...windows,main:{...windows.main,short:[0,10,15,20,25]}})
@@ -102,8 +102,8 @@ test("the requested Last-N grid keeps Exec and Real identical and treats zero as
   assert.throws(()=>checkExecWindows({...windows,main:{...windows.main,short:[30]}}),/distinct Exec window choices/)
 
   const empty = checkExecWindows({...windows,main:{...windows.main,short:[0],last:[0]}})
-  assert.equal(execPathCount(empty),0)
-  assert.deepEqual(new ParentBranches({strategyExecWindows:empty},true).variants(base[0],"normal","main"),[])
+  assert.equal(execPathCount(empty),7560)
+  assert.equal(new ParentBranches({strategyExecWindows:empty},true).variants(base[0],"normal","main").length,1)
 })
 
 test("positive and negative outcomes make independent paths and preserve the full-window PF", () => {
@@ -733,7 +733,7 @@ test("selected windows validate their own widths and restore only the original s
   const child={selected:[{long:0,short:10,last:1,pause:2,minimalPolarity:"negative"}]}
   const windows=checkExecWindows({base,main:child,real:child,exec:child},60)
   assert.throws(()=>checkExecWindows({base,main:child,real:child,exec:child},59))
-  assert.throws(()=>checkExecWindows({main:{selected:[{long:0,short:0,last:0}]}}))
+  assert.throws(()=>checkExecWindows({main:{selected:[{long:0,short:0,last:0,pause:1}]}}))
   const plan=new ParentBranches({strategyExecWindows:windows},true)
   const geometry=generateStrategyCatalog("test",settings.catalog)[0]
   const root=plan.variants(geometry,undefined,"base")[0]
@@ -749,8 +749,8 @@ test("selected windows validate their own widths and restore only the original s
 test("signed grids retain independent child Long counts and every distinct Pause policy",()=>{
   for(const stage of ["base","main","real","exec"] as const){
     const selected=researchWindows(stage,true)
-    assert.equal(researchWindows(stage).length,stage==="base"?270:161)
-    assert.equal(selected.length,stage==="base"?1470:881)
+    assert.equal(researchWindows(stage).length,stage==="base"?271:162)
+    assert.equal(selected.length,stage==="base"?1471:882)
     const raw={base:{selected:[{long:10,short:0,last:1}]},[stage]:{selected}}
     const max = stage==="base"?67:37
     if(stage!=="base")assert.deepEqual([...new Set(selected.map(w=>w.long))],[0,10,20])
@@ -763,7 +763,7 @@ test("TP-specific stage defaults preserve shared windows and never mix sibling s
  const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
  const plan=new ParentBranches({strategyExecWindows:windows},true)
  const source=generateStrategyCatalog("test",settings.catalog!)[0]
- for(const [tpStep,expected] of [[1,24],[6,6],[8,6],[10,24],[14,6],[3,3]]){
+ for(const [tpStep,expected] of [[1,108],[6,48],[8,48],[10,108],[14,48],[3,32]]){
   assert.equal(execPathCount(windows,tpStep),expected)
   const geometry={...source,id:"tp"+tpStep,tpStep,stepUnitPct:.1}
   let lanes=plan.variants(geometry,undefined,"base")
@@ -789,4 +789,18 @@ test("TP tags survive settings round trips and cannot duplicate an untagged lane
  assert.throws(()=>checkExecWindows({exec:{selected:[{...first,tpStep:0}]}}),/TP step/)
  const validated=validateConfiguration({...DEFAULTS,strategyExecWindows:DEFAULT_EXEC_WINDOWS})
  assert.deepEqual(checkExecWindows(validated.strategyExecWindows).main.selected,main)
+})
+
+test("inherited zero and omitted long share one direct lane even with both outcomes",()=>{
+  const child={long:["none","inherit"],short:[0],last:[0],lastOutcomes:["positive","negative"]}
+  const windows=checkExecWindows({base:{long:[0],short:[4],last:[1]},main:child,real:child,exec:child})
+  assert.equal(execPathCount(windows),1)
+  const plan=new ParentBranches({strategyExecWindows:windows},true)
+  const geometry=generateStrategyCatalog("direct",settings.catalog!)[0]
+  let lanes=plan.variants(geometry,undefined,"base")
+  for(const stage of ["main","real","exec"] as const){
+    lanes=lanes.flatMap(parent=>plan.variants(parent,"normal",stage))
+    assert.equal(lanes.length,1)
+    assert.equal(plan.restore(lanes[0],geometry,()=>true),lanes[0])
+  }
 })

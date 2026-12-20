@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
-import { DEFAULT_EXEC_END_WINDOW } from "../core/last-n-grid"
+import { DEFAULT_EXEC_END_WINDOW, checkExecWindows } from "../core/last-n-grid"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
 import type { Candle, EngineSettings, EngineState, LaneState } from "../core/types"
@@ -238,4 +238,31 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
   assert.equal(endSamples({...settings,execEndWindow:0},{tpStep:3},stage),0)
  }
  assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
+})
+
+test("direct lanes start immediately but each TP must earn its own stage and End proofs",()=>{
+  const direct={selected:[{long:0,short:0,last:0}]}
+  const engine=new TradingEngine({...base,catalog:{...base.catalog,strategyTpSteps:[2,3],
+    strategyExecWindows:checkExecWindows({base:direct,main:direct,real:direct,exec:direct})}})
+  engine.processCandles(symbol,bars,{eventLimit:0})
+  const state=engine.exportState()
+  const lanes=Object.values(state.lanes).filter(l=>l.config.branch)
+  for(const tp of [2,3]){
+    const own=lanes.filter(l=>l.config.tpStep===tp)
+    for(const stage of ["base","main","real","exec","live"]){
+      const lane=own.find(l=>l.stage===stage)
+      assert.ok(lane && lane.closedCount>0,stage+" TP "+tp)
+      if(stage==="live"){
+        const proofs=lane.parentProof!
+        assert.equal(proofs.length,4)
+        for(const proof of proofs){
+          assert.ok(proof.qualified && proof.count>=1 && proof.count<=20 && proof.count===proof.required)
+          assert.ok(proof.profitFactor!>=proof.minPF)
+        }
+        assert.equal(proofs.at(-1)!.endGate!.count,20)
+      }
+    }
+  }
+  const restored=TradingEngine.fromOwnedCheckpoint(state)
+  assert.deepEqual(Object.keys(restored.exportState().lanes).sort(),Object.keys(state.lanes).sort())
 })

@@ -63,15 +63,15 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     assert.deepEqual(geometries.map(config=>[config.type,config.position_cost_step,config.tpStep,config.slStep]),[["Trend_Efficiency",10,8,6]],"the research Minimal TP 8 / SL 0.8 x TP as static steps")
     const plan=new ParentBranches(settings.catalog,true)
     const roots=plan.variants(geometries[0],undefined,"base")
-    assert.equal(roots.length,3,"every profile inherits the validated Base windows")
-    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([10,30,50]))
+    assert.equal(roots.length,4,"every profile inherits the validated Base windows")
+    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([0,10,30,50]))
     assert.ok(roots.some(config=>config.branch!.windows!.base!.short===4&&config.branch!.windows!.base!.shortPolarity==="positive"))
     assert.ok(roots.some(config=>config.branch!.windows!.base!.short===4&&config.branch!.windows!.base!.shortPolarity==="negative"))
     assert.ok(roots.some(config=>config.branch!.windows!.base!.pause===4&&config.branch!.windows!.base!.shortPolarity==="positive"))
     const negative=roots.find(config=>config.branch!.windows!.base!.shortPolarity==="negative")!
     const main=plan.variants(negative,"dca","main"),real=plan.variants(main[0],"dca","real")
     const exec=plan.variants(real[0],"dca","exec")
-    assert.equal(exec.length,2)
+    assert.equal(exec.length,3)
     assert.ok(exec.every(branch=>plan.restore(branch,geometries[0],coordination=>coordination==="dca")===branch))
     const sibling=generateEngineCatalog(settings).find(config=>config.execProfile===trend.id)!
     assert.ok(exec.every(branch=>plan.restore(branch,sibling,()=>true)===undefined))
@@ -87,14 +87,14 @@ test("the shared Base grid applies to profile strategies while researched child 
   const profileSettings={...configured,catalog:{...configured.catalog,strategyTrendDcaEnabled:true,strategyExecWindows:DEFAULT_EXEC_WINDOWS}}
   const geometry=generateEngineCatalog(profileSettings).find(config=>config.execProfile===trend.id)!
   const defaultPlan=new ParentBranches({strategyExecWindows:DEFAULT_EXEC_WINDOWS},true)
-  assert.equal(defaultPlan.baseWindows(geometry).length,3,"the validated Base windows are shared by ordinary and profile configurations")
+  assert.equal(defaultPlan.baseWindows(geometry).length,4,"the validated Base windows are shared by ordinary and profile configurations")
   const plan=new ParentBranches({strategyExecWindows:REQUESTED_EXEC_WINDOWS},true)
   const base=plan.variants(geometry,undefined,"base")
   assert.equal(base.length,210,"the explicit expanded Base grid reaches every profile strategy")
   const main=plan.variants(base[0],"dca","main")
   const real=plan.variants(main[0],"dca","real")
   const exec=plan.variants(real[0],"dca","exec")
-  assert.equal(main.length,5);assert.equal(real.length,5);assert.equal(exec.length,5)
+  assert.equal(main.length,6);assert.equal(real.length,6);assert.equal(exec.length,6)
   const fields=(config:any,stage:"real"|"exec")=>{
     const policy=config.branch.windows[stage]
     return [policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity]

@@ -116,18 +116,18 @@ function selectedStage(...selected: SelectedWindow[]) {
 
 // Stage-specific paper shortlist. The unpaused route preserves fresh observations
 // for the independent Exec End and continuation gates. No row skips qualification.
-const baseSelection = selectedStage(signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
+const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
   base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
   // Explicit step tags apply only to matching static TP geometries. The
   // untagged lane continues collecting independent samples for every step.
-  main: selectedStage(signedWindow(0,0,1),
+  main: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
     {...signedWindow(20,-4,2,3),tpStep:1}, {...signedWindow(0,12,-2,5),tpStep:6},
     {...signedWindow(10,-8,3),tpStep:10}),
-  real: selectedStage(signedWindow(0,0,1),
+  real: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
     {...signedWindow(20,-8,-1,2),tpStep:1}, {...signedWindow(20,0,-3,2),tpStep:10},
     {...signedWindow(0,8,4,4),tpStep:14}),
-  exec: selectedStage(signedWindow(0,0,2),
+  exec: selectedStage(signedWindow(0,0,0), signedWindow(0,0,2),
     {...signedWindow(20,-4,-2,2),tpStep:1}, {...signedWindow(0,0,3,3),tpStep:10},
     // Preserve the existing TP 8 recovery route outside the measured cohort.
     {...signedWindow(0,12,2),tpStep:8}),
@@ -194,8 +194,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
         const requestedMinimal = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
-        const legalLong = (stage !== "base" && long === 0) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
-        if (!legalLong || long + short + last === 0 || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
+        const legalLong = (long === 0 && (stage !== "base" || short + last === 0)) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
+        if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(requestedMinimal) || (short === 0 && shortPolarity !== "positive") ||
             (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1))) {
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
@@ -255,7 +255,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       ...(lastOutcomesByCount&&{lastOutcomesByCount}),
       ...(selected&&{selected}),
     }
-    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_COUNTS) }
+    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, [0,...EXEC_LONG_COUNTS]) }
     else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
     const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
     const required = selected ? selected.reduce((n, item) => Math.max(n, item.long + item.short + item.last), 0)
@@ -278,18 +278,28 @@ export function execPathCount(windows: ExecWindows, tpStep?: number): number {
       return total
     }
   }
-  return EXEC_EVALUATION_STAGES.reduce((count, stage) => {
-    const w = windows[stage]
-    const longs = stage === "base" ? w.long : w.long
-    if (w.selected?.length) return count * (tpStep === undefined ? w.selected.length : w.selected.filter(item=>item.tpStep===undefined||item.tpStep===tpStep).length)
-    let variants = 0
-    for (const long of longs) for (const short of w.short) for (const last of w.last) {
-      const longCount = typeof long === "number" ? long : long === "inherit" ? 1 : 0
-      if (longCount + short + last === 0) continue
-      variants += execShortOutcomesForCount(w, short).length * execLastOutcomesForCount(w, last).length
+  // An inherited zero and "none" describe the same child under a direct root.
+  let total=0
+  for(const root of windows.base.long){
+    let paths=1
+    for(const stage of EXEC_EVALUATION_STAGES){
+      const w=windows[stage]
+      if(w.selected?.length){
+        paths*=w.selected.filter(item=>(stage!=="base"||item.long===root)&&
+          (item.tpStep===undefined||item.tpStep===tpStep)).length
+        continue
+      }
+      if(stage==="base"&&root===0)continue
+      const longs=stage==="base"?[root]:new Set(windows[stage].long.map(mode=>mode==="inherit"?root:0))
+      let variants=0
+      for(const long of longs)for(const short of w.short)for(const last of w.last){
+        variants+=long+short+last===0?1:execShortOutcomesForCount(w,short).length*execLastOutcomesForCount(w,last).length
+      }
+      paths*=variants
     }
-    return count * variants
-  }, 1)
+    total+=paths
+  }
+  return total
 }
 
 export function execShortOutcomes(windows: ShortLast): readonly Polarity[] {
@@ -358,7 +368,7 @@ export function signedWindow(long:number, short:number, last:number, pause=0): S
 
 /** Enumerate one stage at a time for research, without constructing its Cartesian descendants. */
 export function researchWindows(stage:EvaluationStage, includePause=false): SelectedWindow[] {
-  const result:SelectedWindow[]=[]
+  const result:SelectedWindow[]=[signedWindow(0,0,0)]
   for(const long of stage==="base"?[10,20,30,40,50]:[0,10,20])
     for(const short of [0,4,8,12,-4,-8])for(const last of [0,1,2,3,4,5,-1,-2,-3]){
       if(!long&&!short&&!last)continue

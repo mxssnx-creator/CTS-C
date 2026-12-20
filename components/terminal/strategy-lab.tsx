@@ -355,7 +355,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
                   {windows.selected && <details className="text-xs sm:col-span-2">
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause and TP-step settings.</p>
+                    <p className="my-2">Direct 0/0/0 starts immediately and checks PF on 1–20 prior closes. Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause and TP-step settings.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
@@ -368,7 +368,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                       </select>
                     </label>)}
                   </details>}
-                  <MultiChoice title={label+" Long"} description={stage==="base"?"Completed positions in the oldest block.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
+                  <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>
                   {windows.short.filter(short=>short>0).map(short=><MultiChoice key={`${stage}-short-${short}-outcome`} title={`${label} Short ${short} outcomes`} description="Each size and outcome is an independent Set. Negative Short requires a negative block; the complete Long + Short + Last window must still pass its PF floor." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomesByCount?.[short]??windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecShortOutcomes(stage,short,value)}/>)}

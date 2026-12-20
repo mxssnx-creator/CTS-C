@@ -37,7 +37,11 @@ function basePlan(windows: ExecWindows | undefined) {
         variants.push({policy, required: blockRequired(policy), suffix: policySuffix(policy)})
       }
     } else {
-    for (const long of base.long) for (const short of base.short) for (const last of base.last) {
+    if(base.long.includes(0)){
+      const policy=Object.freeze(execBlockPolicy(0,0,0))
+      variants.push({policy,required:0,suffix:policySuffix(policy)})
+    }
+    for (const long of base.long.filter(n=>n>0)) for (const short of base.short) for (const last of base.last) {
       for (const shortOutcome of execShortOutcomesForCount(base, short)) for (const lastOutcome of execLastOutcomesForCount(base, last)) {
         const policy = Object.freeze(execBlockPolicy(long,short,last,shortOutcome,lastOutcome))
         variants.push({policy,required:blockRequired(policy),suffix:policySuffix(policy)})
@@ -153,10 +157,13 @@ export class ParentBranches {
         if (listed?.length) {
           for (const item of listed) if (matchesStep(parent,item.tpStep)) configs.push(this.make(parent, coordination, stage, undefined, this.policy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, stage === "exec" && item.short === 10 ? EXEC_SHORT_MIN_WINS : undefined, item.pause)))
         } else {
-        const longs = windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long)
+        const longs = new Set(windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long))
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
+          if (long + s + l === 0) {
+            configs.push(this.make(parent,coordination,stage,undefined,this.policy(0,0,0,"positive","positive")))
+            continue
+          }
           for (const shortOutcome of execShortOutcomesForCount(windows, s)) for (const lastOutcome of execLastOutcomesForCount(windows, l)) {
-            if (long + s + l === 0) continue
             configs.push(this.make(parent, coordination, stage, undefined, this.policy(long,s,l,shortOutcome,lastOutcome,stage === "exec" && s === 10 ? EXEC_SHORT_MIN_WINS : undefined)))
           }
         }
@@ -201,17 +208,20 @@ export class ParentBranches {
       if (plan) {
         const policy = branch.windows?.[stage], windows = this.stageWindows(geometry, stage)!
         const listed = windows.selected
-        if (!policy || !policy.lastRequiresPF || !blockRequired(policy) ||
+        if (!policy || !policy.lastRequiresPF ||
+            (!blockRequired(policy) && (policy.pause!==undefined || policy.shortPolarity!=="positive" || policy.minimalPolarity!=="positive")) ||
             policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined)) return
         if (listed?.length) {
           if (!listed.some(item => matchesStep(geometry,item.tpStep) && item.long === policy.long && item.short === policy.short && item.last === policy.minimal &&
               item.shortPolarity === policy.shortPolarity && item.minimalPolarity === policy.minimalPolarity && item.pause === policy.pause)) return
         } else {
-          if (policy.pause !== undefined || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
+          if (stage==="base" && policy.long===0) {
+            if(blockRequired(policy)!==0 || !this.windows!.base.long.includes(0))return
+          } else if (policy.pause !== undefined || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
               !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) ||
-              !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity)) return
+              (blockRequired(policy)>0 && !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity))) return
           const allowedLong = stage === "base" ? this.windows!.base.long.includes(policy.long)
-            : policy.long === 0 ? plan[stage].long.includes("none")
+            : policy.long === 0 ? plan[stage].long.includes("none") || (parent.branch!.windows!.base!.long===0 && plan[stage].long.includes("inherit"))
             : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
           if (!allowedLong) return
         }

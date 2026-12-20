@@ -29,6 +29,7 @@ struct Prefix {
   run=v>0?max(0,run)+1:v<0?min(0,run)-1:0;
  }
  bool pass(W w,double floor,double &g,double &b)const{
+  if(!w.width()){if(!n)return false;w.l=min(n,20);}
   if(n<w.width())return false;
   int i=n%68;
   auto block=[&](int size){
@@ -47,7 +48,7 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
  Prefix book;
  int left=0;bool armed=false;
  if(out)out->clear();
- bool seen[2]={},admitted=!base;
+ bool seen[2]={},admitted=!base||!w.width();
  for(int k=0;k<(int)in.size();){
   const auto&t=in[k];
   double g=0,b=0;
@@ -72,7 +73,7 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
  double g,b;if(admitted&&book.pass(w,floor,g,b))total.fold[1].valid++;
 }
 vector<W> grid(bool base){
- vector<W> a;
+ vector<W> a{{0,0,0,0}};
  for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
  for(int m:{0,1,2,3,4,5,-1,-2,-3})for(int p=0;p<=(m?5:0);p++){
   if(!l&&!s&&!m)continue;
@@ -119,7 +120,7 @@ int main(int argc,char**argv){
   vector<W> path;W w;
   while(ss>>ws&&!ss.eof()){
    if(!(ss>>w.l>>w.s>>w.m>>w.p)||w.l<0||w.l>50||w.s < -8||w.s>12||
-      w.m < -3||w.m>5||!w.width()||w.p<0||w.p>5||(!w.m&&w.p))return 2;
+      w.m < -3||w.m>5||w.p<0||w.p>5||(!w.m&&w.p))return 2;
    path.push_back(w);
   }
   if(path.empty()||path.size()>3||(!paths.empty()&&path.size()!=paths.front().size()))return 2;

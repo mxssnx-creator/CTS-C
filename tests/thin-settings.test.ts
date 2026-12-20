@@ -15,7 +15,7 @@ test("thin presets survive settings validation and preserve independent exact pa
   for(const plan of [squeezeWindows(),thinWindows()]){
     const result=validateConfiguration({...DEFAULTS,strategyExecWindows:plan})
     assert.deepEqual(result.strategyExecWindows,plan)
-    assert.equal(execPathCount(plan),81)
+    assert.equal(execPathCount(plan),plan.base.selected!.length*27)
   }
   const settings=validateConfiguration({...DEFAULTS,...SQUEEZE_RESEARCH})
   assert.deepEqual(generateStrategyCatalog("test",settings).map(c=>[c.type,c.tpStep,c.slStep]),
