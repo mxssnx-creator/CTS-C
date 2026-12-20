@@ -18,7 +18,8 @@ export function StepGeometryControls({ draft, change }: { draft: Record<string, 
   const capUsed = capValid ? cap : MAX_SL_TP_RATIO.default
   const pairs = (range: string) => {
     const tps = tp[range] ?? [], sls = sl[range] ?? []
-    return { total: tps.length * sls.length, passing: tps.reduce((n, t) => n + sls.filter(s => slWithinCap(pctOf(t), pctOf(s), capUsed)).length, 0) }
+    const counts = tps.map(t => sls.filter(s => slWithinCap(pctOf(t), pctOf(s), capUsed)).length)
+    return { total: tps.length * sls.length, passing: counts.reduce((a,b) => a+b, 0), blocked: tps.filter((_,i) => !counts[i]) }
   }
   const tp = (draft.strategyRangeTpSteps ?? {}) as Record<string, number[]>
   const sl = (draft.strategyRangeSlSteps ?? {}) as Record<string, number[]>
@@ -51,15 +52,20 @@ export function StepGeometryControls({ draft, change }: { draft: Record<string, 
         </div>
       </fieldset>
       {ranges.length === 0 && <p className="terminal-muted text-xs">Enable a range above to choose its take-profit and stop-loss steps.</p>}
-      {ranges.map(range => (
+      {ranges.map(range => {
+        const coverage = pairs(range)
+        return (
         <div key={range} className="space-y-5 rounded-lg border border-[var(--terminal-border)] p-4">
           <MultiChoice title={`${range} · take-profit steps`} description={`${range} takes profit ${STEP_DOMAIN[range].tp[0]}–${STEP_DOMAIN[range].tp.at(-1)} steps from the entry.`}
             values={STEP_DOMAIN[range].tp} selected={tp[range] ?? []} onChange={value => change("strategyRangeTpSteps", { ...tp, [range]: value })} format={value => `${value} · ${distance(value)}`} />
           <MultiChoice title={`${range} · stop-loss steps`} description={`${range} stops ${STEP_DOMAIN[range].sl[0]}–${STEP_DOMAIN[range].sl.at(-1)} steps from the entry. Each TP and SL pair is its own configuration.`}
             values={STEP_DOMAIN[range].sl} selected={sl[range] ?? []} onChange={value => change("strategyRangeSlSteps", { ...sl, [range]: value })} format={value => `${value} · ${distance(value)}`} />
-          <p className="terminal-muted text-xs" aria-label={`${range} pairs within the SL ÷ TP limit`}>{pairs(range).passing} of {pairs(range).total} TP and SL pairs fit the SL ÷ TP limit of {capUsed.toFixed(1)}.</p>
+          <p className="terminal-muted text-xs" aria-label={`${range} pairs within the SL ÷ TP limit`}>{coverage.passing} of {coverage.total} TP and SL pairs fit the SL ÷ TP limit of {capUsed.toFixed(1)}.</p>
+          {coverage.blocked.length > 0 && <p role="status" className="text-xs text-amber-500">
+            {range} TP {coverage.blocked.join(", ")} cannot run with the selected stops and SL ÷ TP limit. Choose a smaller stop where available.
+          </p>}
         </div>
-      ))}
+      )})}
       <div className="space-y-5 rounded-lg border border-[var(--terminal-border)] p-4">
         <MultiChoice title="Trailing · base distance" description="The distance the trailing stop keeps from the peak. Every range uses the same trailing steps."
           values={TRAIL_BASE_DOMAIN} selected={list("strategyTrailBaseSteps")} onChange={value => change("strategyTrailBaseSteps", value)} format={value => `${value} · ${distance(value)}`} />

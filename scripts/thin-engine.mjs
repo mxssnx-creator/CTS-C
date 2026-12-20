@@ -1,5 +1,6 @@
-// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail|unfiltered [10,14,20,40] [signed-window-book.json]
+// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail|unfiltered|all-tp [10,14,20,40] [signed-window-book.json]
 // CTS_TP_END_WINDOWS='{"1":{"exec":12,"live":5}}' overrides TP 1. Scalar End zero disables both checks.
+import {allTpBrackets,STEP_RANGES,STEP_DOMAIN} from '../core/step-geometry.ts'
 import {generateEngineCatalog} from '../core/catalog.ts'
 import {readFileSync} from 'node:fs'
 import {TradingEngine,DEFAULT_ENGINE_SETTINGS as defaults} from '../core/engine.ts'
@@ -14,7 +15,7 @@ const split=Number(process.env.CTS_REPLAY_SPLIT??28800)
 const autoPf=process.env.CTS_REPLAY_AUTO_PF===undefined?plan!=='squeeze':process.env.CTS_REPLAY_AUTO_PF==='1'
 if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
 const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
-if(!['thin','default','squeeze','recovery','trail','unfiltered'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
+if(!['thin','default','squeeze','recovery','trail','unfiltered','all-tp'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
 const coordinations={
  axis:{...defaults.coordinations.axis,...(process.env.CTS_AXIS_BASE==='1'?{reference:'base'}:{}),enabled:coord==='axis'},
@@ -38,21 +39,25 @@ const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stage
  strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
  strategyIndicationTypes:['Trend','VWAP_Reclaim','CMF_Reversal','Keltner_Impulse'].map(type=>plan==='unfiltered'?type:'Active_'+type),
  strategyEnabledRanges:['Micro','Minimal','Short'],
- strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
+ strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,...(plan==='all-tp'?allTpBrackets():{}),autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
 // Optional per-entry audit keeps the historical events format unchanged.
 const fundingAudit=process.env.CTS_FUNDING_AUDIT==="1"?[]:undefined
 const rows={},events=[],decisions={},byStep={}
 const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
-const stepById=new Map()
+const stepById=new Map(),byRangeStep={}
 engine.observeStageDecisions(d=>{
  if(d.timestamp<bars[warmup].timestamp)return
- let step=stepById.get(d.configId)
- if(!step){
-  step=/_tp(\d+)_/.exec(d.configId)?.[1]
-  if(!step)throw Error('Missing TP step')
-  stepById.set(d.configId,step)
+ let identity=stepById.get(d.configId)
+ if(!identity){
+  const match=/_([^_]+)_tp(\d+)_/.exec(d.configId)
+  if(!match)throw Error('Missing TP step')
+  identity={step:match[2],rangeStep:match[1]+'/'+match[2]}
+  stepById.set(d.configId,identity)
  }
+ const {step,rangeStep}=identity
  const key=[d.stage,d.reason].join('|')
+ const group=byRangeStep[rangeStep]??={}
+ group[key]=(group[key]??0)+1
  const counts=byStep[step]??={}
  counts[key]=(counts[key]??0)+1
  decisions[key]=(decisions[key]??0)+1
@@ -99,7 +104,7 @@ engine.observeStageCloses(t=>{
 })
 engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
 const snapshot=engine.snapshot({laneLimit:Infinity,laneStage:"base",positionLimit:0,includeLastNPolicies:true,sharedReadOnly:true})
-if(!snapshot.catalogCount||plan!=='trail'&&snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:plan==='recovery'?3:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
+if(!snapshot.catalogCount||plan!=='trail'&&snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:plan==='recovery'?3:plan==='all-tp'?4*STEP_RANGES.reduce((n,r)=>n+STEP_DOMAIN[r].tp.length,0):16)||engine.pendingIntents().length)throw Error('Catalog or orders')
 for(const [k,v] of Object.entries(rows))if(k.includes('|exec|')){
  const live=rows[k.replace('|exec|','|live|')]
  for(const f of ['funded','fg','fl','fee'])if(Math.abs(v[f]-(live?.[f]??0))>1e-8)throw Error('Live divergence')
@@ -111,4 +116,4 @@ const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination==
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
-console.log(JSON.stringify({fundingAudit,tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,proofs,rows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({fundingAudit,tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,byRangeStep,proofs,rows,events,policies:snapshot.lastNPolicies}))

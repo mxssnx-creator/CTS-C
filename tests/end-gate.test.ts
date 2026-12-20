@@ -1,3 +1,4 @@
+import { allTpBrackets, STEP_DOMAIN, STEP_RANGES } from "../core/step-geometry"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
@@ -263,6 +264,40 @@ test("direct lanes start immediately but each TP must earn its own stage and End
       }
     }
   }
+  const restored=TradingEngine.fromOwnedCheckpoint(state)
+  assert.deepEqual(Object.keys(restored.exportState().lanes).sort(),Object.keys(state.lanes).sort())
+})
+
+test("every fixed TP 1–40 reaches funded Live independently, including shared range boundaries",()=>{
+  const direct={selected:[{long:0,short:0,last:0}]}
+  const preset=allTpBrackets()
+  const saved=validateConfiguration({...DEFAULTS,...preset})
+  assert.deepEqual(saved.strategyRangeTpSteps,preset.strategyRangeTpSteps)
+  const tpEndWindows=Object.fromEntries(Array.from({length:40},(_,i)=>[i+1,{exec:5+i%3,live:8+i%4}]))
+  const engine=new TradingEngine({...base,tpEndWindows,catalog:{...base.catalog,...preset,
+    strategyExecWindows:checkExecWindows({base:direct,main:direct,real:direct,exec:direct})}})
+  const expected=new Set(STEP_RANGES.flatMap(range=>STEP_DOMAIN[range].tp.map(tp=>range+":"+tp)))
+  assert.equal(expected.size,55)
+  assert.deepEqual(new Set(Object.values(preset.strategyRangeTpSteps).flat()),new Set(Array.from({length:40},(_,i)=>i+1)))
+  const funded=new Set<string>()
+  engine.observeStageCloses(t=>{
+    if(t.stage!=="live"||!t.executed)return
+    const [,range,tp]=/_([^_]+)_tp(\d+)_/.exec(t.configId)!
+    const proof=t.executionProof!
+    assert.equal(proof.endGate!.count,tpEndWindows[tp].exec)
+    assert.equal(proof.continuation!.count,tpEndWindows[tp].live)
+    for(const parent of t.admission!){
+      assert.ok(JSON.parse(parent.laneId)[2].includes('_'+range+'_tp'+tp+'_'))
+    }
+    funded.add(range+":"+tp)
+  })
+  // Deterministic rising prices exercise every bracket, not a performance estimate.
+  engine.processCandles(symbol,bars.map((bar,i)=>{
+    const price=100*1.05**i
+    return {...bar,open:price,high:price,low:price,close:price}
+  }),{eventLimit:0,allowExecution:false})
+  assert.deepEqual(funded,expected)
+  const state=engine.exportState()
   const restored=TradingEngine.fromOwnedCheckpoint(state)
   assert.deepEqual(Object.keys(restored.exportState().lanes).sort(),Object.keys(state.lanes).sort())
 })

@@ -35,14 +35,14 @@ const grid = (from: number, to: number, by = 1): number[] => {
 }
 
 export const STEP_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const satisfies readonly StrategyRange[]
-/** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the others keep a coarser ladder. */
+/** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the wider ranges use coarser stop ladders. */
 export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
   Micro: { tp: grid(1, 6), sl: grid(1, 12) },
   Minimal: { tp: grid(5, 10), sl: grid(3, 16) },
   Short: { tp: grid(8, 14), sl: grid(4, 20) },
-  Normal: { tp: grid(12, 20, 2), sl: grid(6, 30, 2) },
-  Long: { tp: grid(20, 30, 2), sl: grid(10, 40, 2) },
-  Wide: { tp: grid(30, 40, 2), sl: grid(15, 60, 5) },
+  Normal: { tp: grid(12, 20), sl: grid(6, 30, 2) },
+  Long: { tp: grid(20, 30), sl: grid(10, 40, 2) },
+  Wide: { tp: grid(30, 40), sl: grid(15, 60, 5) },
   "Low-Range": { tp: grid(2, 6), sl: grid(2, 12) },
 }
 /**
@@ -245,4 +245,15 @@ export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, 
     strategyRangeSlSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DOMAIN[range].sl]])),
     strategyTrailBaseSteps: [...TRAIL_BASE_DOMAIN], strategyTrailStartSteps: [...TRAIL_START_DOMAIN], strategyTrailRatios: [...TRAIL_RATIO_DOMAIN],
   },
+}
+
+/** One fixed bracket per range and TP. Keep overlapping steps in separate ranges. */
+export function allTpBrackets() {
+  return {
+    strategyGeometry: "steps",
+    strategyEnabledRanges: [...STEP_RANGES],
+    strategyRangeTpSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DOMAIN[range].tp]])),
+    strategyRangeSlSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [STEP_DOMAIN[range].sl[0]]])),
+    strategyExitModes: ["fixed"],
+  }
 }

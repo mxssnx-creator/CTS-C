@@ -22,7 +22,7 @@ import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
 import { MultiChoice } from "./multi-choice"
 import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
-import { STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
+import { allTpBrackets, STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
@@ -255,6 +255,11 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
           }}>Prepare Trend + SAR reference</button>
           <button type="button" onClick={() => preset("balanced")} className="terminal-button" disabled={busy || saving}>Balanced · 252</button>
           <button type="button" onClick={() => preset("micro")} className="terminal-button" disabled={busy || saving}><Layers3 className="mr-2 inline h-4 w-4" />Micro + Low-Range</button>
+          {stepGeometry && <button type="button" className="terminal-button" disabled={busy || saving} onClick={() => {
+            dirtyRef.current = true; setDirty(true); setError(null)
+            setDraft(current => ({ ...current, ...allTpBrackets() }))
+            setMessage("TP 1–40 prepared across all seven ranges with the smallest fixed stop in each range. Existing SL/TP limits still apply. Save to apply.")
+          }}>All TP steps · 1–40</button>}
           <button type="button" onClick={() => preset("full")} className="terminal-button" disabled={busy || saving}>Full catalog</button>
           <button type="button" onClick={exportConfiguration} className="terminal-button"><Download className="h-4 w-4" />Export JSON</button>
           <button type="button" onClick={() => importInput.current?.click()} className="terminal-button"><Upload className="h-4 w-4" />{importing ? "Importing…" : "Import JSON"}</button>
