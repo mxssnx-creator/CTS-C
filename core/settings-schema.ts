@@ -40,7 +40,7 @@ export const DEFAULTS: Record<string, unknown> = {
   stageGateMode: "exec-branches",
   strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY,
   ...Object.fromEntries(EXEC_PROFILES.map(profile=>[profile.setting,profile.enabledByDefault])),
-  stageWindowScope: "config", microStageWindowScope: "inherit",
+  stageWindowScope: "context", microStageWindowScope: "inherit",
   stageBlocks: {}, strategyLastNGrid: {}, strategyExecWindows: DEFAULT_EXEC_WINDOWS, strategyStageCoordinations: {},
   liveEntryMode: "independent",
   baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndMinPF: DEFAULT_EXEC_MIN_PF,

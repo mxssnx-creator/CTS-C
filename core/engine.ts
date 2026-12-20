@@ -211,6 +211,8 @@ type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
 type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
 type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
+// 999 is an internal no-loss compatibility value, never a measured range endpoint.
+const finiteRatio = (value:number|null) => value!==null&&Number.isFinite(value)?value:null
 const forwardTotals = () => ({open:0,closed:0,profit:0,loss:0,netPnl:0,cashClosed:0,cashProfit:0,cashLoss:0})
 function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, settled: LaneState["postStage"]) {
   totals.open += Number(open)
@@ -1858,7 +1860,11 @@ export class TradingEngine {
               if(metrics.pfState!=="unknown"){row.gateProfit+=metrics.profit??0;row.gateLoss+=metrics.loss??0}
               row.minPF=row.minPF===null?metrics.minPF:Math.min(row.minPF,metrics.minPF)
               row.maxPF=row.maxPF===null?metrics.minPF:Math.max(row.maxPF,metrics.minPF)
-              if(metrics.profitFactor!==null){row.minSetPF=row.minSetPF===null?metrics.profitFactor:Math.min(row.minSetPF,metrics.profitFactor);row.maxSetPF=row.maxSetPF===null?metrics.profitFactor:Math.max(row.maxSetPF,metrics.profitFactor)}
+              if(metrics.profitFactor!==null){
+                const ratio = metrics.pfState==="no-losses" ? Infinity : metrics.profitFactor
+                row.minSetPF=row.minSetPF===null?ratio:Math.min(row.minSetPF,ratio)
+                row.maxSetPF=row.maxSetPF===null?ratio:Math.max(row.maxSetPF,ratio)
+              }
             }
             if(metrics.configWindow&&metrics.configWindowKey){
               let configSeen=policyValidatedConfigWindows.get(policyKey);if(!configSeen)policyValidatedConfigWindows.set(policyKey,configSeen=new Set())
@@ -1869,7 +1875,11 @@ export class TradingEngine {
                 const floor=wide.minPF??metrics.minPF
                 row.configMinPF=row.configMinPF===null?floor:Math.min(row.configMinPF,floor)
                 row.configMaxPF=row.configMaxPF===null?floor:Math.max(row.configMaxPF,floor)
-                if(wide.profitFactor!==null){row.configMinSetPF=row.configMinSetPF===null?wide.profitFactor:Math.min(row.configMinSetPF,wide.profitFactor);row.configMaxSetPF=row.configMaxSetPF===null?wide.profitFactor:Math.max(row.configMaxSetPF,wide.profitFactor)}
+                if(wide.profitFactor!==null){
+                  const ratio = wide.pfState==="no-losses" ? Infinity : wide.profitFactor
+                  row.configMinSetPF=row.configMinSetPF===null?ratio:Math.min(row.configMinSetPF,ratio)
+                  row.configMaxSetPF=row.configMaxSetPF===null?ratio:Math.max(row.configMaxSetPF,ratio)
+                }
               }
             }
           }
@@ -1895,7 +1905,11 @@ export class TradingEngine {
           const effectiveFloor=metrics.minPF
           stats.validatedSets++;stats.validatedProfit+=metrics.profit??0;stats.validatedLoss+=metrics.loss??0;stats.validatedCount+=metrics.pfSampleCount??metrics.count
           stats.validatedMinPF=Math.min(stats.validatedMinPF,effectiveFloor);stats.validatedMaxPF=Math.max(stats.validatedMaxPF,effectiveFloor)
-          if(metrics.profitFactor!==null){stats.validatedMinSetPF=Math.min(stats.validatedMinSetPF,metrics.profitFactor);stats.validatedMaxSetPF=Math.max(stats.validatedMaxSetPF,metrics.profitFactor)}
+          if(metrics.profitFactor!==null){
+            const ratio = metrics.pfState==="no-losses" ? Infinity : metrics.profitFactor
+            stats.validatedMinSetPF=Math.min(stats.validatedMinSetPF,ratio)
+            stats.validatedMaxSetPF=Math.max(stats.validatedMaxSetPF,ratio)
+          }
         }
         if(validated&&metrics.configWindow&&metrics.configWindowKey&&!validatedConfigWindows.has(metrics.configWindowKey)){
           validatedConfigWindows.add(metrics.configWindowKey)
@@ -1903,7 +1917,11 @@ export class TradingEngine {
           stats.validatedConfigSets++;stats.validatedConfigProfit+=configWindow.profit??0;stats.validatedConfigLoss+=configWindow.loss??0;stats.validatedConfigCount+=configWindow.pfSampleCount??configWindow.count
           const effectiveFloor=configWindow.minPF??metrics.minPF
           stats.validatedConfigMinPF=Math.min(stats.validatedConfigMinPF,effectiveFloor);stats.validatedConfigMaxPF=Math.max(stats.validatedConfigMaxPF,effectiveFloor)
-          if(configWindow.profitFactor!==null){stats.validatedConfigMinSetPF=Math.min(stats.validatedConfigMinSetPF,configWindow.profitFactor);stats.validatedConfigMaxSetPF=Math.max(stats.validatedConfigMaxSetPF,configWindow.profitFactor)}
+          if(configWindow.profitFactor!==null){
+            const ratio = configWindow.pfState==="no-losses" ? Infinity : configWindow.profitFactor
+            stats.validatedConfigMinSetPF=Math.min(stats.validatedConfigMinSetPF,ratio)
+            stats.validatedConfigMaxSetPF=Math.max(stats.validatedConfigMaxSetPF,ratio)
+          }
         }
         if(!windowKey||!currentWindows.has(windowKey)){
           if(windowKey)currentWindows.add(windowKey)
@@ -1930,7 +1948,7 @@ export class TradingEngine {
       const validatedConfigFloor=validatedConfigSets?validatedConfigMinPF:null
       const validatedConfigMeetsFloor=validatedConfigSets?true:null
       const post = summarizeForward(forwarded[STAGE_INDEX[stage]])
-      return { ...stats, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?validatedMinSetPF:null,maxSetPF:validatedSets?validatedMaxSetPF:null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:validatedConfigMinSetPF,maxSetPF:validatedConfigMaxSetPF,meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
+      return { ...stats, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
         ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {postStage:post}),
         ...(stage === "exec" && {executed:summarizeForward(fundedExec)}),
@@ -1945,7 +1963,9 @@ export class TradingEngine {
       // independent set passes its own floor. Keep the per-set extrema above.
       const meetsMinPF=row.validSets?true:null
       const configMeetsMinPF=row.configGateSamples?true:null
-      return {...row,gateProfitFactor:row.gateUnknownLanes?null:gate.pfState==="finite"?gate.profitFactor:null,gatePfState:row.gateUnknownLanes?"unknown":gate.pfState,
+      return {...row,minSetPF:finiteRatio(row.minSetPF),maxSetPF:finiteRatio(row.maxSetPF),
+        configMinSetPF:finiteRatio(row.configMinSetPF),configMaxSetPF:finiteRatio(row.configMaxSetPF),
+        gateProfitFactor:row.gateUnknownLanes?null:gate.pfState==="finite"?gate.profitFactor:null,gatePfState:row.gateUnknownLanes?"unknown":gate.pfState,
         meetsMinPF,configGateProfitFactor:row.configGateUnknownLanes?null:configGate.pfState==="finite"?configGate.profitFactor:null,
         configGatePfState:row.configGateUnknownLanes?"unknown":configGate.pfState,configMeetsMinPF}
     })

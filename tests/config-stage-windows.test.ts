@@ -240,8 +240,8 @@ test("Micro override requires both windows and setting edits cannot reuse derive
   assert.throws(()=>validateConfiguration({stageWindowScope:"other"},{partial:true}),/stageWindowScope/)
 })
 
-test("Exec defaults pool configuration windows while legacy engine defaults remain exact-lane",()=>{
+test("new terminal settings isolate market lanes and old Exec inputs retain pooled compatibility",()=>{
   assert.equal(validateEngineSettings().stageWindowScope,"context")
   assert.equal(validateEngineSettings({stageGateMode:"exec-branches"}).stageWindowScope,"config")
-  assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"config")
+  assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"context")
 })

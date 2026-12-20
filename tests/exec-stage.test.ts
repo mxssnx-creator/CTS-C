@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
-import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
+import { researchWindows, LEGACY_MEASURED_WINDOWS, checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
 import { StateStore } from "../core/store"
 import type { Candle, EngineEvent, EngineSettings, ClosedTrade } from "../core/types"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
@@ -37,13 +37,13 @@ const settings: Partial<EngineSettings> = {
 }
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
-  // Base uses six Long, six distinct Short-size/outcome policies and six Last counts; children each have three Short variants.
-  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 11)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 11 * 4 * 4 * 4)
+  assert.equal(execPathCount(checkExecWindows(LEGACY_MEASURED_WINDOWS)), 704)
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 3)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 3 ** 3 * 2)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
   assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
-  for (const stage of ["main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["positive"])
+  for (const stage of ["main", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["positive","negative"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
   const samples = [1,1, 1,1,1,1, ...Array<number>(10).fill(-1)]
@@ -63,9 +63,9 @@ test("Base accepts the added 4-step negative Short windows while retaining prior
   assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
   assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows(undefined).base.short, [4, 8, 12])
-  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 20, 30])
-  assert.equal(checkExecWindows(undefined).base.selected?.length, 11)
+  assert.deepEqual(checkExecWindows(undefined).base.short, [4])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 30, 50])
+  assert.equal(checkExecWindows(undefined).base.selected?.length, 3)
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -347,8 +347,9 @@ test("compact Last-N report totals match the full per-lane view without allocati
     if(valid.length){
       assert.equal(actual.minPF,Math.min(...valid.map(metric=>metric.minPF)))
       assert.equal(actual.maxPF,Math.max(...valid.map(metric=>metric.minPF)))
-      assert.equal(actual.minSetPF,Math.min(...valid.map(metric=>metric.profitFactor!)))
-      assert.equal(actual.maxSetPF,Math.max(...valid.map(metric=>metric.profitFactor!)))
+      const finite=valid.filter(metric=>metric.pfState==="finite").map(metric=>metric.profitFactor!)
+      assert.equal(actual.minSetPF,finite.length?Math.min(...finite):null)
+      assert.equal(actual.maxSetPF,finite.length===valid.length?Math.max(...finite):null)
       assert.ok(valid.every(metric=>metric.profitFactor!>=metric.minPF))
     }
   }
@@ -739,4 +740,15 @@ test("selected windows validate their own widths and restore only the original s
   const changed=structuredClone(exec)
   delete changed.branch!.windows!.exec!.shortMinWins
   assert.equal(plan.restore(changed,geometry,()=>true),undefined)
+})
+
+test("signed grids retain independent child Long counts and every distinct Pause policy",()=>{
+  for(const stage of ["base","main","real","exec"] as const){
+    const selected=researchWindows(stage,true)
+    assert.equal(researchWindows(stage).length,stage==="base"?270:323)
+    assert.equal(selected.length,stage==="base"?1470:1763)
+    const raw={...DEFAULT_EXEC_WINDOWS,[stage]:{selected}}
+    assert.deepEqual(checkExecWindows(raw,67)[stage].selected,selected)
+    assert.throws(()=>checkExecWindows(raw,66),/retained samples/)
+  }
 })

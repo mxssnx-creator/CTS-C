@@ -1,0 +1,148 @@
+// Projection only. Confirm shortlisted paths with verify-window-book.mjs for
+// exact engine fills, eligible sibling entries, End and Live funding.
+// Fixed exits and same-coordination parent/child lanes. Input from window-inputs.mjs.
+// Build with g++ -O3 -std=c++17 scripts/window-screen.cpp -o screen
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <vector>
+#include <string>
+using namespace std;
+struct W {int l,s,m,p; int width()const{return l+abs(s)+abs(m);}};
+struct T {int start,end,next;double ret,amount;};
+using Tape=vector<T>;
+struct Stats {
+ long long n=0,passed=0,paused=0,eligible=0,valid=0,lanes=0;
+ double cashGp=0,cashGl=0,gp=0,gl=0,gateGp=0,gateGl=0;
+ void add(double v){n++;gp+=max(0.,v);gl+=max(0.,-v);}
+};
+struct Pair {Stats fold[2];};
+struct Prefix {
+ double up[69]={},down[69]={};
+ int n=0,run=0;
+ void push(double v){
+  int i=n%68;n++;
+  up[i+1]=up[i]+max(v,0.);down[i+1]=down[i]+max(-v,0.);
+  if(i==67){up[0]=up[68];down[0]=down[68];}
+  run=v>0?max(0,run)+1:v<0?min(0,run)-1:0;
+ }
+ bool pass(W w,double floor,double &g,double &b)const{
+  if(n<w.width())return false;
+  int i=n%68;
+  auto block=[&](int size){
+   if(!size)return true;
+   int j=(i+68-abs(size))%68;
+   double gain=up[i]-up[j],loss=down[i]-down[j];i=j;
+   return size<0?gain<loss:gain>loss&&gain>=floor*loss;
+  };
+  if(!block(w.m)||!block(w.s)||!block(w.l))return false;
+  g=up[n%68]-up[i];b=down[n%68]-down[i];
+  return g>0&&g>=b*floor;
+ }
+};
+constexpr int warm=7200,cut=28800;
+void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
+ Prefix book;
+ int left=0;bool armed=false;
+ if(out)out->clear();
+ bool seen[2]={},admitted=!base;
+ for(int k=0;k<(int)in.size();){
+  const auto&t=in[k];
+  double g=0,b=0;
+  bool pass=book.pass(w,floor,g,b);
+  int f=t.start>=cut;auto&r=total.fold[f];
+  if(pass)admitted=true;
+  if(pass&&w.p){
+   if(!armed&&(w.m>0?book.run>=w.m:book.run<=w.m)){armed=true;left=w.p;}
+   if(left){left--;if(t.start>=warm)r.paused++;k++;continue;}
+  }
+  if(t.end>=43200)break;
+  if(admitted&&t.start>=warm&&t.end<(f?43200:cut)){
+   if(!seen[f]){seen[f]=true;r.lanes++;}
+   r.eligible++;
+   if(pass){r.passed++;r.gateGp+=g;r.gateGl+=b;r.add(t.ret);r.cashGp+=max(0.,t.ret*t.amount);r.cashGl+=max(0.,-t.ret*t.amount);}
+  }
+  if(pass&&out)out->push_back(t);
+  book.push(t.ret);
+  if(w.p&&((w.m>0&&t.ret<=0)||(w.m<0&&t.ret>=0)))armed=false;
+  k=base?t.next:k+1;
+ }
+ double g,b;if(admitted&&book.pass(w,floor,g,b))total.fold[1].valid++;
+}
+vector<W> grid(bool base){
+ vector<W> a;
+ for(int l=base?10:0;l<=50;l+=10)for(int s:{0,4,8,12,-4,-8})
+ for(int m:{0,1,2,3,4,5,-1,-2,-3})for(int p=0;p<=(m?5:0);p++){
+  if(!l&&!s&&!m)continue;
+  a.push_back({l,s,m,p});
+ }
+ return a;
+}
+int main(int argc,char**argv){
+ ios::sync_with_stdio(false);cin.tie(nullptr);
+ // Each argument is one parent path, with four signed integers per stage.
+ vector<vector<W>> paths;
+ for(int i=1;i<argc;i++){
+  string x=argv[i];replace(x.begin(),x.end(),',',' ');istringstream ss(x);
+  vector<W> path;W w;
+  while(ss>>ws&&!ss.eof()){
+   if(!(ss>>w.l>>w.s>>w.m>>w.p)||w.l<0||w.l>50||w.s < -8||w.s>12||
+      w.m < -3||w.m>5||!w.width()||w.p<0||w.p>5||(!w.m&&w.p))return 2;
+   path.push_back(w);
+  }
+  if(path.empty()||path.size()>3||(!paths.empty()&&path.size()!=paths.front().size()))return 2;
+  paths.push_back(path);
+ }
+ if(paths.empty())paths.push_back({});
+ int stage=paths[0].size();
+ const auto windows=grid(!stage);
+ vector<vector<Pair>> rows(2,vector<Pair>(windows.size()));
+ string sym;int count;
+ while(cin>>sym>>count){
+  if(count!=43200)return 1;
+  vector<double> c(count);vector<array<int,6>> sig(count);
+  for(int i=0;i<count;i++){if(!(cin>>c[i])||!(c[i]>0))return 1;for(int&v:sig[i])if(!(cin>>v)||v < -1||v>1)return 1;}
+  for(int src:{0,1,2,3,4,5})for(int side:{-1,1})for(int step:{7,12})for(double ratio:{.6,1.4})for(int dca:{0,1}){
+   Tape tape;
+   for(int i=0;i<count;i++)if(sig[i][src]==side){
+    double entry=c[i],last=entry,notional=1,qty=1/entry,ret=0;
+    int adds=0,j=i+1;
+    for(;j<count;j++){
+     double price=c[j],move=side*(price-entry)/entry*100;
+     if(side*(price-entry*(1-side*step*.0011*ratio))<=0||move>=.11*step||j-i>=(step==7?90:180)){
+      ret=move-.11;break;
+     }
+     if(dca&&adds<2&&-side*(price-last)/last*100>=.25){
+      adds++;qty+=.5/price;notional+=.5;entry=notional/qty;last=price;
+     }
+    }
+    tape.push_back({i,j,0,ret,notional});
+   }
+   for(int i=0,k=0;i<(int)tape.size();i++){
+    k=max(i+1,k);
+    while(k<(int)tape.size()&&tape[k].start<=tape[i].end)k++;
+    tape[i].next=k;
+   }
+   for(const auto&path:paths){
+    Tape work[2];const Tape* input=&tape;int depth=0;
+    for(auto w:path){
+     Pair dummy;
+     run(*input,w,1+step*.022*pow(1.1,depth),dummy,&work[depth%2],depth==0);
+     input=&work[depth%2];depth++;
+    }
+    if(input->empty())continue;
+    double floor=1+step*.022*pow(1.1,depth);
+    for(size_t j=0;j<windows.size();j++)run(*input,windows[j],floor,rows[dca][j],nullptr,depth==0);
+   }
+  }
+  cerr<<sym<<' '<<stage<<'\n';
+ }
+ cout<<"stage,coord,long,short,last,pause,fold,lanes,own,skips,post,gain,loss,gateGain,gateLoss,validEnd,cashGain,cashLoss\n";
+ cout.precision(15);
+ for(int d:{0,1})for(size_t j=0;j<windows.size();j++)for(int f:{0,1}){
+  auto w=windows[j];auto r=rows[d][j].fold[f];
+  cout<<stage<<','<<(d?"dca":"normal")<<','<<w.l<<','<<w.s<<','<<w.m<<','<<w.p<<','<<f<<','<<r.lanes<<','<<r.eligible<<','<<r.paused<<','<<r.n<<','<<r.gp<<','<<r.gl<<','<<r.gateGp<<','<<r.gateGl<<','<<r.valid<<','<<r.cashGp<<','<<r.cashGl<<'\n';
+ }
+}

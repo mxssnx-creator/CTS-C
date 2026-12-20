@@ -28,7 +28,7 @@ import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Sta
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
-import { comparisonWindows, DEFAULT_EXEC_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -309,7 +309,8 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {execEnabled && <div className="space-y-2 text-xs">
                 <p>Load a Last-N preset into the draft. Saving changes the active windows. Expanded grids use more memory.</p>
                 <div className="flex flex-wrap gap-3">
-                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(DEFAULT_EXEC_WINDOWS))}>Main defaults</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(DEFAULT_EXEC_WINDOWS))}>Stage shortlist</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(LEGACY_MEASURED_WINDOWS))}>Previous measured windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(SPEC_EXEC_WINDOWS))}>Stable-05 grid</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",comparisonWindows())}>Expanded comparison</button>
                 </div>

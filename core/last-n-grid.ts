@@ -107,9 +107,22 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
-/** New connections process the 10-day windows that cleared later PF 1.10 with at least 3 validated sets.
- * A later 12-symbol, 15-day replay did not keep that bar. Each stage still re-evaluates its own last-N; lanes are not frozen. */
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: bestBase, main: bestChild, real: bestChild, exec: bestChild }
+export const LEGACY_MEASURED_WINDOWS: ExecWindows = { base: bestBase, main: bestChild, real: bestChild, exec: bestChild }
+
+function selectedStage(...selected: SelectedWindow[]) {
+  return { long: ["none"] as const, short: selectedCounts(selected,"short"), last: selectedCounts(selected,"last"),
+    lastOutcomes: EXEC_OUTCOMES.filter(p=>selected.some(w=>w.minimalPolarity===p)), selected }
+}
+
+// Stage-specific paper shortlist. The unpaused route preserves fresh observations
+// for the independent Exec End and continuation gates. No row skips qualification.
+const baseSelection = selectedStage(signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
+  base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
+  main: selectedStage(signedWindow(10,-4,-2,2), signedWindow(20,-4,3,3), signedWindow(0,0,3)),
+  real: selectedStage(signedWindow(10,0,2), signedWindow(0,-4,2,4), signedWindow(0,0,1)),
+  exec: selectedStage(signedWindow(30,-8,-3,2), signedWindow(0,12,2)),
+}
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
@@ -172,7 +185,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
         const minimalPolarity = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
-        const legalLong = stage === "base" ? (EXEC_LONG_COUNTS as readonly number[]).includes(long) : long === 0
+        const legalLong = (stage !== "base" && long === 0) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
         if (!legalLong || long + short + last === 0 || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(minimalPolarity) || (short === 0 && shortPolarity !== "positive") ||
             (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1))) {
@@ -191,7 +204,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
     const rawShort = stage === "base" && Array.isArray(fields.short)
       ? [...new Set(fields.short.map(value => BASE_SHORT_MIGRATION[Number(value)] ?? value))]
       : fields.short
-    const defaults = DEFAULT_EXEC_WINDOWS[stage]
+    // Partial custom grids retain their historical fallback counts.
+    const defaults = LEGACY_MEASURED_WINDOWS[stage]
     const short = rawShort === undefined ? defaults.short : choices(rawShort, stageShortCounts(stage))
     const last: readonly number[] = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
     let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
@@ -305,4 +319,22 @@ export function comparisonWindows(): ExecWindows {
       {long:10,short:8,last:1,minimalPolarity:"negative"}]},
     main:child, real:child, exec:child,
   })
+}
+
+/** Signed counts encode polarity only while defining a grid. Zero has one identity. */
+export function signedWindow(long:number, short:number, last:number, pause=0): SelectedWindow {
+  return {long, short:Math.abs(short), last:Math.abs(last),
+    shortPolarity:short<0?"negative":"positive",minimalPolarity:last<0?"negative":"positive",
+    ...(pause?{pause}:{})}
+}
+
+/** Enumerate one stage at a time for research, without constructing its Cartesian descendants. */
+export function researchWindows(stage:EvaluationStage, includePause=false): SelectedWindow[] {
+  const result:SelectedWindow[]=[]
+  for(const long of stage==="base"?[10,20,30,40,50]:[0,10,20,30,40,50])
+    for(const short of [0,4,8,12,-4,-8])for(const last of [0,1,2,3,4,5,-1,-2,-3]){
+      if(!long&&!short&&!last)continue
+      for(let pause=0;pause<=(includePause&&last?5:0);pause++)result.push(signedWindow(long,short,last,pause))
+    }
+  return result
 }
