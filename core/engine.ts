@@ -239,7 +239,8 @@ function summarizeForward({open,closed,profit,loss,netPnl,cashClosed,cashProfit,
 }
 const windowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;value:WindowResult}>()
 const blockWindowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];head:number|undefined;length:number;key:string;value:WindowResult}>()
-type ExactWindow = { minPF:number; autoFloor:number; auto?:AutoPfPolicy; timed:number; cap?:number; value:WindowResult }
+export type StageDecisionReason = "busy" | "lineage" | "axis" | "capacity" | "pause" | "opened" | "samples" | "pf-or-polarity" | "qualified" | "end-samples" | "end-pf" | "continuation-samples" | "continuation-pf" | "funded" | "disabled"
+type ExactWindow = { minPF:number; autoFloor:number; auto?:AutoPfPolicy; timed:number; phase:number; cap?:number; value:WindowResult }
 const exactWindows = new WeakMap<BlockPolicy,WeakMap<number[],ExactWindow>>()
 const sharedBlockPrefixes = new WeakMap<number[], BlockPrefix>()
 const emptySamples = Object.freeze([]) as unknown as number[]
@@ -292,13 +293,15 @@ export function windowMetrics(lane: WindowEvidence | undefined, required: number
     const {autoPfPolicy:auto,maxWindowDrawdownPct:cap}=lane.config
     const autoFloor=lane.config.autoPfFloor??0
     const timed=lane.timedSampleCount??lane.sampleTimes?.length??0
+    // Shared immutable histories can belong to Sets with different lifetime close counts.
+    const phase=auto ? lane.closedCount % (auto.recalcEvery ?? 1) : 0
     const previous=windows.get(lane.samples)
-    if(previous&&previous.minPF===minPF&&previous.autoFloor===autoFloor&&previous.auto===auto&&previous.timed===timed&&previous.cap===cap)return previous.value
+    if(previous&&previous.minPF===minPF&&previous.autoFloor===autoFloor&&previous.auto===auto&&previous.timed===timed&&previous.phase===phase&&previous.cap===cap)return previous.value
     const autoPf=autoPfEvidence(auto,lane.samples,blockRequired(blocks),timed,lane)
     const floor=Math.max(minPF,autoFloor,autoPfMinimum(auto,autoPf))
     const metrics=evaluateWindow(lane,required,floor,blocks,false)
     const value=Object.freeze(autoPf?{...metrics,autoPf:Object.freeze(autoPf)}:metrics)
-    if(!auto||Object.isFrozen(auto))windows.set(lane.samples,{minPF,autoFloor,auto,timed,cap,value})
+    if(!auto||Object.isFrozen(auto))windows.set(lane.samples,{minPF,autoFloor,auto,timed,phase,cap,value})
     return value
   }
   const autoPf = laneAutoPf(owner, blocks ? blockRequired(blocks) : required)
@@ -357,6 +360,9 @@ export function validateObservedCandles(candles:readonly Candle[]):void{
 }
 export class TradingEngine {
   private stageCloseObserver?: (trade: Readonly<ClosedTrade>) => void
+  private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;timestamp:number;reason:StageDecisionReason}>) => void
+  /** Optional offline diagnostics, never used to make a qualification decision. */
+  observeStageDecisions(observer: NonNullable<TradingEngine["stageDecisionObserver"]>) { this.stageDecisionObserver = observer }
   observeStageCloses(observer: (trade: Readonly<ClosedTrade>) => void) { this.stageCloseObserver = observer }
   private liveCloseObserver?:(trade:ClosedTrade)=>void
   observeLiveCloses(observer:(trade:ClosedTrade)=>void){this.liveCloseObserver=observer}
@@ -861,7 +867,7 @@ export class TradingEngine {
     const end = legacyThrough >= before ? times?.length ?? 0 : lane.samples.length
     const samples = lane.samples.slice(start, end)
     if (Object.isFrozen(lane.samples)) Object.freeze(samples)
-    return {config: lane.config, samples, closedCount: lane.closedCount, timedSampleCount: Math.max(0, (times?.length ?? 0) - start)}
+    return {config: lane.config, samples, closedCount: Math.max(0,lane.closedCount - start - (lane.samples.length-end)), timedSampleCount: Math.max(0, (times?.length ?? 0) - start)}
   }
   /** Resolve the configuration's TP-step floor, stage growth, and any higher configured range floor. */
   private floorCache = new WeakMap<StrategyConfig,Record<EvaluationStage,number>>()
@@ -1347,27 +1353,31 @@ export class TradingEngine {
     const plan = this.branches!, s = this.state.settings
     const enabled = geometry.execProfile ? PROFILE_BASE_COORDINATIONS : coordinations
     const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult) => {
+      const observe=this.stageDecisionObserver
+      const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,timestamp:candle.timestamp,reason})
       let lane = this.cachedLane(symbol,config.id,direction,coordination,stage)
-      if (lane?.open || lane && (lane.lastTimestamp >= candle.timestamp || !this.validLineage(lane))) return
-      if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) return
+      if (lane?.open || lane && lane.lastTimestamp >= candle.timestamp) { decision("busy"); return }
+      if(lane && !this.validLineage(lane)) { decision("lineage"); return }
+      if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) { decision("axis"); return }
       const created = !lane
-      if (created && stage !== "live" && this.spawnBlocked(symbol)) return
+      if (created && stage !== "live" && this.spawnBlocked(symbol)) { decision("capacity"); return }
       lane ??= this.lane(symbol,config,direction,coordination,stage)
       if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
           consumeBlockPause(lane,s.coordinations.block)) {
         this.markDirty(lane)
-        return
+        decision("pause");return
       }
       // Opening does not change closed evidence. Reuse this same decision for Pause and progression.
       const gate = stage === "live" ? undefined : baseGate && this.stageScope(config) === "context"
         ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
       const pausePolicy = stage !== "live" && config.branch?.windows?.[stage]
-      if (pausePolicy && pausePolicy.pause && gate?.qualified && this.skipPausedOpen(lane, pausePolicy, candle.timestamp)) return
+      if (pausePolicy && pausePolicy.pause && gate?.qualified && this.skipPausedOpen(lane, pausePolicy, candle.timestamp)) { decision("pause"); return }
       const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof)
+      decision("opened")
       if (parent) position.parentPositionId = parent.id
       if (!plan.exec && created && lane.parentProof && stage !== "live") this.registerChild(lane)
       if (!lane.calculationOnly) emit({type:"opened",laneId:lane.id,timestamp:candle.timestamp,stage})
-      if (lane.calculationOnly) return
+      if (lane.calculationOnly) { decision("disabled"); return }
       if (stage === "live") {
         // The selected Exec Set is now being carried into its continuation
         // lane; retain this independently of whether funding is allowed.
@@ -1381,6 +1391,7 @@ export class TradingEngine {
           const continuationCount=s.execEndWindow??DEFAULT_EXEC_END_WINDOW
           continuationQualified=continuationCount<=0||Boolean(continuation?.enoughSamples&&continuation.qualified&&
             entryProof?.at(-1)?.continuation&&sameProof(entryProof.at(-1)!.continuation!,this.continuationEvidence(continuation,candle.timestamp)))
+          decision(continuationQualified?"funded":!continuation.enoughSamples?"continuation-samples":"continuation-pf")
           if(continuationQualified){
             parent!.executed = true
             parent!.executionProof = entryProof!.at(-1)!
@@ -1397,17 +1408,18 @@ export class TradingEngine {
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
       const scoped: StageWindowResult = gate!
-      if (plan.exec && (!scoped.qualified || scoped.count !== blockRequired(config.branch!.windows![stage]!))) return
+      if (plan.exec && (!scoped.qualified || scoped.count !== blockRequired(config.branch!.windows![stage]!))) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
+      if(scoped.qualified)decision("qualified")
       // Config scope follows CTS-G: the direction-specific set tape is pooled
       // across symbols. `both` explicitly adds the exact market lane check.
       const qualified = scoped.qualified
       const final = stage === this.finalGate
       let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
       if (final) {
-        if (!qualified || (plan.exec && !this.processingAllows(lane))) return
+        if (!qualified || (plan.exec && !this.processingAllows(lane))) { decision("disabled"); return }
         if(plan.exec){
           endResult=this.endGate(lane,candle.timestamp)
-          if((this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0&&!endResult?.qualified)return
+          if((this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0&&!endResult?.qualified){ decision(endResult?.enoughSamples?"end-pf":"end-samples");return }
           const continuationLane=this.cachedLane(symbol,config.id,direction,coordination,"live")
           const continuationCount=this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined

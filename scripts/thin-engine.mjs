@@ -1,12 +1,17 @@
-// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate thin|default|squeeze [10,14,20,40] [signed-window-book.json]
+// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate thin|default|squeeze|recovery [10,14,20,40] [signed-window-book.json]
 import {readFileSync} from 'node:fs'
 import {TradingEngine,DEFAULT_ENGINE_SETTINGS as defaults} from '../core/engine.ts'
 import {checkExecWindows,signedWindow,DEFAULT_EXEC_WINDOWS} from '../core/last-n-grid.ts'
 import {THIN_COORDINATIONS,thinWindows,SQUEEZE_RESEARCH} from '../core/thin-settings.ts'
 const [file,coord,plan,periods='10']=process.argv.slice(2)
 const lookbacks=periods.split(',').map(Number)
+const endWindow=Number(process.env.CTS_REPLAY_END??20)
+const warmup=Number(process.env.CTS_REPLAY_WARMUP??7200)
+const split=Number(process.env.CTS_REPLAY_SPLIT??28800)
+const autoPf=process.env.CTS_REPLAY_AUTO_PF===undefined?plan!=='squeeze':process.env.CTS_REPLAY_AUTO_PF==='1'
+if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
 const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
-if(!['thin','default','squeeze'].includes(plan)||!['normal','dca','block','relate'].includes(coord)||bars.length!==43200||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
+if(!['thin','default','squeeze','recovery'].includes(plan)||!['normal','dca','block','relate'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
 const coordinations={
  axis:{...defaults.coordinations.axis,enabled:false},
@@ -17,14 +22,15 @@ const coordinations={
 const stages=['base','main','real','exec','live']
 const overrides=process.argv[6]?JSON.parse(readFileSync(process.argv[6])):undefined
 const windowBook=overrides?checkExecWindows(Object.fromEntries(stages.slice(0,4).map(s=>[s,{selected:overrides[s].map(w=>signedWindow(...w))}]))):undefined
-const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:20,
- catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:false,
+const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:endWindow,
+ catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:autoPf,
  strategyExecWindows:plan==='thin'?thinWindows():DEFAULT_EXEC_WINDOWS,
  strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
  strategyIndicationTypes:['Active_Trend','Active_VWAP_Reclaim','Active_CMF_Reversal','Active_Keltner_Impulse'],
  strategyEnabledRanges:['Micro','Minimal','Short'],
- strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
-const rows={},events=[]
+ strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
+const rows={},events=[],decisions={}
+engine.observeStageDecisions(d=>{if(d.timestamp<bars[warmup].timestamp)return; const key=[d.stage,d.reason].join('|');decisions[key]=(decisions[key]??0)+1})
 let proofs=0
 engine.observeStageCloses(t=>{
  const start=(t.openedAt-bars[0].timestamp)/60000,end=(t.closedAt-bars[0].timestamp)/60000
@@ -36,8 +42,8 @@ engine.observeStageCloses(t=>{
   if(market!==symbol||side!==t.direction||c!==coord||stage!==stages[i]||p.checkedAt!==t.openedAt||!p.qualified||p.count!==p.required||!(p.profitFactor>=p.minPF)||(i===3?id!==t.configId:!t.configId.startsWith(id+'.'+c+'.')))throw Error('Lineage')
   proofs++
  }
- if(start<7200||start<28800&&end>=28800)return
- const key=[Number(start>=28800),t.stage,t.configId].join('|')
+ if(start<warmup||start<split&&end>=split)return
+ const key=[Number(start>=split),t.stage,t.configId].join('|')
  const a=rows[key]??={n:0,post:0,g:0,l:0,cg:0,cl:0,adds:0,raised:0,funded:0,fg:0,fl:0,fee:0}
  a.n++;a.adds+=t.fills.length-1;a.raised+=Number(t.fills[0].price*t.fills[0].quantity>.20000001)
  if(t.progressionProof){
@@ -45,16 +51,16 @@ engine.observeStageCloses(t=>{
   a.cg+=Math.max(0,t.netPnl);a.cl+=Math.max(0,-t.netPnl)
  }
  if(t.executed){
-  if(!t.executionProof?.continuation?.qualified||!t.executionProof.endGate?.qualified)throw Error('Missing execution gate')
+  if(endWindow>0&&(!t.executionProof?.continuation?.qualified||!t.executionProof.endGate?.qualified))throw Error('Missing execution gate')
   a.funded++;a.fg+=Math.max(0,t.netPnl);a.fl+=Math.max(0,-t.netPnl);a.fee+=t.cost
   if(t.stage==='exec')events.push([end,t.netPnl])
  }
 })
 engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
 const snapshot=engine.snapshot({laneLimit:0,positionLimit:0,includeLastNPolicies:true,sharedReadOnly:true})
-if(snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
+if(snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:plan==='recovery'?3:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
 for(const [k,v] of Object.entries(rows))if(k.includes('|exec|')){
  const live=rows[k.replace('|exec|','|live|')]
  for(const f of ['funded','fg','fl','fee'])if(Math.abs(v[f]-(live?.[f]??0))>1e-8)throw Error('Live divergence')
 }
-console.log(JSON.stringify({symbol,coord,plan,lookbacks,proofs,rows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))

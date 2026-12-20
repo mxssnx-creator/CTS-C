@@ -178,3 +178,19 @@ test("restoring a numeric PF on unknown or empty proof cannot qualify a child",(
     assert.equal(restored.snapshot().lanes.find(l=>l.id===invalid.id)?.validated,false)
   }
 })
+
+test("stage decision diagnostics do not change simulation outcomes", () => {
+  const settings={...base,execEndWindow:20}
+  const control=new TradingEngine(settings), observed=new TradingEngine(settings)
+  const counts=new Map<string,number>()
+  observed.observeStageDecisions(({stage,reason})=>{
+    const key=stage+":"+reason
+    counts.set(key,(counts.get(key)??0)+1)
+  })
+  control.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
+  observed.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
+  assert.deepEqual(observed.snapshot().stages,control.snapshot().stages)
+  assert.ok(counts.get("exec:opened"))
+  assert.ok(counts.get("exec:end-samples"))
+  assert.ok(counts.get("live:funded"))
+})

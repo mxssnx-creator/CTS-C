@@ -112,3 +112,25 @@ test("the Auto PF calibration of a Set is made once per pause of closes and does
   assert.notDeepEqual(fresh(13), fresh(12), "a pause of 1 recalculates at every close")
   assert.throws(() => autoPfPolicy({ ...AUTO_PF_DEFAULTS, autoPfRecalcEvery: 0 }), /autoPfRecalcEvery/)
 })
+
+test("immutable histories do not share Auto PF across different close-count boundaries", () => {
+  const [config] = generateStrategyCatalog("test",{...catalog,autoPfRecalcEvery:4})
+  const samples = Object.freeze([1,1,-1,-1,-1,1,1,1,1]) as unknown as number[]
+  const blocks = Object.freeze({long:0,short:2,minimal:0,shortPolarity:"positive" as const,minimalPolarity:"positive" as const,lastRequiresPF:true})
+  const cohort=(closedCount:number,history=samples)=>({config,samples:history,closedCount,timedSampleCount:history.length})
+  const a=windowMetrics(cohort(8),2,1,blocks)
+  const b=windowMetrics(cohort(11),2,1,blocks)
+  const expected=windowMetrics(cohort(11,[...samples]),2,1,blocks)
+  assert.deepEqual(b,expected)
+  assert.notDeepEqual(a.autoPf,b.autoPf)
+})
+
+test("a same-clock close cannot advance the causal Auto PF recalculation boundary", () => {
+  const [config]=generateStrategyCatalog("test",{...catalog,autoPfRecalcEvery:4})
+  const engine=new TradingEngine()
+  const lane={config,samples:[2,1,-1,-1,-1,1,1,1],closedCount:8,sampleTimes:[800,700,600,500,400,300,200,100]}
+  const causal=(engine as unknown as {contextEvidence:(input:typeof lane,before:number)=>{samples:number[],closedCount:number,timedSampleCount:number}}).contextEvidence(lane,800)
+  assert.equal(causal.closedCount,7)
+  assert.deepEqual(causal.samples,lane.samples.slice(1))
+  assert.equal(causal.timedSampleCount,7)
+})
