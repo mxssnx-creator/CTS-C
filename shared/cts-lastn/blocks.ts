@@ -10,7 +10,7 @@ export interface BlockPolicy { long:number; short:number; minimal:number; shortP
   pause?:number }
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
-  if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
+  if(!p||!Number.isSafeInteger(p.long)||!Number.isSafeInteger(p.short)||!Number.isSafeInteger(p.minimal)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
     (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||(p.shortMinWins!==undefined&&(!Number.isSafeInteger(p.shortMinWins)||p.shortMinWins<1||p.shortMinWins>p.short))||
     !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity)||
     (p.pause!==undefined&&(!Number.isSafeInteger(p.pause)||p.pause<1||p.pause>5||p.minimal<1)))throw new Error(`Invalid disjoint Last-N policy: ${JSON.stringify(p)}`);
@@ -76,11 +76,11 @@ export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   let short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity);
   if(p.shortMinWins&&short.state==='qualified'&&pre.wins[Math.min(pre.n,p.minimal+p.short)]-pre.wins[Math.min(pre.n,p.minimal)]<p.shortMinWins)short={...short,state:'failed'};
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
-  const rows=[long,short,minimal];
+
   // A signed Exec block describes a pullback. The full window still needs positive evidence after costs.
   const signed = p.lastRequiresPF && (p.shortPolarity==='negative'||p.minimalPolarity==='negative');
   const profit = long.gp + short.gp + minimal.gp, loss = long.gl + short.gl + minimal.gl;
   const complete = !signed || profit > 0 && (loss===0 || profit/loss >= minPf);
-  const state:BlockResult["state"]=rows.some(w=>w.state==='unknown')?'unknown':rows.some(w=>w.state==='insufficient')?'insufficient':complete&&rows.every(w=>w.state==='qualified')?'qualified':'failed';
+  const state:BlockResult["state"]=(long.state==='unknown'||short.state==='unknown'||minimal.state==='unknown')?'unknown':(long.state==='insufficient'||short.state==='insufficient'||minimal.state==='insufficient')?'insufficient':complete&&(long.state==='qualified'&&short.state==='qualified'&&minimal.state==='qualified')?'qualified':'failed';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
 }
