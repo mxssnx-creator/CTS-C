@@ -64,18 +64,23 @@ function configuredWindowRows(windows: ExecWindows) {
     if (w.selected?.length) {
       for (const item of w.selected) {
         const policy={long:item.long,short:item.short,minimal:item.last,shortPolarity:item.shortPolarity,minimalPolarity:item.minimalPolarity,...(item.pause?{pause:item.pause}:{}),...(stage==='exec'&&item.short===10?{shortMinWins:EXEC_SHORT_MIN_WINS}:{})}
-        rows.set(windowKey(stage,policy as any),{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0})
+        rows.set(windowKey(stage,policy as any),{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0})
       }
       continue
     }
-    for (const longChoice of w.long) for (const short of w.short) for (const minimal of w.last) {
-      const long = typeof longChoice === 'number' ? longChoice : longChoice === 'none' ? 0 : 'inherit'
-      if (long !== 'inherit' && long + short + minimal === 0) continue
+    // Match the numeric parent widths used in branch identities.
+    const widths = new Set<number>()
+    for(const choice of w.long){
+      if(choice==="inherit")for(const long of windows.base.long)widths.add(long)
+      else widths.add(choice==="none"?0:choice)
+    }
+    for (const long of widths) for (const short of w.short) for (const minimal of w.last) {
+      if (long + short + minimal === 0) continue
       for (const shortPolarity of execShortOutcomesForCount(w,short)) for (const minimalPolarity of execLastOutcomesForCount(w,minimal)) {
         const shortMinWins=stage==='exec'&&short===10?EXEC_SHORT_MIN_WINS:undefined
         const policy={long,short,minimal,shortPolarity,minimalPolarity,...(shortMinWins?{shortMinWins}:{})}
         const key=windowKey(stage,policy as any)
-        rows.set(key,{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0})
+        rows.set(key,{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0})
       }
     }
   }
@@ -92,6 +97,7 @@ function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<Trad
   return [...rows.values()].map(row => {
     const all = describeProfitFactor(row.profit, row.loss, row.closed)
     const gate = describeProfitFactor(row.gateProfit, row.gateLoss, row.gateSamples)
+    const cash = describeProfitFactor(row.postCashProfit,row.postCashLoss,row.postCashClosed)
     const post = describeProfitFactor(row.postProfit, row.postLoss, row.postClosed)
     return {
       ...row,
@@ -102,6 +108,8 @@ function allAvailableWindowRows(engine: TradingEngine, snapshot: ReturnType<Trad
       gatePfState: row.gateUnknownLanes ? 'unknown' : gate.pfState,
       postProfitFactor: measuredPf(post),
       postPfState: post.pfState,
+      postCashPF: measuredPf(cash),
+      postCashPfState: row.postClosed&&!row.postCashClosed?'unknown':cash.pfState,
     }
   }).sort((a,b)=>a.stage.localeCompare(b.stage)||String(a.long).localeCompare(String(b.long),undefined,{numeric:true})||a.short-b.short||a.minimal-b.minimal||a.shortPolarity.localeCompare(b.shortPolarity)||a.minimalPolarity.localeCompare(b.minimalPolarity))
 }
@@ -319,8 +327,8 @@ async function main() {
     console.log('  stage     closes       PF         net   post closes   post PF   executed   exec PF')
     for(const s of w.allAvailableStages)console.log(`  ${s.stage.padEnd(8)}${String(s.closed).padStart(8)}${String(s.profitFactor??'n/a').padStart(10)}${s.netPnl.toFixed(4).padStart(13)}${String(s.postClosed??'').padStart(13)}${String(s.postProfitFactor??'n/a').padStart(10)}${String(s.executedClosed??'').padStart(10)}${String(s.executedProfitFactor??'n/a').padStart(10)}`)
     console.log(`\nDetailed Last-N policies across all available samples (window ${w.window}; siblings share market paths)`)
-    console.log('  stage long short last shortPol lastPol lanes closes allPF gatePF     net qualified postCl postPF')
-    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
+    console.log('  stage long short last shortPol lastPol pause lanes closes allPF gatePF     net qualified postCl postPF')
+    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.pause??0).padStart(5)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
   }
   table('Live and exec by exit reason (range / family / reason)', [...all.liveReason].filter(([k]) => k.startsWith('live/') || k.startsWith('exec/')).map(([k, a]) => [k, a.row()]))
   const configRows = [...all.config].filter(([, a]) => a.n >= minCloses).map(([k, a]) => [k, a.row()] as [string, ReturnType<Acc['row']>])

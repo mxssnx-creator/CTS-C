@@ -316,12 +316,16 @@ test("compact Last-N report totals match the full per-lane view without allocati
     if(!policy)continue
     const key=groupKey(lane.stage,policy)
     let row=grouped.get(key)
-    if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};grouped.set(key,row)}
+    if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0};grouped.set(key,row)}
     row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
     row.qualifiedLanes+=Number(metric.qualified);row.gateSamples+=metric.count;row.gateUnknownLanes+=Number(metric.pfState==="unknown")
     if(metric.pfState!=="unknown"){row.gateProfit+=metric.profit??0;row.gateLoss+=metric.loss??0}
     const forward=lane.postStage
-    if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+    if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl
+              row.postCashClosed+=forward.cashClosed??0
+              row.postCashProfit+=forward.cashProfit??0
+              row.postCashLoss+=forward.cashLoss??0
+            }
   }
   const order=(rows:any[])=>rows.sort((a,b)=>groupKey(a.stage,a).localeCompare(groupKey(b.stage,b)))
   const groupedOrder=order([...grouped.values()])
@@ -329,7 +333,7 @@ test("compact Last-N report totals match the full per-lane view without allocati
   assert.equal(compactOrder.length,groupedOrder.length)
   for(const [index,expected] of groupedOrder.entries()){
     const actual=compactOrder[index]
-    for(const key of ["lanes","closed","wins","profit","loss","netPnl","qualifiedLanes","postClosed","postProfit","postLoss","postNetPnl"]){
+    for(const key of ["lanes","closed","wins","profit","loss","netPnl","qualifiedLanes","postClosed","postProfit","postLoss","postNetPnl","postCashClosed","postCashProfit","postCashLoss"]){
       assert.equal(actual[key],expected[key],`${key} for ${groupKey(expected.stage,expected)}`)
     }
     const valid=full.lanes.filter(metric=>{

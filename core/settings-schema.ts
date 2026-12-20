@@ -258,6 +258,9 @@ const rangeStepList = (value: unknown, key: string) => Object.fromEntries(Object
 export function validateConfiguration(input: unknown, { partial = false, formNumbers = false } = {}): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) throw new Error("Configuration must be a plain JSON object containing editable settings.")
   const values = { ...(input as Record<string, unknown>) }
+  // Migrate old price-step overrides before validating imports and partial edits.
+  if (Object.hasOwn(values, "stepUnitPct")) values.stepUnitPct = STEP_UNIT_DEFAULT_PCT
+  if (Object.hasOwn(values, "stepAddsCosts")) values.stepAddsCosts = true
   // Old presets stored stage growth as a percentage (for example 20). The
   // current slider stores a 1–10 factor where each unit means ten percent.
   if (Object.hasOwn(values, "stageMinPfGrowthPct")) {
@@ -362,7 +365,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
 export function hydrate(settings: Record<string, string>): Record<string, unknown> {
   const result: Record<string, unknown> = structuredClone(DEFAULTS)
   for (const [key, fallback] of Object.entries(DEFAULTS)) {
-    if (settings[key] === undefined) continue
+    if (settings[key] === undefined || key === "stepUnitPct" || key === "stepAddsCosts") continue
     if(key==="stageBlocks"){try{result[key]=validateConfiguration({stageBlocks:JSON.parse(settings[key])},{partial:true}).stageBlocks}catch{}} else if (key === "strategyStageCoordinations") {
       try { result[key] = checkStageCoordinations(JSON.parse(settings[key])) } catch { /* Keep legacy defaults. */ }
     } else if (key === "strategyLastNGrid") {

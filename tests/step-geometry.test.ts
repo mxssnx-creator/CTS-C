@@ -16,11 +16,11 @@ const full = {
 const range = (from: number, to: number) => Array.from({length: to - from + 1}, (_, i) => from + i)
 
 test('the range grids are the static step ranges of the operator, one step = 0.1 % of price', () => {
-  assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(2, 6), sl: range(2, 12)})
+  assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(1, 6), sl: range(1, 12)})
   assert.deepEqual(STEP_DOMAIN.Minimal, {tp: range(5, 10), sl: range(3, 16)})
   assert.deepEqual(STEP_DOMAIN.Short, {tp: range(8, 14), sl: range(4, 20)})
-  assert.deepEqual(TRAIL_BASE_DOMAIN, [2, 4, 6, 8, 10, 12])
-  assert.deepEqual(TRAIL_START_DOMAIN, [2, 4, 6, 8])
+  assert.deepEqual(TRAIL_BASE_DOMAIN, [1, 2, 4, 6, 8, 10, 12])
+  assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 4, 6, 8])
   assert.deepEqual(TRAIL_RATIO_DOMAIN, [0.2, 0.3, 0.4, 0.5, 0.6])
   assert.equal(checkStepSettings({}).unitPct, 0.1)
 })
@@ -53,8 +53,7 @@ test('the full grid counts every TP x SL pair under the SL / TP limit plus the t
     assert.equal(new Set(configs.map(config => config.id)).size, configs.length, 'every geometry has its own id')
     assert.ok(configs.every(config => config.catalogVersion === 5 && config.id.startsWith('v5_')))
   }
-  // Without the limit's reach (4 x) the Micro grid is the 2185 pairs and variants of the operator's ranges less the widest stops of TP 2.
-  assert.equal(expectedCount('Micro', 4), 2031 + (expectedCount('Micro', 4) - expectedCount('Micro', 2.5)))
+  assert.equal(expectedCount('Micro', 2.5), 4296)
 })
 
 test('no generated stop is wider than the limit times its take-profit, in any range, mode or limit', () => {
@@ -69,12 +68,12 @@ test('the limit measures the distances with costs: a 0.31 % take-profit carries 
   const steps = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [2, 6]}, strategyEnabledRanges: ['Micro']})
   assert.equal(steps.maxSlTpRatio, 2.5)
   const pairs = stepGeometries('Micro', steps, ['fixed'], COST).map(geometry => `${geometry.tpStep}/${geometry.slStep}`)
-  // TP 2 = 0.31 %: stops up to 0.775 % are step 2..6 (0.31..0.71 %), step 7 (0.81 %) is wider. TP 6 = 0.71 %: every stop up to 1.775 % passes.
-  assert.deepEqual(pairs.filter(pair => pair.startsWith('2/')), ['2/2', '2/3', '2/4', '2/5', '2/6'])
-  assert.deepEqual(pairs.filter(pair => pair.startsWith('6/')), range(2, 12).map(sl => `6/${sl}`))
-  // Without costs the step counts are the distances: TP 2 allows a stop of up to step 5 exactly (0.5 = 2.5 x 0.2).
+  // TP 2 = 0.31 %: stops up to 0.775 % are step 1..6 (0.21..0.71 %), step 7 (0.81 %) is wider. TP 6 = 0.71 %: every stop up to 1.775 % passes.
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('2/')), ['2/1', '2/2', '2/3', '2/4', '2/5', '2/6'])
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('6/')), range(1, 12).map(sl => `6/${sl}`))
+  // Legacy overrides cannot disable costs.
   const exact = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [2]}, stepAddsCosts: false})
-  assert.deepEqual(stepGeometries('Micro', exact, ['fixed'], COST).map(geometry => geometry.slStep), [2, 3, 4, 5])
+  assert.deepEqual(stepGeometries('Micro', exact, ['fixed'], COST).map(geometry => geometry.slStep), [1, 2, 3, 4, 5, 6])
 })
 
 test('trailing variants exist only for the TP and SL pairs under the limit', () => {
@@ -122,7 +121,7 @@ test('stepGeometries never builds a trailing variant that cannot arm before its 
     if (geometry.trail) assert.ok(geometry.trail.startStep < geometry.tpStep)
   }
   const distances = stepDistances({range: 'Micro', tpStep: 4, slStep: 6, exitMode: 'fixed'}, {unitPct: 0.1, addsCosts: false}, COST)
-  assert.deepEqual(distances, {takeProfitPct: 0.4, stopLossPct: 0.6})
+  assert.deepEqual(distances, {takeProfitPct: 0.51, stopLossPct: 0.71})
 })
 
 const long = {direction: 'long' as const, entryPrice: 100, openedAt: 0, maxHoldMinutes: 0}
@@ -219,5 +218,5 @@ test('the replay applies bracket trailing end to end from catalog distances', ()
   const positions = replayStrategy('BTC-USDT', candles, {...config, trailing: true}, 10, [], trace)
   assert.equal(positions.length, 1)
   assert.equal(positions[0].exit_reason, 'trailing_stop')
-  assert.equal(positions[0].exit_price, 100.35, 'peak 100.60 less the 0.2 % gap puts the stop at 100.399; 100.35 is the first close below it')
+  assert.equal(positions[0].exit_price, 100.2, 'peak 100.60 less a 0.31% gap first triggers at 100.20')
 })

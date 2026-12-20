@@ -165,3 +165,16 @@ test("funded Live totals reconcile with closed positions, fees and equity across
   assert.ok(restored.retainedLiveCloses().every(t=>t.executed))
   assert.deepEqual(restored.snapshot().stages.find(s=>s.stage==="live")!.fundedLive,actual)
 })
+
+test("restoring a numeric PF on unknown or empty proof cannot qualify a child",()=>{
+  const engine=new TradingEngine({...base,stageWindowScope:"config",execEndWindow:3})
+  engine.processCandles(symbol,bars)
+  for(const pfState of ["empty","flat","unknown","no-losses"] as const){
+    const state=engine.exportState()
+    const invalid=Object.values(state.lanes).find(l=>l.stage==="main"&&l.closedCount>10)!
+    invalid.parentProof=[{...invalid.parentProof![0],pfState,profitFactor:2.5}]
+    const restored=TradingEngine.fromOwnedCheckpoint(state)
+    assert.equal((restored as any).configWindows.evidence(invalid,Infinity,10),undefined)
+    assert.equal(restored.snapshot().lanes.find(l=>l.id===invalid.id)?.validated,false)
+  }
+})

@@ -40,15 +40,15 @@ export function restrictionFromArgs(argv = process.argv) {
   const geometry = wordIn(argv, '--geometry') ?? (legacyGeometry ? 'cost-ratio' : undefined)
   if (geometry !== undefined && geometry !== 'steps' && geometry !== 'cost-ratio') throw new Error('--geometry must be steps or cost-ratio')
   if (geometry === 'steps' && legacyGeometry) throw new Error('--tp-steps and --sl-ratios belong to --geometry cost-ratio; use --range-tp and --range-sl for step geometry')
+  if (has('--no-step-costs')) throw new Error('Price steps always include round-trip costs')
   const stepUnit = has('--step-unit') ? flagIn(argv, '--step-unit') : undefined
-  if (stepUnit !== undefined && !(stepUnit >= 0.01 && stepUnit <= 1)) throw new Error('--step-unit must be 0.01 to 1 (percent of the market price per step)')
+  if (stepUnit !== undefined && stepUnit !== 0.1) throw new Error('--step-unit must be 0.1 (percent of the market price per step)')
   const rangeTp = rangeStepsIn(argv, '--range-tp'), rangeSl = rangeStepsIn(argv, '--range-sl'), floors = rangeFloorsIn(argv, '--range-min-pf')
   const lists = [['--types', 'strategyIndicationTypes'], ['--ranges', 'strategyEnabledRanges'], ['--exit-modes', 'strategyExitModes']]
   const numbers = [['--trail-base', 'strategyTrailBaseSteps'], ['--trail-start', 'strategyTrailStartSteps'], ['--trail-ratios', 'strategyTrailRatios'], ['--tp-steps', 'strategyTpSteps'], ['--sl-ratios', 'strategySlRatios']]
   return {
     ...(geometry && { strategyGeometry: geometry }),
     ...(stepUnit !== undefined && { stepUnitPct: stepUnit }),
-    ...(has('--no-step-costs') && { stepAddsCosts: false }),
     ...Object.fromEntries(lists.filter(([name]) => has(name)).map(([name, key]) => [key, listIn(argv, name)])),
     ...(rangeTp && { strategyRangeTpSteps: rangeTp }),
     ...(rangeSl && { strategyRangeSlSteps: rangeSl }),

@@ -28,6 +28,7 @@ import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Sta
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
+import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
 import { comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
@@ -264,10 +265,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
       <div className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
         <div className="space-y-5">
           <section className="terminal-panel space-y-7 p-5">
-            <MultiChoice title="Strategy ranges" description="Micro 2–5 · Low-Range 2–8 · Minimal 6–8 · Short 9–12 · Normal 13–18 · Long 19–24 · Wide 25–30 TP steps." values={RANGES} selected={selected("strategyEnabledRanges")} onChange={value => change("strategyEnabledRanges", value)} />
-            {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = a share of the market price, costs added (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × step, SL = TP × ratio (earlier model)" }], changeGeometry)}
+            <MultiChoice title="Strategy ranges" description="Each enabled range uses its own take-profit and stop-loss settings." values={RANGES} selected={selected("strategyEnabledRanges")} onChange={value => change("strategyEnabledRanges", value)} />
+            {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
-            <MultiChoice title="Take-profit steps" description="TP distance = estimated round-trip position cost × selected step. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
+            <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
             <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
             {draft.strategyPriceDistancesEnabled === true ? <>
               <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
@@ -310,6 +311,14 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 <p>Load a Last-N preset into the draft. Saving changes the active windows. Expanded grids use more memory.</p>
                 <div className="flex flex-wrap gap-3">
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(DEFAULT_EXEC_WINDOWS))}>Stage shortlist</button>
+                  <button type="button" className="underline" onClick={()=>{
+                    dirtyRef.current=true
+                    setDirty(true)
+                    setError(null)
+                    setDraft(squeezeDraft)
+                    setMessage("Research draft only. Minimal and Short squeeze signals, DCA-only paths, per-market gates, at least 20 End closes. Other profiles and Auto PF are off. Review before saving.")
+                  }}>Squeeze + thin DCA research draft</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",thinWindows())}>Experimental signed windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(LEGACY_MEASURED_WINDOWS))}>Previous measured windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(SPEC_EXEC_WINDOWS))}>Stable-05 grid</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",comparisonWindows())}>Expanded comparison</button>
@@ -381,6 +390,19 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
           </section>
           <section className="terminal-panel space-y-5 p-5">
             <div><h3 className="text-sm font-semibold">Coordination lanes</h3><p className="terminal-muted mt-1 text-xs">Enable each additional evaluator independently.</p></div>
+            <div className="space-y-2 text-xs">
+              <p>Thin sizing presets enable the chosen evaluator in this draft. Check stage selections before saving.</p>
+              <div className="flex flex-wrap gap-3">
+                {(["dca","block","relate"] as const).map(name=><button type="button" className="terminal-button" key={name}
+                  onClick={()=>{
+                    dirtyRef.current=true
+                    setDirty(true)
+                    setError(null)
+                    setDraft(current=>({...current,...THIN_COORDINATIONS[name]}))
+                    setMessage("Thin "+name+" settings prepared. Review the draft before saving.")
+                  }}>{name==="dca"?"DCA · 2 × 0.25 at 0.25%":name==="block"?"Block · 2 × 0.10 shared":"Relate · wins up to 1.4×"}</button>)}
+              </div>
+            </div>
             {[
               ["axisPrevEnabled", "Axis", "History and outcome coordination"],
               ["variantBlockEnabled", "Block", "Block-based volume coordination"],
@@ -439,7 +461,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
           </section>}
           <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Market universe & position sizing</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Scan up to this many available contracts: the most volatile by 24-hour range among those that trade at least the minimum value, or the exchange order. A fixed round-trip cost takes a larger share of a quiet symbol's tight targets. The model divides the configured volume factor by five before applying coordination adjustments. Live base sizing follows the latest verified USDT wallet balance; offline studies use the configured base notional. Exchange minimums can raise small entries above factor sizing; exact-ratio adds below the minimum are rejected. No per-order or aggregate notional caps are applied.</p><div className="mb-5">{enumField("symbolSelection", "Symbol selection", [{ value: "volatility", label: "Most volatile first · 24-hour range, liquid symbols" }, { value: "exchange", label: "Exchange contract order" }])}</div><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{EXECUTION_FIELDS.map(numberField)}</div><p className="terminal-muted mt-5 border-t border-[var(--terminal-border)] pt-4 text-xs">Initial sizing budget at the displayed balance: <span className="font-mono text-[var(--terminal-fg)]">{Number.isFinite(budget) ? budget.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "—"} USDT</span></p></section>
           <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Fee & slippage estimate</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Default taker 0.05% per side gives 0.10% round-trip fees; 10% fee-relative slippage gives 0.11% total modeled cost. The account’s exchange commission pair applies to the selected perpetual symbols. A failed refresh retains the last verified pair. Fee fields below apply when no verified pair is available. Slippage applies to the fee sum. Open positions retain their entry cost model.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{COST_FIELDS.map(numberField)}</div><details className="mt-5 text-xs"><summary className="cursor-pointer">Exchange fee coverage · {Object.keys(symbolFees).length} symbols</summary><p className="terminal-muted my-3">{!feeCheckedAt?"No startup commission check has been recorded.":feeReadFailures.length?`${feeReadFailures.length} symbol reads failed at the latest refresh. Cached pairs are labeled below; symbols without a known pair use configured fallbacks.`:"Latest startup commission reads completed without errors."}</p><div className="mt-3 max-h-60 overflow-auto"><table className="w-full text-left"><thead><tr><th>Symbol</th><th>Maker %</th><th>Taker %</th><th>Source</th></tr></thead><tbody>{Object.entries(symbolFees).map(([symbol,fee])=><tr key={symbol}><th className="py-1 font-normal">{symbol}</th><td>{fee.makerFeePct}</td><td>{fee.takerFeePct}</td><td>{feeReadFailures.includes(symbol)?"Last verified":feeCheckedAt?"Latest refresh":"Recorded"}</td></tr>)}</tbody></table></div></details></section>
-          <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Ratios & distance factors</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Lane budget = base notional × (volume factor ÷ 5) × lane ratio. With static steps TP, SL and trailing distances come only from the step lists above. In the cost-ratio geometry TP = cost × step × TP factor, SL = TP × selected SL ratio × SL factor and trail = SL × trail ratio. Existing positions retain their captured sizing and exit settings. Live base notional follows verified wallet balance; exchange minimums and quantity precision still apply.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{FACTOR_FIELDS.filter(field => !stepGeometry || !STEP_ONLY_HIDDEN.has(field.key)).map(numberField)}</div></section>
+          <section className="terminal-panel p-5"><h3 className="mb-2 text-sm font-semibold">Ratios & distance factors</h3><p className="terminal-muted mb-5 text-xs leading-relaxed">Lane budget = base notional × (volume factor ÷ 5) × lane ratio. With static steps TP, SL and trailing distances come only from the step lists above. In the cost-ratio geometry TP = cost × multiplier × TP factor, SL = TP × selected SL ratio × SL factor and trail = SL × trail ratio. Existing positions retain their captured sizing and exit settings. Live base notional follows verified wallet balance; exchange minimums and quantity precision still apply.</p><div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">{FACTOR_FIELDS.filter(field => !stepGeometry || !STEP_ONLY_HIDDEN.has(field.key)).map(numberField)}</div></section>
         </div>
       </div>
       </fieldset>

@@ -1,12 +1,12 @@
 /**
  * Static step geometry. One step is `stepUnitPct` percent of the entry price (default 0.1 %), so a take-profit of
  * step 3 is a 0.3 % move. Stop, trailing start and trailing base distance use the same unit. Nothing here is a
- * ratio of the take-profit. When `stepAddsCosts` is on, the modeled round-trip cost is added to every distance, so a
+ * ratio of the take-profit. The modeled round-trip cost is added to every distance, so a
  * configured step is the move beyond costs.
  *
  * Range grids (integers, in steps):
- *   Micro    TP 2-6   SL 2-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
- * Trailing (every range): base distance 2-12 step 2, start 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
+ *   Micro    TP 1-6   SL 1-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
+ * Trailing (every range): base distance 1 or 2-12 step 2, start 1 or 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
  *
  * Trailing keeps TP and SL in force ("bracket"). It arms once the peak move reaches the start distance:
  *   fixed    the stop follows every new peak at the constant base distance.
@@ -20,8 +20,8 @@
 import type { ExitMode, StrategyRange } from "./types"
 
 export const STEP_UNIT_DEFAULT_PCT = 0.1
-export const STEP_UNIT_MIN_PCT = 0.01
-export const STEP_UNIT_MAX_PCT = 1
+export const STEP_UNIT_MIN_PCT = STEP_UNIT_DEFAULT_PCT
+export const STEP_UNIT_MAX_PCT = STEP_UNIT_DEFAULT_PCT
 
 export const STEP_EXIT_MODES = ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"] as const satisfies readonly ExitMode[]
 export type StepExitMode = typeof STEP_EXIT_MODES[number]
@@ -37,7 +37,7 @@ const grid = (from: number, to: number, by = 1): number[] => {
 export const STEP_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const satisfies readonly StrategyRange[]
 /** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the others keep a coarser ladder. */
 export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
-  Micro: { tp: grid(2, 6), sl: grid(2, 12) },
+  Micro: { tp: grid(1, 6), sl: grid(1, 12) },
   Minimal: { tp: grid(5, 10), sl: grid(3, 16) },
   Short: { tp: grid(8, 14), sl: grid(4, 20) },
   Normal: { tp: grid(12, 20, 2), sl: grid(6, 30, 2) },
@@ -59,8 +59,8 @@ export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number
   "Low-Range": { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
 }
 
-export const TRAIL_BASE_DOMAIN = grid(2, 12, 2)
-export const TRAIL_START_DOMAIN = grid(2, 8, 2)
+export const TRAIL_BASE_DOMAIN = [1,...grid(2, 12, 2)]
+export const TRAIL_START_DOMAIN = [1,...grid(2, 8, 2)]
 export const TRAIL_RATIO_DOMAIN = grid(0.2, 0.6, 0.1)
 export const TRAIL_RATIO_DEFAULT = 0.5
 export const TRAIL_BASE_DEFAULT = [4]
@@ -130,12 +130,11 @@ export function checkRangeSteps(raw: unknown, name: string, key: "tp" | "sl"): R
 
 /** Reads and validates the step settings. Never reads the legacy cost-ratio keys. */
 export function checkStepSettings(settings: Record<string, unknown>): StepSettings {
-  const unitPct = Number(settings.stepUnitPct ?? STEP_UNIT_DEFAULT_PCT)
-  if (!Number.isFinite(unitPct) || unitPct < STEP_UNIT_MIN_PCT || unitPct > STEP_UNIT_MAX_PCT) throw new Error(`stepUnitPct must be ${STEP_UNIT_MIN_PCT}-${STEP_UNIT_MAX_PCT} (% of price per step)`)
+  const unitPct = STEP_UNIT_DEFAULT_PCT
   if (settings.stepAddsCosts !== undefined && typeof settings.stepAddsCosts !== "boolean") throw new Error("stepAddsCosts must be boolean")
   const ratios = pick(settings.strategyTrailRatios, "strategyTrailRatios", TRAIL_RATIO_DOMAIN, [TRAIL_RATIO_DEFAULT])
   return {
-    unitPct, addsCosts: settings.stepAddsCosts !== false,
+    unitPct, addsCosts: true,
     tp: checkRangeSteps(settings.strategyRangeTpSteps, "strategyRangeTpSteps", "tp"),
     sl: checkRangeSteps(settings.strategyRangeSlSteps, "strategyRangeSlSteps", "sl"),
     trailBase: pick(settings.strategyTrailBaseSteps, "strategyTrailBaseSteps", TRAIL_BASE_DOMAIN, TRAIL_BASE_DEFAULT),
@@ -162,15 +161,15 @@ export function trailCanAct(tpStep: number, slStep: number, baseStep: number, un
  */
 export function stepGeometries(range: StrategyRange, steps: StepSettings, modes: readonly StepExitMode[], costPct = 0): StepGeometry[] {
   const out: StepGeometry[] = []
-  const extra = steps.addsCosts ? costPct : 0
-  const distance = (step: number) => step * steps.unitPct + extra
+  const extra = costPct
+  const distance = (step: number) => step * STEP_UNIT_DEFAULT_PCT + extra
   for (const tpStep of steps.tp[range]) for (const slStep of steps.sl[range]) {
     if (!slWithinCap(distance(tpStep), distance(slStep), steps.maxSlTpRatio)) continue
     if (modes.includes("fixed")) out.push({ range, tpStep, slStep, exitMode: "fixed" })
     for (const startStep of steps.trailStart) {
       if (!(startStep < tpStep)) continue
       for (const baseStep of steps.trailBase) {
-        if (!trailCanAct(tpStep, slStep, baseStep, steps.unitPct, extra)) continue
+        if (!trailCanAct(tpStep, slStep, baseStep, STEP_UNIT_DEFAULT_PCT, extra)) continue
         if (modes.includes("bracket-trail-fixed")) out.push({ range, tpStep, slStep, exitMode: "bracket-trail-fixed", trail: { startStep, baseStep } })
         if (modes.includes("bracket-trail-dynamic")) for (const ratio of steps.trailRatios) {
           out.push({ range, tpStep, slStep, exitMode: "bracket-trail-dynamic", trail: { startStep, baseStep, ratio } })
@@ -190,8 +189,8 @@ export function checkStepExitModes(raw: unknown): StepExitMode[] {
 
 /** Distances in percent of the entry price for one geometry. `costPct` is the modeled round-trip cost in percent. */
 export function stepDistances(geometry: StepGeometry, steps: Pick<StepSettings, "unitPct" | "addsCosts">, costPct: number) {
-  const extra = steps.addsCosts ? costPct : 0
-  const pct = (step: number) => Math.round((step * steps.unitPct + extra) * 1e9) / 1e9
+  const extra = costPct
+  const pct = (step: number) => Math.round((step * STEP_UNIT_DEFAULT_PCT + extra) * 1e9) / 1e9
   return {
     takeProfitPct: pct(geometry.tpStep), stopLossPct: pct(geometry.slStep),
     ...(geometry.trail ? { trailStartPct: pct(geometry.trail.startStep), trailBasePct: pct(geometry.trail.baseStep), ...(geometry.trail.ratio !== undefined ? { trailRatio: geometry.trail.ratio } : {}) } : {}),
@@ -233,9 +232,9 @@ export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntr
  */
 export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, unknown>> = {
   micro: {
-    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [2, 3, 4, 5, 6] },
-    strategyRangeSlSteps: { ...STEP_DEFAULT_SL_SETTING, Micro: [2, 3, 4, 6, 8, 12], Minimal: [3, 4, 6, 8], "Low-Range": [2, 3, 4, 6, 8, 12] },
-    strategyTrailBaseSteps: [2, 4, 6], strategyTrailStartSteps: [2, 4], strategyTrailRatios: [0.5],
+    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [1, 2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [2, 3, 4, 5, 6] },
+    strategyRangeSlSteps: { ...STEP_DEFAULT_SL_SETTING, Micro: [1, 2, 3, 4, 6, 8, 12], Minimal: [3, 4, 6, 8], "Low-Range": [2, 3, 4, 6, 8, 12] },
+    strategyTrailBaseSteps: [1, 2, 4, 6], strategyTrailStartSteps: [1, 2, 4], strategyTrailRatios: [0.5],
   },
   balanced: {
     strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),

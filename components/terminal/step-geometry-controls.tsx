@@ -1,21 +1,17 @@
 "use client"
 import { MultiChoice } from "./multi-choice"
 import { resolveTradingCostPct } from "@/core/metrics"
-import { MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_RANGES, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, slWithinCap } from "@/core/step-geometry"
+import { MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_RANGES, STEP_UNIT_DEFAULT_PCT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, slWithinCap } from "@/core/step-geometry"
 
 type Change = (key: string, value: unknown) => void
 
 /**
- * Static step geometry editor. One step is a configurable share of the market price (default 0.1 %), the modeled
+ * Static step geometry editor. One step is 0.1 % of the market price, the modeled
  * round-trip cost is added on top of every distance, and each range owns its own take-profit and stop-loss steps.
  */
 export function StepGeometryControls({ draft, change }: { draft: Record<string, unknown>; change: Change }) {
-  const unit = Number(draft.stepUnitPct)
-  const unitValid = Number.isFinite(unit) && unit >= STEP_UNIT_MIN_PCT && unit <= STEP_UNIT_MAX_PCT
-  const addsCosts = draft.stepAddsCosts !== false
   const cost = resolveTradingCostPct({ makerFeePct: Number(draft.makerFeePct), takerFeePct: Number(draft.takerFeePct), slippagePctOfFees: Number(draft.slippagePctOfFees) })
-  const extra = addsCosts ? cost : 0
-  const pctOf = (steps: number | string) => Number(steps) * (unitValid ? unit : 0) + extra
+  const pctOf = (steps: number | string) => Number(steps) * STEP_UNIT_DEFAULT_PCT + cost
   const distance = (steps: number | string) => `${pctOf(steps).toFixed(2)}%`
   const cap = Number(draft.strategyMaxSlTpRatio)
   const capValid = Number.isFinite(cap) && cap >= MAX_SL_TP_RATIO.min && cap <= MAX_SL_TP_RATIO.max
@@ -34,22 +30,10 @@ export function StepGeometryControls({ draft, change }: { draft: Record<string, 
       <fieldset className="space-y-3">
         <legend className="text-sm font-semibold">Step size</legend>
         <p className="terminal-muted text-xs leading-relaxed">
-          Step 1 = {unitValid ? unit.toFixed(2) : "?"} % of the market price. Every take-profit, stop-loss, trailing start and trailing distance below is a whole number of steps.
-          {addsCosts ? ` The modeled round-trip cost (${cost.toFixed(3)} %) is added on top, so a TP of step 2 is ${distance(2)}.` : " Costs are not added, so a step is the whole distance."}
+          Each step adds 0.1% of entry price. TP, SL, trailing start and trailing gap each include
+          the modeled round-trip cost once ({cost.toFixed(3)}%). Step 1 for both TP and SL is {distance(1)}.
+          Trading costs also apply when computing realized P&amp;L.
         </p>
-        <div className="flex flex-wrap items-center gap-4">
-          <input type="range" aria-label="Step 1 = % of market price (slider)" className="h-2 min-w-[220px] flex-1 accent-cyan-400"
-            min={STEP_UNIT_MIN_PCT} max={STEP_UNIT_MAX_PCT} step={0.01} value={unitValid ? unit : 0.1} onChange={event => change("stepUnitPct", Number(event.target.value))} />
-          <label className="flex items-center gap-2 text-xs">
-            <span className="terminal-muted">Step 1 = % of market price</span>
-            <input aria-label="Step 1 = % of market price" className="terminal-input w-24" type="number" min={STEP_UNIT_MIN_PCT} max={STEP_UNIT_MAX_PCT} step={0.01}
-              value={String(draft.stepUnitPct ?? "")} onChange={event => change("stepUnitPct", event.target.value)} />
-          </label>
-        </div>
-        <label className="flex items-center gap-3 text-xs">
-          <input type="checkbox" checked={addsCosts} onChange={event => change("stepAddsCosts", event.target.checked)} />
-          Add the round-trip cost (fees and slippage) to every TP, SL and trailing distance
-        </label>
       </fieldset>
       <fieldset className="space-y-3">
         <legend className="text-sm font-semibold">Stop-loss limit</legend>

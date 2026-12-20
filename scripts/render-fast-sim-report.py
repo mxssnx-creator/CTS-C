@@ -116,13 +116,13 @@ def main():
         if stage_rows:
             parts.append(detail_table("All available outcomes, including prehistory and post-stage children", ["stage", "closes", "lifetime PF", "pooled validated PF", "minimum set floor", "maximum set floor", "minimum set PF", "maximum set PF", "all validated sets pass", "net PnL", "post closes", "post PF", "executed closes", "executed PF"], stage_rows))
         last_n_rows = [[row.get("stage"), row.get("long"), row.get("short"), row.get("minimal"), row.get("shortPolarity"), row.get("minimalPolarity"),
-                        row.get("shortMinWins"), row.get("lanes"), row.get("closed"), row.get("profitFactor"), row.get("gateProfitFactor"),
+                        row.get("shortMinWins"), row.get("pause",0), row.get("lanes"), row.get("closed"), row.get("profitFactor"), row.get("gateProfitFactor"),
                         row.get("validSets"), row.get("minSetPF"), row.get("maxSetPF"), row.get("minPF"), row.get("maxPF"), row.get("meetsMinPF"),
                         row.get("configGateProfitFactor"), row.get("configMinSetPF"), row.get("configMaxSetPF"), row.get("configMinPF"), row.get("configMaxPF"), row.get("configMeetsMinPF"), row.get("netPnl"),
-                        row.get("qualifiedLanes"), row.get("postClosed"), row.get("postProfitFactor")]
+                        row.get("qualifiedLanes"), row.get("postClosed"), row.get("postProfitFactor"), row.get("postCashClosed"), row.get("postCashPF")]
                        for row in window.get("lastNConfigs", [])]
         if last_n_rows:
-            parts.append(detail_table("Every configured Last-N lane policy", ["stage", "Long", "Short", "Last", "Short outcome", "Last outcome", "Short min wins", "lanes", "closes", "all PF", "pooled gate PF", "valid sets", "min set PF", "max set PF", "min floor", "max floor", "all sets pass", "config PF", "config min set PF", "config max set PF", "config min floor", "config max floor", "config sets pass", "net PnL", "qualified lanes", "post closes", "post PF"], last_n_rows))
+            parts.append(detail_table("Every configured Last-N lane policy", ["stage", "Long", "Short", "Last", "Short outcome", "Last outcome", "Short min wins", "Pause", "lanes", "closes", "all PF", "pooled gate PF", "valid sets", "min set PF", "max set PF", "min floor", "max floor", "all sets pass", "config PF", "config min set PF", "config max set PF", "config min floor", "config max floor", "config sets pass", "net PnL", "qualified lanes", "post closes", "post PF", "cash closes", "cash PF"], last_n_rows))
     # Stage summary
     rows = [row_cells([st], T["stage"][st]) for st in STAGES if st in T["stage"]]
     parts.append(table("Stages", ["stage"], rows))

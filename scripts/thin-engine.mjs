@@ -1,0 +1,60 @@
+// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate thin|default|squeeze [10,14,20,40] [signed-window-book.json]
+import {readFileSync} from 'node:fs'
+import {TradingEngine,DEFAULT_ENGINE_SETTINGS as defaults} from '../core/engine.ts'
+import {checkExecWindows,signedWindow,DEFAULT_EXEC_WINDOWS} from '../core/last-n-grid.ts'
+import {THIN_COORDINATIONS,thinWindows,SQUEEZE_RESEARCH} from '../core/thin-settings.ts'
+const [file,coord,plan,periods='10']=process.argv.slice(2)
+const lookbacks=periods.split(',').map(Number)
+const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
+if(!['thin','default','squeeze'].includes(plan)||!['normal','dca','block','relate'].includes(coord)||bars.length!==43200||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
+const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
+const coordinations={
+ axis:{...defaults.coordinations.axis,enabled:false},
+ dca:{enabled:coord==='dca',steps:d.dcaSteps,distancePct:d.dcaDistancePct,multiplier:d.dcaMultiplier},
+ block:{enabled:coord==='block',steps:b.blockSteps,ratio:b.blockVolumeRatio,mode:b.blockMode,behavior:b.blockBehavior},
+ relate:{...defaults.coordinations.relate,enabled:coord==='relate',ratio:r.relateRatio,steps:r.relateSteps,stepMode:r.relateStepMode,maxMultiplier:r.relateMaxMultiplier,
+ auto:{enabled:true,lastN:r.relateAutoLastN,minSamples:r.relateAutoMinSamples,minPF:r.relateAutoMinPF,confidence:r.relateAutoConfidence,inherit:r.relateAutoInherit}}}
+const stages=['base','main','real','exec','live']
+const overrides=process.argv[6]?JSON.parse(readFileSync(process.argv[6])):undefined
+const windowBook=overrides?checkExecWindows(Object.fromEntries(stages.slice(0,4).map(s=>[s,{selected:overrides[s].map(w=>signedWindow(...w))}]))):undefined
+const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:20,
+ catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:false,
+ strategyExecWindows:plan==='thin'?thinWindows():DEFAULT_EXEC_WINDOWS,
+ strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
+ strategyIndicationTypes:['Active_Trend','Active_VWAP_Reclaim','Active_CMF_Reversal','Active_Keltner_Impulse'],
+ strategyEnabledRanges:['Micro','Minimal','Short'],
+ strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
+const rows={},events=[]
+let proofs=0
+engine.observeStageCloses(t=>{
+ const start=(t.openedAt-bars[0].timestamp)/60000,end=(t.closedAt-bars[0].timestamp)/60000
+ if(t.coordination!==coord||Math.abs(t.cost-.0011*t.notional)>1e-8||Math.abs(t.netPnl-t.grossPnl+t.cost)>1e-8)throw Error('Incorrect settlement')
+ const stageIndex=stages.indexOf(t.stage)
+ if(stageIndex&&(!t.parentPositionId||t.admission?.length!==stageIndex))throw Error('Orphan')
+ for(const [i,p] of (t.admission??[]).entries()){
+  const [,market,id,side,c,stage]=JSON.parse(p.laneId)
+  if(market!==symbol||side!==t.direction||c!==coord||stage!==stages[i]||p.checkedAt!==t.openedAt||!p.qualified||p.count!==p.required||!(p.profitFactor>=p.minPF)||(i===3?id!==t.configId:!t.configId.startsWith(id+'.'+c+'.')))throw Error('Lineage')
+  proofs++
+ }
+ if(start<7200||start<28800&&end>=28800)return
+ const key=[Number(start>=28800),t.stage,t.configId].join('|')
+ const a=rows[key]??={n:0,post:0,g:0,l:0,cg:0,cl:0,adds:0,raised:0,funded:0,fg:0,fl:0,fee:0}
+ a.n++;a.adds+=t.fills.length-1;a.raised+=Number(t.fills[0].price*t.fills[0].quantity>.20000001)
+ if(t.progressionProof){
+  a.post++;a.g+=Math.max(0,t.netReturnPct);a.l+=Math.max(0,-t.netReturnPct)
+  a.cg+=Math.max(0,t.netPnl);a.cl+=Math.max(0,-t.netPnl)
+ }
+ if(t.executed){
+  if(!t.executionProof?.continuation?.qualified||!t.executionProof.endGate?.qualified)throw Error('Missing execution gate')
+  a.funded++;a.fg+=Math.max(0,t.netPnl);a.fl+=Math.max(0,-t.netPnl);a.fee+=t.cost
+  if(t.stage==='exec')events.push([end,t.netPnl])
+ }
+})
+engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
+const snapshot=engine.snapshot({laneLimit:0,positionLimit:0,includeLastNPolicies:true,sharedReadOnly:true})
+if(snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
+for(const [k,v] of Object.entries(rows))if(k.includes('|exec|')){
+ const live=rows[k.replace('|exec|','|live|')]
+ for(const f of ['funded','fg','fl','fee'])if(Math.abs(v[f]-(live?.[f]??0))>1e-8)throw Error('Live divergence')
+}
+console.log(JSON.stringify({symbol,coord,plan,lookbacks,proofs,rows,events,policies:snapshot.lastNPolicies}))

@@ -1,7 +1,50 @@
+import { FLOW_INDICATIONS } from "./indications"
 import type {Candle,Direction,SignalState} from './types'
+
+const flowTypes = new Set<string>(FLOW_INDICATIONS)
+
+/** Completed prior bars define the reference. The current close only triggers the decision. */
+function flowSignal(bars:Candle[], bar:Candle, type:string, fast:number, atr:number, trend:number):Direction|undefined {
+  const prior=bars[bars.length-1]
+  if(!(atr>0))return
+  const side=(up:boolean,down:boolean)=>up?"long":down?"short":undefined
+  if(type==="Keltner_Reclaim"){
+    return side(prior.close<fast-atr && bar.close>=fast-atr,prior.close>fast+atr && bar.close<=fast+atr)
+  }
+  if(type==="Keltner_Impulse"){
+    return side(trend>0 && bar.close>fast+1.5*atr,trend<0 && bar.close<fast-1.5*atr)
+  }
+  let volume=0,weighted=0,flow=0,mean=0,m2=0,n=0
+  for(const b of bars){
+    const spread=b.high-b.low
+    volume+=b.volume
+    weighted+=b.volume*((b.high+b.low+b.close)/3)
+    if(spread>0)flow+=b.volume*(2*b.close-b.high-b.low)/spread
+    const delta=b.close-mean
+    mean+=delta/++n
+    m2+=delta*(b.close-mean)
+  }
+  if(type==="Squeeze_Release"){
+    const width=2*Math.sqrt(Math.max(0,m2/n))
+    if(Math.abs(mean-fast)+width>1.5*atr)return
+    return side(bar.close>fast+1.5*atr,bar.close<fast-1.5*atr)
+  }
+  if(!(volume>0))return
+  const vwap=weighted/volume,cmf=flow/volume
+  switch(type){
+    case "VWAP_Reclaim": return side(prior.close<=vwap&&bar.close>vwap,prior.close>=vwap&&bar.close<vwap)
+    case "VWAP_Fade": return side(prior.close<vwap-atr&&bar.close>prior.close,prior.close>vwap+atr&&bar.close<prior.close)
+    case "CMF_Trend": return side(trend>0&&cmf>.1&&bar.close>vwap,trend<0&&cmf<-.1&&bar.close<vwap)
+    case "CMF_Reversal": return side(cmf<-.15&&bar.close>prior.high,cmf>.15&&bar.close<prior.low)
+    case "Volume_Exhaustion":
+      if(bar.volume>2*volume/n)return side(bar.low<vwap-2*atr&&bar.close>bar.open,bar.high>vwap+2*atr&&bar.close<bar.open)
+  }
+}
 
 /** Causal OHLCV calculations. Channels and confirmation baselines exclude the current bar. */
 export function technicalSignal(state:SignalState,bar:Candle,type:string,period:number):Direction|undefined{
+  const active=type.startsWith("Active_")
+  if(active)type=type.slice(7)
   const s=state.technical??={count:0,bars:[],fast:bar.close,slow:bar.close,trSum:0,plusSum:0,minusSum:0,dxSum:0,dxCount:0}
   const prior=s.bars.at(-1),fast=s.fast,slow=s.slow,atr=s.atr
   const channelReady=s.bars.length>=period
@@ -21,13 +64,15 @@ export function technicalSignal(state:SignalState,bar:Candle,type:string,period:
   }
   s.fast+=2/(period+1)*(bar.close-s.fast);s.slow+=2/(2*period+1)*(bar.close-s.slow)
   let signal:Direction|undefined
-  if(channelReady&&prior){
+  // Volatility condition uses only the prior completed ATR and reference close.
+  if(channelReady&&prior&&(!active||atr!==undefined&&atr>=.0035*prior.close&&atr<=.025*prior.close)){
     let upper=-Infinity,lower=Infinity,volume=0
     if(type.startsWith('Break')&&type!=='Break_ATR')for(let i=channelStart;i<s.bars.length;i++){
       const previous=s.bars[i]
       upper=Math.max(upper,previous.high);lower=Math.min(lower,previous.low);volume+=previous.volume
     }
     const long=s.fast>s.slow&&s.slow>slow&&bar.close>s.fast,short=s.fast<s.slow&&s.slow<slow&&bar.close<s.fast
+    if(flowTypes.has(type)&&atr!==undefined)signal=flowSignal(s.bars,bar,type,fast,atr,fast-slow)
     if(type==='Trend'){if(long)signal='long';else if(short)signal='short'}
     if(type==='Trend_ADX'&&s.adx!==undefined&&s.adx>=20){if(long&&s.plus!>s.minus!)signal='long';else if(short&&s.minus!>s.plus!)signal='short'}
     if(type==='Trend_Efficiency'){

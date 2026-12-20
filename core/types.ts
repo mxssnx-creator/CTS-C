@@ -224,6 +224,7 @@ export interface LastNPolicyMetrics {
   configGateSamples: number; configGateProfit: number; configGateLoss: number; configGateUnknownLanes: number
   configMinPF: number | null; configMaxPF: number | null; configMinSetPF: number | null; configMaxSetPF: number | null; configMeetsMinPF: boolean | null
   postClosed: number; postProfit: number; postLoss: number; postNetPnl: number
+  postCashClosed: number; postCashProfit: number; postCashLoss: number
 }
 export interface EngineSnapshot {
   settings: EngineSettings; catalogCount: number; symbolCount: number; processedCandles: number; updatedAt: number

@@ -1,5 +1,7 @@
 export const CORE_INDICATIONS = ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"] as const
-export const TECHNICAL_INDICATIONS = ["Trend","Trend_ADX","Trend_Efficiency","Trend_Fade","Break","Break_ATR","Break_Volume","Break_Retest","Break_Reversal","Break_Continuation"] as const
+export const FLOW_INDICATIONS = ["VWAP_Reclaim","VWAP_Fade","CMF_Trend","CMF_Reversal","Keltner_Reclaim","Keltner_Impulse","Squeeze_Release","Volume_Exhaustion"] as const
+export const ACTIVE_INDICATIONS = [...FLOW_INDICATIONS,"Trend","Break","Break_Volume","Trend_Efficiency"].map(name=>"Active_"+name)
+export const TECHNICAL_INDICATIONS = [...FLOW_INDICATIONS,...ACTIVE_INDICATIONS,"Trend","Trend_ADX","Trend_Efficiency","Trend_Fade","Break","Break_ATR","Break_Volume","Break_Retest","Break_Reversal","Break_Continuation"] as const
 export const LEGACY_INDICATIONS = [...CORE_INDICATIONS,"MA_Inverse","Trend_Pullback","RSI_Momentum","Bollinger_Breakout",...TECHNICAL_INDICATIONS,"Tactic","Inverse"] as const
 export const INDICATIONS = [...LEGACY_INDICATIONS,"Signals","Low-Range","Trend-Reversal"] as const
 

@@ -109,7 +109,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     ...structuredClone(d), ...input, symbols: (input.symbols ?? d.symbols).map(normalizeSymbol),
     volumeRatios:{...d.volumeRatios!,...input.volumeRatios},
     symbolFees:structuredClone(input.symbolFees??{}),
-    catalog: input.catalog === undefined ? structuredClone(d.catalog) : structuredClone(input.catalog), stageLastN: { ...d.stageLastN, ...input.stageLastN }, stageMinPF: { ...d.stageMinPF, ...input.stageMinPF },
+    catalog: { ...structuredClone(input.catalog ?? d.catalog), stepUnitPct: .1, stepAddsCosts: true }, stageLastN: { ...d.stageLastN, ...input.stageLastN }, stageMinPF: { ...d.stageMinPF, ...input.stageMinPF },
     coordinations: { axis: { ...d.coordinations.axis, ...input.coordinations?.axis }, block: { ...d.coordinations.block, ...input.coordinations?.block }, dca: { ...d.coordinations.dca, ...input.coordinations?.dca }, relate: { ...DEFAULT_RELATE, ...input.coordinations?.relate } },
   }
   if (settings.catalog.stageMinPfGrowthFactor === undefined) {
@@ -213,6 +213,13 @@ type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:
 type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
 // 999 is an internal no-loss compatibility value, never a measured range endpoint.
 const finiteRatio = (value:number|null) => value!==null&&Number.isFinite(value)?value:null
+// A compatibility numeric PF on an empty, flat or unknown history is not gate evidence.
+function passedRatio(proof: {pfState?: GateProof["pfState"];profitFactor:number|null}): boolean {
+  const ratio = proof.profitFactor
+  return typeof ratio === "number" && Number.isFinite(ratio) &&
+    (proof.pfState === "finite" || (proof.pfState === "no-losses" && ratio === 999))
+}
+
 const forwardTotals = () => ({open:0,closed:0,profit:0,loss:0,netPnl:0,cashClosed:0,cashProfit:0,cashLoss:0})
 function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, settled: LaneState["postStage"]) {
   totals.open += Number(open)
@@ -914,7 +921,7 @@ export class TradingEngine {
     if (!validAutoPfEvidence(config.autoPfPolicy,proof.autoPf)) return false
     const floor = Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,proof.autoPf))
     const cap = config.maxWindowDrawdownPct
-    if (proof.stage!==source||!proof.qualified||(proof.windowScope??"context")!==scope||
+    if (proof.stage!==source||!proof.qualified||!passedRatio(proof)||(proof.windowScope??"context")!==scope||
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
         proof.count!==proof.required||proof.required!==(blocks?blockRequired(blocks):required)||
@@ -922,7 +929,7 @@ export class TradingEngine {
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
     if (scope==="both") {
-      if(!wide?.qualified||wide.count!==proof.required||typeof wide.profitFactor!=="number"||!Number.isFinite(wide.profitFactor))return false
+      if(!wide?.qualified||wide.pfState!==undefined&&!passedRatio(wide)||wide.count!==proof.required||typeof wide.profitFactor!=="number"||!Number.isFinite(wide.profitFactor))return false
       if(!validAutoPfEvidence(config.autoPfPolicy,wide.autoPf))return false
       const wideFloor=Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,wide.autoPf))
       if(wide.minPF!==undefined&&wide.minPF!==wideFloor||wide.profitFactor<wideFloor)return false
@@ -937,7 +944,7 @@ export class TradingEngine {
         endProof.count!==endCount || endProof.required!==endCount ||
         (endProof.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(endCount)) ||
         typeof endProof.profitFactor!=="number" || !Number.isFinite(endProof.profitFactor) ||
-        endProof.pfState!=="finite" && endProof.pfState!=="no-losses") return false
+        !passedRatio(endProof)) return false
     const endScope=endProof.windowScope??"context"
     if(endProof.windowScope!==undefined&&endScope!==scope)return false
     if (endProof.autoPf!==undefined && !validAutoPfEvidence(config.autoPfPolicy,endProof.autoPf)) return false
@@ -950,7 +957,7 @@ export class TradingEngine {
     const endCap=config.maxWindowDrawdownPct
     const endWide=endProof.configWindow
     if(endScope==="both"){
-      if(!endWide?.qualified||endWide.count!==endCount||typeof endWide.profitFactor!=="number"||!Number.isFinite(endWide.profitFactor))return false
+      if(!endWide?.qualified||endWide.pfState!==undefined&&!passedRatio(endWide)||endWide.count!==endCount||typeof endWide.profitFactor!=="number"||!Number.isFinite(endWide.profitFactor))return false
       if(endWide.autoPf!==undefined&&!validAutoPfEvidence(config.autoPfPolicy,endWide.autoPf))return false
       const wideFloor=Math.max(configuredEndFloor,autoPfMinimum(config.autoPfPolicy,endWide.autoPf))
       if(endWide.minPF!==undefined&&endWide.minPF!==wideFloor||endWide.profitFactor<wideFloor)return false
@@ -964,10 +971,18 @@ export class TradingEngine {
       if(continuation.checkedAt!==proof.checkedAt||continuation.count<0||continuation.count>endCount||continuation.required!==endCount||
           (continuation.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(endCount))||continuation.minPF!==continuationFloor||
           continuation.windowScope!==scope||!(continuation.profitFactor===null||typeof continuation.profitFactor==="number"&&Number.isFinite(continuation.profitFactor))||
-          !["finite","no-losses","unknown","empty"].includes(continuation.pfState)||
+          !["finite","no-losses","unknown","empty","flat"].includes(continuation.pfState)||
           !validAutoPfEvidence(config.autoPfPolicy,continuation.autoPf))return false
-      if(continuation.qualified&&(continuation.count!==endCount||continuation.profitFactor===null||continuation.profitFactor<continuationFloor))return false
-      if(scope==="both"&&(!continuation.configWindow||continuation.configWindow.count<0||continuation.configWindow.count>endCount))return false
+      if(continuation.qualified&&(!passedRatio(continuation)||continuation.count!==endCount||continuation.profitFactor===null||continuation.profitFactor<continuationFloor))return false
+      if(scope==="both"){
+        const pooled=continuation.configWindow
+        if(!pooled||!Number.isInteger(pooled.count)||pooled.count<0||pooled.count>endCount)return false
+        if(continuation.qualified){
+          if(!pooled.qualified||pooled.count!==endCount||!passedRatio(pooled)||!validAutoPfEvidence(config.autoPfPolicy,pooled.autoPf))return false
+          const floor=Math.max(configuredEndFloor,autoPfMinimum(config.autoPfPolicy,pooled.autoPf))
+          if(pooled.minPF!==floor||pooled.profitFactor===null||pooled.profitFactor<floor)return false
+        }
+      }
     }
     return floorMatches && endProof.profitFactor>=endProof.minPF &&
       (endProof.maxDrawdownPct??0)===(endCap??0) &&
@@ -1848,7 +1863,7 @@ export class TradingEngine {
         if(policy){
           const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0,policy.pause??0,...(options.lastNByCoordination?[lane.coordination]:[])])
           let row=lastNPolicies.get(policyKey)
-          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),...(policy.pause?{pause:policy.pause}:{}),...(options.lastNByCoordination?{coordination:lane.coordination}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};lastNPolicies.set(policyKey,row)}
+          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),...(policy.pause?{pause:policy.pause}:{}),...(options.lastNByCoordination?{coordination:lane.coordination}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0};lastNPolicies.set(policyKey,row)}
           row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
           row.qualifiedLanes+=Number(metrics.qualified)
           if(validated){
@@ -1884,7 +1899,11 @@ export class TradingEngine {
             }
           }
           const forward=lane.postStage
-          if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl}
+          if(forward){row.postClosed+=forward.closed;row.postProfit+=forward.profit;row.postLoss+=forward.loss;row.postNetPnl+=forward.netPnl
+              row.postCashClosed+=forward.cashClosed??0
+              row.postCashProfit+=forward.cashProfit??0
+              row.postCashLoss+=forward.cashLoss??0
+            }
         }
       }
       if(current){
