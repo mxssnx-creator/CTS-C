@@ -26,18 +26,6 @@ export type SelectedWindow = { long: number; short: number; last: number; shortP
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
-/**
- * Windows of a new connection: a compact grid with a NEGATIVE last close at every stage. On the tight ranges a lane whose latest close
- * was a loss was the better entry in one walk-forward over 21 days of mainnet candles (8 symbols, 6 windows of 72 h prehistory and 72 h
- * trading): Real stage PF 0.69 after a negative last close against 0.51 after a positive one, Exec 0.69 against 0.30 (`docs/step-geometry.md`).
- * A saved configuration that names no outcome keeps the meaning it was written with (positive, `execLastOutcomes`), so lane ids and
- * restored checkpoints do not change under it.
- *
- * Historical compact-grid benchmarks below describe the earlier 12-Base-window configuration. This default is intentionally broader to
- * include every requested Long 10–60 and signed Short 4/8/12 policy. Base observation lanes remain shared; admitted child lanes are
- * materialized lazily and use their own retained evidence. The engine's memory telemetry must be checked on the current grid before a
- * large multi-symbol replay; historical compact-grid throughput is not a forecast for this configuration.
- */
 /** Base keeps positive Short 6/9/12 and adds independent negative Short 4/8/12 Sets. */
 const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
 const specLast = { last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
@@ -185,9 +173,9 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const minimalPolarity = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
         const legalLong = stage === "base" ? (EXEC_LONG_COUNTS as readonly number[]).includes(long) : long === 0
-        if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
+        if (!legalLong || long + short + last === 0 || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(minimalPolarity) || (short === 0 && shortPolarity !== "positive") ||
-            (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1 || minimalPolarity !== "positive"))) {
+            (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1))) {
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
         }
         const key = `${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
@@ -205,7 +193,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       : fields.short
     const defaults = DEFAULT_EXEC_WINDOWS[stage]
     const short = rawShort === undefined ? defaults.short : choices(rawShort, stageShortCounts(stage))
-    const last = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
+    const last: readonly number[] = fields.last === undefined ? NONZERO_EXEC_LAST_COUNTS : choices(fields.last, EXEC_LAST_COUNTS)
     let shortOutcomesByCount: ShortLast["shortOutcomesByCount"]
     if (fields.shortOutcomesByCount !== undefined) {
       const byCount = record(fields.shortOutcomesByCount)
@@ -240,7 +228,9 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
     if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_COUNTS) }
     else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
     const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
-    if (baseLong + short.at(-1)! + Math.max(...last) > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)
+    const required = selected ? selected.reduce((n, item) => Math.max(n, item.long + item.short + item.last), 0)
+      : baseLong + short.at(-1)! + Math.max(...last)
+    if (required > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)
   }
   return result
 }
@@ -304,4 +294,15 @@ export function lastNVariants(grid: LastNGrid): (ConfigLastN | undefined)[] {
   const sizes = (stage: LegacyEvaluationStage) => grid[stage]?.length ? grid[stage]! : [undefined]
   return sizes("base").flatMap(base => sizes("main").flatMap(main => sizes("real").map(real =>
     base === undefined && main === undefined && real === undefined ? undefined : { base, main, real })))
+}
+
+/** Comparison only. Preserve the measured lanes and add the December 8 Base and Short-only path. */
+export function comparisonWindows(): ExecWindows {
+  const child = { selected: [...BEST_CHILD_WINDOWS,
+    {long:0,short:4,last:0}, {long:0,short:5,last:1,minimalPolarity:"negative"}] }
+  return checkExecWindows({
+    base: {selected:[...BEST_PROCESS_WINDOWS, ...MEASURED_BASE_WINDOWS,
+      {long:10,short:8,last:1,minimalPolarity:"negative"}]},
+    main:child, real:child, exec:child,
+  })
 }

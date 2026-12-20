@@ -722,3 +722,21 @@ test("each stage's own PF can independently stop the next stage entry", () => {
     assert.deepEqual(openedStages(TradingEngine.fromOwnedCheckpoint(partial)),stages.slice(0,depth+1),stage)
   }
 })
+
+test("selected windows validate their own widths and restore only the original signed policy",()=>{
+  const base={selected:[{long:60,short:0,last:0},{long:10,short:12,last:1,pause:2}]}
+  const child={selected:[{long:0,short:10,last:1,pause:2,minimalPolarity:"negative"}]}
+  const windows=checkExecWindows({base,main:child,real:child,exec:child},60)
+  assert.throws(()=>checkExecWindows({base,main:child,real:child,exec:child},59))
+  assert.throws(()=>checkExecWindows({main:{selected:[{long:0,short:0,last:0}]}}))
+  const plan=new ParentBranches({strategyExecWindows:windows},true)
+  const geometry=generateStrategyCatalog("test",settings.catalog)[0]
+  const root=plan.variants(geometry,undefined,"base")[0]
+  const main=plan.variants(root,"normal","main")[0]
+  const real=plan.variants(main,"normal","real")[0]
+  const exec=plan.variants(real,"normal","exec")[0]
+  assert.equal(plan.restore(exec,geometry,()=>true),exec)
+  const changed=structuredClone(exec)
+  delete changed.branch!.windows!.exec!.shortMinWins
+  assert.equal(plan.restore(changed,geometry,()=>true),undefined)
+})

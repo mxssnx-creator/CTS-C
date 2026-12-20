@@ -46,9 +46,9 @@ function basePauseWindows(pairLimit) {
   for (const window of MEASURED_BASE_WINDOWS) addWindow(rows, seen, { ...window })
   const pairs = uniquePairs(MEASURED_BASE_WINDOWS).slice(0, pairLimit ?? Infinity)
   for (const pair of pairs) {
-    for (const last of LASTS) {
-      addWindow(rows, seen, { long: pair.long, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity: 'positive' })
-      for (const pause of PAUSES) addWindow(rows, seen, { long: pair.long, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity: 'positive', pause })
+    for (const last of LASTS) for (const minimalPolarity of ["positive", "negative"]) {
+      addWindow(rows, seen, { long: pair.long, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity })
+      for (const pause of PAUSES) addWindow(rows, seen, { long: pair.long, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity, pause })
     }
   }
   return rows
@@ -66,9 +66,9 @@ function childSweepWindows() {
   const seen = new Set()
   for (const short of [5, 10, 20]) addWindow(rows, seen, { long: 0, short, last: 1, shortPolarity: 'positive', minimalPolarity: 'negative' })
   for (const pair of CHILD_SHORTS) {
-    for (const last of LASTS) {
-      addWindow(rows, seen, { long: 0, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity: 'positive' })
-      for (const pause of PAUSES) addWindow(rows, seen, { long: 0, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity: 'positive', pause })
+    for (const last of LASTS) for (const minimalPolarity of ["positive", "negative"]) {
+      addWindow(rows, seen, { long: 0, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity })
+      for (const pause of PAUSES) addWindow(rows, seen, { long: 0, short: pair.short, last, shortPolarity: pair.shortPolarity, minimalPolarity, pause })
     }
   }
   return rows
@@ -297,7 +297,7 @@ function htmlReport(report, bySymbol) {
   .low{color:#9b1c1c;font-weight:600} .ok{color:#166534;font-weight:600}
 </style></head><body>
 <h1>Pause lanes, ${esc(report.job)}</h1>
-<p class="meta">Paper replay, ${esc(report.files.length)} symbol-coordination files, ${report.bars} one-minute bars (${(report.bars / 1440).toFixed(1)} days). No exchange orders. Each file is one symbol and one coordination, so a Pause lane is not crossed with every other coordination. Later PF is the profit factor of closes after that set was promoted. A window is a winner at later PF ≥ 1.1 with at least 30 later closes. Pause 1–5 skips that many following eligible opens on the same lane after a new positive last streak; the streak itself stays in the last-window PF, and the same streak does not rearm.</p>
+<p class="meta">Paper replay, ${esc(report.files.length)} symbol-coordination files, ${report.bars} one-minute bars (${(report.bars / 1440).toFixed(1)} days). No exchange orders. Each file is one symbol and one coordination, so a Pause lane is not crossed with every other coordination. Later PF is the profit factor of closes after that set was promoted. A window is a winner at later PF ≥ 1.1 with at least 30 later closes. Pause 1–5 skips that many following eligible opens on the same lane after a new matching signed Last streak; the streak itself stays in the last-window PF, and the same streak does not rearm.</p>
 <ul>
   <li>Incomplete runs (heap guard or abort; excluded from the totals): ${esc(report.incomplete.join(', ') || 'none')}.</li>
   <li>Winners under the bar: ${report.winners.length} of ${report.policies.length} window rows.</li>

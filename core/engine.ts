@@ -252,6 +252,14 @@ function frozenRetained(values:number[],limit:number):number[] {
 const mirrorWindow: WindowResult = { count:0,required:0,minPF:0,profit:0,loss:0,enoughSamples:false,profitFactor:null,pfState:"empty",qualified:false }
 const axisCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;previous:number;last:number;outcome:string;threshold:number;allowed:boolean}>()
 const sameProof = (one: unknown, other: unknown) => one === other || JSON.stringify(one) === JSON.stringify(other)
+// Older checkpoints appended Pause as an unlabelled number. Accept that format
+// only for the original positive Pause branch after the caller matches its lane ID.
+function matchesBlockKey(key: string | undefined, blocks?: BlockPolicy): boolean {
+  if (!blocks) return key == null
+  if (key === blockPolicyKey(blocks)) return true
+  return Boolean(blocks.pause && blocks.minimalPolarity === "positive" &&
+    key === blockPolicyKey(blocks).replace(',"pause",', ','))
+}
 function gatePrefix(samples:number[],required:number):BlockPrefix {
   const cached = sharedBlockPrefixes.get(samples)
   if (cached && cached.n>=Math.min(samples.length,required)) return cached
@@ -891,7 +899,7 @@ export class TradingEngine {
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
         proof.count!==proof.required||proof.required!==(blocks?blockRequired(blocks):required)||
-        (proof.blockPolicyKey??null)!==(blocks?blockPolicyKey(blocks):null)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
+        !matchesBlockKey(proof.blockPolicyKey,blocks)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
     if (scope==="both") {
@@ -1115,6 +1123,13 @@ export class TradingEngine {
       settleBlockSteps(lane, open, candle.close, netReturnPct)
     }
     if (lane.coordination === "dca") settleDcaSteps(lane, open, candle.close)
+    if (lane.pauseRun !== undefined && lane.stage !== "live") {
+      const policy = lane.config.branch?.windows?.[lane.stage]
+      if (policy?.pause && !(policy.minimalPolarity === "positive" ? netReturnPct > 0 : netReturnPct < 0)) {
+        delete lane.pauseRun
+        delete lane.pauseLeft
+      }
+    }
     this.recordSample(lane,netReturnPct,candle.timestamp)
     lane.closedCount++; lane.wins += netPnl > 0 ? 1 : 0; lane.netPnl += netPnl
     this.configWindows.settled(lane,candle.timestamp)
@@ -1267,26 +1282,22 @@ export class TradingEngine {
     else this.childrenByLane.set(id, [lane])
   }
 
-  /** Skip the next 1–5 eligible opens after a new positive last streak. The same streak does not rearm. */
-  private skipPausedOpen(lane: LaneState, policy: { pause?: number; minimal: number; minimalPolarity: string }): boolean {
-    const pause = policy && "pause" in policy ? policy.pause : undefined
-    if (!pause) return false
-    let streak = 0
-    while (streak < lane.samples.length && lane.samples[streak] > 0) streak++
-    const triggered = policy.minimalPolarity === "positive" && streak >= policy.minimal
-    const run = triggered ? (lane.sampleTimes?.[streak - 1] ?? lane.closedCount - streak) : 0
-    let left = lane.pauseLeft ?? 0
-    if (left <= 0 && triggered && run !== lane.pauseRun) {
-      left = pause
-      lane.pauseRun = run
+  /** A run stays armed until a nonmatching settlement, even after its first close rolls out. */
+  private skipPausedOpen(lane: LaneState, policy: BlockPolicy, before: number): boolean {
+    if (!policy.pause) return false
+    if (lane.pauseRun === undefined) {
+      const { samples } = this.contextEvidence(lane, before)
+      if (samples.length < policy.minimal) return false
+      for (let i = 0; i < policy.minimal; i++) {
+        if (!(policy.minimalPolarity === "positive" ? samples[i] > 0 : samples[i] < 0)) return false
+      }
+      lane.pauseRun = lane.closedCount
+      lane.pauseLeft = policy.pause
     }
-    if (left > 0) {
-      lane.pauseLeft = left - 1
-      this.markDirty(lane)
-      return true
-    }
-    lane.pauseLeft = 0
-    return false
+    if (!lane.pauseLeft) return false
+    lane.pauseLeft--
+    this.markDirty(lane)
+    return true
   }
   /** One observed parent entry can feed every eligible child once. Child books own their trades and exits. */
   private processBranches(symbol: string, geometry: StrategyConfig, direction: Direction, candle: Candle,
@@ -1305,10 +1316,11 @@ export class TradingEngine {
         this.markDirty(lane)
         return
       }
-      const windowStage: EvaluationStage = stage === "live" ? "exec" : stage
-      const pausePolicy = lane.config.branch?.windows?.[windowStage]
-      const pauseQualified = Boolean(baseGate?.qualified) || (!created && stage !== "live" && Boolean(pausePolicy?.pause) && this.stageWindow(lane, windowStage, candle.timestamp).qualified)
-      if (pausePolicy?.pause && pauseQualified && this.skipPausedOpen(lane, pausePolicy)) return
+      // Opening does not change closed evidence. Reuse this same decision for Pause and progression.
+      const gate = stage === "live" ? undefined : baseGate && this.stageScope(config) === "context"
+        ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
+      const pausePolicy = stage !== "live" && config.branch?.windows?.[stage]
+      if (pausePolicy && pausePolicy.pause && gate?.qualified && this.skipPausedOpen(lane, pausePolicy, candle.timestamp)) return
       const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof)
       if (parent) position.parentPositionId = parent.id
       if (!plan.exec && created && lane.parentProof && stage !== "live") this.registerChild(lane)
@@ -1342,10 +1354,8 @@ export class TradingEngine {
         return
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
-      if (plan.exec && !baseGate && this.stageWindow(lane,stage,candle.timestamp).count < blockRequired(config.branch!.windows![stage]!)) return
-      const scope = this.stageScope(config)
-      const exact = baseGate ?? this.stageWindow(lane,stage,candle.timestamp,true)
-      const scoped:StageWindowResult = scope === "context" ? exact : this.stageWindow(lane,stage,candle.timestamp)
+      const scoped: StageWindowResult = gate!
+      if (plan.exec && scoped.count < blockRequired(config.branch!.windows![stage]!)) return
       // Config scope follows CTS-G: the direction-specific set tape is pooled
       // across symbols. `both` explicitly adds the exact market lane check.
       const qualified = scoped.qualified
@@ -1791,7 +1801,6 @@ export class TradingEngine {
       const validated=!directMirror&&metrics.qualified&&parentReady&&axisReady
       if(metrics.qualified&&(metrics.profitFactor===null||metrics.profitFactor+1e-12<metrics.minPF))throw new Error(`Qualified ${lane.stage} lane ${lane.id} has PF ${metrics.profitFactor} below its effective floor ${metrics.minPF}`)
       if(metrics.configWindow?.qualified&&(metrics.configWindow.profitFactor===null||metrics.configWindow.profitFactor+1e-12<(metrics.configWindow.minPF??metrics.minPF)))throw new Error(`Qualified ${lane.stage} configuration window ${lane.id} has PF ${metrics.configWindow.profitFactor} below its effective floor ${metrics.configWindow.minPF??metrics.minPF}`)
-      if(validated&&metrics.configWindow&&!metrics.configWindow.qualified)throw new Error(`Validated ${lane.stage} lane ${lane.id} has an unqualified configuration window`)
       if(validated&&metrics.configWindow&&!metrics.configWindow.qualified)throw new Error(`Validated ${lane.stage} lane ${lane.id} has an unqualified configuration window`)
       if(lastNPolicies&&lane.stage!=="live"){
         const policy=lane.config.branch?.windows?.[lane.stage]

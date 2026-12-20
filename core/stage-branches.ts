@@ -197,15 +197,19 @@ export class ParentBranches {
       if (plan) {
         const policy = branch.windows?.[stage], windows = this.stageWindows(geometry, stage)!
         const listed = windows.selected
+        if (!policy || !policy.lastRequiresPF || !blockRequired(policy) ||
+            policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined)) return
         if (listed?.length) {
-          if (!policy || !listed.some(item => item.long === policy.long && item.short === policy.short && item.last === policy.minimal && item.shortPolarity === policy.shortPolarity && item.minimalPolarity === policy.minimalPolarity && (item.pause ?? 0) === (policy.pause ?? 0))) return
-        } else if (!policy || !blockRequired(policy) || policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined) || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
-            !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) || !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity)) return
-        if (!listed?.length) {
-        const allowedLong = stage === "base" ? plan.base.long.includes(policy!.long)
-          : policy!.long === 0 ? plan[stage].long.includes("none")
-          : policy!.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
-        if (!allowedLong) return
+          if (!listed.some(item => item.long === policy.long && item.short === policy.short && item.last === policy.minimal &&
+              item.shortPolarity === policy.shortPolarity && item.minimalPolarity === policy.minimalPolarity && item.pause === policy.pause)) return
+        } else {
+          if (policy.pause !== undefined || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
+              !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) ||
+              !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity)) return
+          const allowedLong = stage === "base" ? this.windows!.base.long.includes(policy.long)
+            : policy.long === 0 ? plan[stage].long.includes("none")
+            : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
+          if (!allowedLong) return
         }
         parent = this.make(parent, previous?.coordination, stage, undefined, this.policy(policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins,policy.pause))
       } else {

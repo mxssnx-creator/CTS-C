@@ -13,14 +13,14 @@ export function checkBlockPolicy(p:BlockPolicy):void {
   if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
     (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||(p.shortMinWins!==undefined&&(!Number.isSafeInteger(p.shortMinWins)||p.shortMinWins<1||p.shortMinWins>p.short))||
     !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity)||
-    (p.pause!==undefined&&(!Number.isSafeInteger(p.pause)||p.pause<1||p.pause>5||p.minimal<1||p.minimalPolarity!=='positive')))throw new Error(`Invalid disjoint Last-N policy: ${JSON.stringify(p)}`);
+    (p.pause!==undefined&&(!Number.isSafeInteger(p.pause)||p.pause<1||p.pause>5||p.minimal<1)))throw new Error(`Invalid disjoint Last-N policy: ${JSON.stringify(p)}`);
 }
 export const blockRequired=(p:BlockPolicy)=>p.long+p.short+p.minimal;
 const blockKeys = new WeakMap<BlockPolicy,string>();
 export function blockPolicyKey(p:BlockPolicy):string {
   const cached = blockKeys.get(p);
   if (cached !== undefined) return cached;
-  const key = JSON.stringify([p.lastRequiresPF?'disjoint-positions-v2':'disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity,...(p.shortMinWins?[p.shortMinWins]:[]),...(p.pause?[p.pause]:[])]);
+  const key = JSON.stringify([p.lastRequiresPF?'disjoint-positions-v2':'disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity,...(p.shortMinWins?[p.shortMinWins]:[]),...(p.pause?["pause",p.pause]:[])]);
   if (Object.isFrozen(p)) blockKeys.set(p,key);
   return key;
 }

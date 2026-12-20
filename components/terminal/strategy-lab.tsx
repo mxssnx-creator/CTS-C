@@ -28,7 +28,7 @@ import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Sta
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
-import { EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { comparisonWindows, DEFAULT_EXEC_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -306,6 +306,14 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <details className="mt-5 space-y-4">
               <summary className="cursor-pointer text-sm font-semibold">Independent Last-N Sets</summary>
               <p className="terminal-muted text-xs">{execEnabled ? "Every combination gets its own Set under each qualifying parent. Long uses the oldest block, Short follows it, and Last uses the newest completed positions." : "Each combination of selected stage sizes runs in its own Set. An empty stage selection uses that stage’s existing window policy."}</p>
+              {execEnabled && <div className="space-y-2 text-xs">
+                <p>Load a Last-N preset into the draft. Saving changes the active windows. Expanded grids use more memory.</p>
+                <div className="flex flex-wrap gap-3">
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(DEFAULT_EXEC_WINDOWS))}>Main defaults</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(SPEC_EXEC_WINDOWS))}>Stable-05 grid</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",comparisonWindows())}>Expanded comparison</button>
+                </div>
+              </div>}
               {(execEnabled || draft.stageGateMode === "parent-branches") && (execEnabled ? EXEC_EVALUATION_STAGES : (["main","real"] as const)).map(stage => {
                 const map = (draft.strategyStageCoordinations ?? {}) as StageCoordinations
                 return <MultiChoice key={stage} title={stage==="base"?"Base coordinations":stage[0].toUpperCase()+stage.slice(1)+" child coordinations"}
@@ -318,6 +326,21 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 const windows = execWindows[stage]
                 return <section key={stage} className="grid gap-4 border-t border-[var(--terminal-border)] pt-4 sm:grid-cols-2">
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
+                  {windows.selected && <details className="text-xs sm:col-span-2">
+                    <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
+                    <p className="my-2">Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause settings.</p>
+                    {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
+                      Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
+                      <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
+                        onChange={event=>{
+                          const pause=Number(event.target.value)||undefined
+                          const selected=windows.selected!.map((item,i)=>i===index?{...item,pause}:item)
+                          change("strategyExecWindows",{...execWindows,[stage]:{...windows,selected}})
+                        }}>
+                        {[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n?"Pause "+n:"Off"}</option>)}
+                      </select>
+                    </label>)}
+                  </details>}
                   <MultiChoice title={label+" Long"} description={stage==="base"?"Completed positions in the oldest block.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>

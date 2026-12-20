@@ -14,7 +14,7 @@ test("Pause skips the next 1–5 eligible opens on that lane and does not rearm 
       axis: { ...DEFAULT_ENGINE_SETTINGS.coordinations.axis, enabled: false },
       block: { ...DEFAULT_ENGINE_SETTINGS.coordinations.block, enabled: false },
       dca: { ...DEFAULT_ENGINE_SETTINGS.coordinations.dca, enabled: false },
-      relate: { ...DEFAULT_ENGINE_SETTINGS.coordinations.relate, enabled: false },
+      relate: { ...DEFAULT_ENGINE_SETTINGS.coordinations.relate!, enabled: false },
     },
     catalog: { ...DEFAULT_ENGINE_SETTINGS.catalog, strategyEnabledRanges: ["Micro"], strategyIndicationTypes: ["Trend"], strategySignalPeriods: [10], strategyTpSteps: [3], strategySlRatios: [1], strategyExitModes: ["fixed"], strategyExecWindows: windows },
   })
@@ -27,7 +27,7 @@ test("Pause skips the next 1–5 eligible opens on that lane and does not rearm 
   }
   for (const lane of Object.values(engine.exportState().lanes)) {
     const pause = lane.config.branch?.windows?.base?.pause
-    if (!pause || lane.baseObservation) continue
+    if (!pause || lane.baseObservation || lane.stage !== "base") continue
     opens.set(pause, (opens.get(pause) ?? 0) + lane.closedCount)
   }
   for (const pause of [1, 2, 3, 4, 5]) {
@@ -36,8 +36,34 @@ test("Pause skips the next 1–5 eligible opens on that lane and does not rearm 
     const slower = opens.get(pause + 1)
     if (slower !== undefined) assert.ok(count >= slower, `pause ${pause} (${count}) should open at least as often as pause ${pause + 1} (${slower})`)
   }
-  assert.ok((opens.get(1) ?? 0) > (opens.get(5) ?? 0))
+  assert.equal(opens.get(1)! - opens.get(5)!, 4, "a continuous streak must only arm once even beyond retention")
   const pauses = engine.snapshot({ laneLimit: 0, positionLimit: 0, includeLastNPolicies: true, sharedReadOnly: true }).lastNPolicies!
     .filter(row => row.stage === "base" && row.pause).map(row => row.pause).sort((a, b) => a! - b!)
   assert.deepEqual(pauses, [1, 2, 3, 4, 5])
+})
+
+test("negative Last consumes exactly N eligible opens and survives restart mid-pause", () => {
+  const selected = [1,2,3,4,5].map(pause=>({long:10,short:0,last:1,minimalPolarity:"negative",pause}))
+  const child = {long:["none"],short:[4],last:[0]}
+  const windows = checkExecWindows({base:{selected},main:child,real:child,exec:child})
+  let engine = new TradingEngine({...DEFAULT_ENGINE_SETTINGS,symbols:["BTC-USDT"],stageGateMode:"exec-branches",
+    catalog:{...DEFAULT_ENGINE_SETTINGS.catalog,strategyEnabledRanges:["Micro"],strategyIndicationTypes:["Trend"],
+      strategySignalPeriods:[10],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:["fixed"],
+      strategyStageCoordinations:{base:["normal"],main:["normal"]},strategyExecWindows:windows}})
+  let armed = -1
+  const resumed = new Map<number,number>()
+  for (let i=0;i<60;i++) {
+    const close=100*1.004**i,timestamp=1790000000000+i*60000
+    engine.processCandles("BTC-USDT",[{timestamp,open:close,high:close,low:close,close,volume:1}],{eventLimit:0})
+    const state=engine.exportState()
+    for (const lane of Object.values(state.lanes)) {
+      const pause=lane.config.branch?.windows?.base?.pause
+      if (lane.stage!=="base" || !pause || lane.direction!=="long" || lane.pauseRun===undefined) continue
+      if (armed<0) armed=i
+      if (lane.open && !resumed.has(pause)) resumed.set(pause,i-armed)
+    }
+    if (i===armed && armed>=0) engine=new TradingEngine({},state)
+    engine.processTick("BTC-USDT",close*(i === 35 ? .98 : 1.02),timestamp+1000)
+  }
+  assert.deepEqual([...resumed],[[1,1],[2,2],[3,3],[4,4],[5,5]])
 })
