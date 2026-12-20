@@ -194,3 +194,48 @@ test("stage decision diagnostics do not change simulation outcomes", () => {
   assert.ok(counts.get("exec:end-samples"))
   assert.ok(counts.get("live:funded"))
 })
+
+test("TP overrides keep Exec and Live proof lengths independent through restart",()=>{
+ const tpEndWindows={3:{exec:5,live:12},4:{exec:12,live:5}}
+ assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
+ for(const bad of [{3:{exec:5,live:0}},{3:{exec:12}},{0:{exec:5,live:5}}]){
+  assert.throws(()=>validateConfiguration({...DEFAULTS,tpEndWindows:bad}))
+ }
+ for(const stageWindowScope of ["context","config","both"] as const){
+  const first=new TradingEngine({...base,stageWindowScope,execEndWindow:20,tpEndWindows,
+   catalog:{...base.catalog,strategyTpSteps:[3,4],strategyExecWindows:Object.fromEntries(["base","main","real","exec"].map(stage=>[stage,{selected:[{long:stage==="base"?10:0,short:0,last:1}]}]))}})
+  first.processCandles(symbol,bars.slice(0,125),{eventLimit:0})
+  const engine=TradingEngine.fromOwnedCheckpoint(first.exportState())
+  engine.processCandles(symbol,bars.slice(125),{eventLimit:0})
+  const state=engine.exportState()
+  const seen=new Set()
+  for(const lane of Object.values(state.lanes)){
+   if(lane.stage!=="live"||!lane.executed?.closed)continue
+   const step=lane.config.tpStep as 3|4
+   const proof=engine.retainedLiveCloses().find(t=>t.executed&&t.configId===lane.configId&&t.openedAt>=bars[125].timestamp)!.executionProof!
+   assert.equal(proof.endGate?.required,tpEndWindows[step].exec)
+   assert.equal(proof.continuation?.required,tpEndWindows[step].live)
+   assert.ok(lane.samples.length>=tpEndWindows[step].live)
+   seen.add(step)
+  }
+  assert.deepEqual(seen,new Set([3,4]))
+ }
+})
+
+test("TP sample overrides round-trip, inherit for siblings and respect global off",async()=>{
+ const {endSamples}=await import("../core/tp-end")
+ const {applyFlatSettings}=await import("../core/flat-settings")
+ const {flatEngineSettings}=await import("../core/settings-schema")
+ const tpEndWindows={3:{exec:12,live:5}}
+ const detached=validateEngineSettings({...base,tpEndWindows})
+ assert.notEqual(detached.tpEndWindows?.[3],tpEndWindows[3])
+ const control={symbolCount:1,historyCandles:57600}
+ const {settings}=applyFlatSettings(validateEngineSettings({...base,execEndWindow:20}),{tpEndWindows},control)
+ assert.deepEqual(flatEngineSettings(settings,control).tpEndWindows,tpEndWindows)
+ for(const stage of ["exec","live"] as const){
+  assert.equal(endSamples(settings,{tpStep:3},stage),tpEndWindows[3][stage])
+  assert.equal(endSamples(settings,{tpStep:4},stage),20)
+  assert.equal(endSamples({...settings,execEndWindow:0},{tpStep:3},stage),0)
+ }
+ assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
+})

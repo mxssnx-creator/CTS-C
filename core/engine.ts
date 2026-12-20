@@ -1,3 +1,4 @@
+import {checkTpEndWindows,endSamples} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
@@ -150,6 +151,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     finite(settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec End PF", 1, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1, 999)
   }
+  if(settings.tpEndWindows!==undefined)settings.tpEndWindows=checkTpEndWindows(settings.tpEndWindows,settings.maxSamples)
   if (settings.rangeMinPF !== undefined) {
     const map = settings.rangeMinPF as unknown
     if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Range PF must map ranges to numbers")
@@ -669,7 +671,7 @@ export class TradingEngine {
       if (!exec || !parent?.executed || open.parentPositionId !== parent.id || parent.openedAt !== open.openedAt ||
           !admission || admission.length !== STAGE_INDEX.live || !prefix || prefix.length !== STAGE_INDEX.exec ||
           !proof || proof.stage !== "exec" || proof.laneId !== exec.id || !this.validLineage(lane)) return false
-      const continuationCount=this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
+      const continuationCount=endSamples(this.state.settings,lane.config,"live")
       const continuation=this.continuationWindow(lane,open.openedAt)
       if(continuationCount>0&&(!continuation.enoughSamples||!continuation.qualified||!proof.continuation||
           !sameProof(proof.continuation,this.continuationEvidence(continuation,open.openedAt))))return false
@@ -682,7 +684,7 @@ export class TradingEngine {
   }
   /** Exec End is an additional, disjoint Short-only evaluation immediately before promotion/execution. */
   endGate(lane: LaneState, before: number): StageWindowResult | undefined {
-    const settings = this.state.settings, count = settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW
+    const settings = this.state.settings, count = endSamples(settings,lane.config,lane.stage==="live"?"live":"exec")
     if (count <= 0) return undefined
     const minPF = Math.max(this.stageMinimum(lane.config, "exec"), settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF)
     const policy = endBlockPolicy(count)
@@ -775,11 +777,17 @@ export class TradingEngine {
   private economicsId(coordination: Coordination, config: StrategyConfig): string {
     return coordination === "dca" && config.execProfile ? this.profileDcaEconomicsId : this.economicsIds[coordination]
   }
+  private endIdentity(stage:Stage, config:StrategyConfig) {
+    const s=this.state.settings, fallback=s.execEndWindow??DEFAULT_EXEC_END_WINDOW
+    if(stage!=="exec"&&stage!=="live")return fallback
+    const exec=endSamples(s,config,"exec"),live=endSamples(s,config,"live")
+    return exec===fallback&&live===fallback ? fallback : [exec,live]
+  }
   private coordinationIdentity(coordination: Coordination,stage:Stage='base',config?:StrategyConfig,symbol?:string): string {
     if (this.branches && config?.branch && symbol) {
       const path = [...config.branch.ancestors.map(p => p.coordination), coordination]
       const parts = path.map((c,i) => [this.economicsId(c,config),this.laneVolumeFactor(c,config,symbol),this.stageWindowPolicy(config,STAGES[i] as EvaluationStage)])
-      return hashId(JSON.stringify([this.branches.exec ? "exec-branches-v3" : "parent-branches-v1",parts,this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW,
+      return hashId(JSON.stringify([this.branches.exec ? "exec-branches-v3" : "parent-branches-v1",parts,this.endIdentity(stage,config),
         this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,stage==="base"?null:this.stageScope(config),
         this.calculationOnly(config,coordination,stage)]))
     }
@@ -804,10 +812,10 @@ export class TradingEngine {
     // well as the stage block window, or Auto PF cannot be reconstructed at
     // its close-count boundary after a restart.
     const continuationWindow = this.branches?.exec && lane.stage === "live" && lane.config.branch?.windows
-      ? s.execEndWindow ?? DEFAULT_EXEC_END_WINDOW : 0
+      ? endSamples(s,lane.config,"live") : 0
     const gateWindow = Math.max(lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
       : blocks ? blockRequired(blocks) : required
-      , lane.stage === "exec" ? s.execEndWindow ?? DEFAULT_EXEC_END_WINDOW : 0, continuationWindow)
+      , lane.stage === "exec" ? endSamples(s,lane.config,"exec") : 0, continuationWindow)
     const axisWindow = !lane.config.execProfile && lane.coordination === "normal" && s.coordinations.axis.enabled&&(s.coordinations.axis.reference!=='base'||lane.stage==='base')
       ? s.coordinations.axis.previous + s.coordinations.axis.last : 0
     const relate = s.coordinations.relate
@@ -942,7 +950,7 @@ export class TradingEngine {
       if(cap!==undefined&&(!Number.isFinite(wide.drawdownPct)||wide.drawdownPct!<0||wide.drawdownPct!>cap))return false
       if((wide.maxDrawdownPct??0)!==(cap??0))return false
     }
-    const endCount=this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
+    const endCount=endSamples(this.state.settings,config,"exec")
     if(source!=="exec"||endCount<=0)return proof.endGate===undefined&&proof.continuation===undefined
     const owner=this.state.lanes[proof.laneId]
     const endProof=proof.endGate
@@ -972,19 +980,20 @@ export class TradingEngine {
     }else if(endWide&&endScope!=="context")return false
     const continuation=proof.continuation
     if(continuation){
+      const liveCount=endSamples(this.state.settings,config,"live")
       const continuationFloor=Math.max(this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,
         config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,continuation.autoPf))
-      if(continuation.checkedAt!==proof.checkedAt||continuation.count<0||continuation.count>endCount||continuation.required!==endCount||
-          (continuation.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(endCount))||continuation.minPF!==continuationFloor||
+      if(continuation.checkedAt!==proof.checkedAt||continuation.count<0||continuation.count>liveCount||continuation.required!==liveCount||
+          (continuation.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(liveCount))||continuation.minPF!==continuationFloor||
           continuation.windowScope!==scope||!(continuation.profitFactor===null||typeof continuation.profitFactor==="number"&&Number.isFinite(continuation.profitFactor))||
           !["finite","no-losses","unknown","empty","flat"].includes(continuation.pfState)||
           !validAutoPfEvidence(config.autoPfPolicy,continuation.autoPf))return false
-      if(continuation.qualified&&(!passedRatio(continuation)||continuation.count!==endCount||continuation.profitFactor===null||continuation.profitFactor<continuationFloor))return false
+      if(continuation.qualified&&(!passedRatio(continuation)||continuation.count!==liveCount||continuation.profitFactor===null||continuation.profitFactor<continuationFloor))return false
       if(scope==="both"){
         const pooled=continuation.configWindow
-        if(!pooled||!Number.isInteger(pooled.count)||pooled.count<0||pooled.count>endCount)return false
+        if(!pooled||!Number.isInteger(pooled.count)||pooled.count<0||pooled.count>liveCount)return false
         if(continuation.qualified){
-          if(!pooled.qualified||pooled.count!==endCount||!passedRatio(pooled)||!validAutoPfEvidence(config.autoPfPolicy,pooled.autoPf))return false
+          if(!pooled.qualified||pooled.count!==liveCount||!passedRatio(pooled)||!validAutoPfEvidence(config.autoPfPolicy,pooled.autoPf))return false
           const floor=Math.max(configuredEndFloor,autoPfMinimum(config.autoPfPolicy,pooled.autoPf))
           if(pooled.minPF!==floor||pooled.profitFactor===null||pooled.profitFactor<floor)return false
         }
@@ -1388,7 +1397,7 @@ export class TradingEngine {
           // A funded continuation needs a complete, already-closed Live window.
           // Keep the paper mirror open below when it is warming or failing so
           // this independent lane can continue gathering outcomes and recover.
-          const continuationCount=s.execEndWindow??DEFAULT_EXEC_END_WINDOW
+          const continuationCount=endSamples(s,config,"live")
           continuationQualified=continuationCount<=0||Boolean(continuation?.enoughSamples&&continuation.qualified&&
             entryProof?.at(-1)?.continuation&&sameProof(entryProof.at(-1)!.continuation!,this.continuationEvidence(continuation,candle.timestamp)))
           decision(continuationQualified?"funded":!continuation.enoughSamples?"continuation-samples":"continuation-pf")
@@ -1421,7 +1430,7 @@ export class TradingEngine {
           endResult=this.endGate(lane,candle.timestamp)
           if((this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0&&!endResult?.qualified){ decision(endResult?.enoughSamples?"end-pf":"end-samples");return }
           const continuationLane=this.cachedLane(symbol,config.id,direction,coordination,"live")
-          const continuationCount=this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
+          const continuationCount=endSamples(this.state.settings,lane.config,"live")
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined
         }
       }

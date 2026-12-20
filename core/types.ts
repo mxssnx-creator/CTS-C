@@ -43,6 +43,7 @@ export interface EngineSettings {
   stageGateMode?:'continuous-ancestors'|'processed-sets'|'parent-branches'|'exec-branches'
   execMinPF?:number
   /** End gate before Live: last N positive Short-only closes use the configured stage evidence scope (0 disables; default 20). */
+  tpEndWindows?:import("./tp-end").TpEndWindows
   execEndWindow?:number
   execEndMinPF?:number
   /** Minimum PF per strategy range. A listed value can only raise the TP-step and progressive stage floors; Auto PF floors also apply. */

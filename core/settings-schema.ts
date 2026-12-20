@@ -1,3 +1,4 @@
+import {checkTpEndWindows,type TpEndWindows} from "./tp-end"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
 import { checkStageCoordinations } from "./stage-branches"
@@ -46,6 +47,7 @@ export const DEFAULTS: Record<string, unknown> = {
   baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndMinPF: DEFAULT_EXEC_MIN_PF,
   tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1,
   /** Minimum PF per range; a listed range can only raise the TP-step and progressive stage floors. */
+  tpEndWindows: {} as TpEndWindows,
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
   variantBlockEnabled: true, variantDcaEnabled: true, axisPrevEnabled: true,
@@ -281,7 +283,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
-      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndMinPF" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
         continue
@@ -307,6 +309,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = validateProcessingByRange(value)
     } else if (key === "strategyRangeTpSteps" || key === "strategyRangeSlSteps") {
       output[key] = rangeStepList(value, key)
+    } else if (key === "tpEndWindows") {
+      output[key]=checkTpEndWindows(value)
     } else if (key === "rangeMinPF") {
       output[key] = checkRangeMinPF(value)
     } else if (arrayOptions) {
@@ -378,6 +382,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = validateProcessingByRange(JSON.parse(settings[key])) } catch { /* Preserve defaults on invalid legacy data. */ }
     } else if (key === "strategyRangeTpSteps" || key === "strategyRangeSlSteps") {
       try { result[key] = rangeStepList(JSON.parse(settings[key]), key) } catch { /* Keep the default selection. */ }
+    } else if (key === "tpEndWindows") {
+      try { result[key]=checkTpEndWindows(JSON.parse(settings[key])) } catch { /* use global count */ }
     } else if (key === "rangeMinPF") {
       try { result[key] = checkRangeMinPF(JSON.parse(settings[key])) } catch { /* Keep the stage minimum for every range. */ }
     } else if (Array.isArray(fallback)) {
@@ -417,6 +423,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     stageWindowScope:s.stageWindowScope??"config",microStageWindowScope:s.microStageWindowScope??"inherit",
     normalVolumeRatio:s.volumeRatios?.normal??1,axisVolumeRatio:s.volumeRatios?.axis??1,blockVolumeFactor:s.volumeRatios?.block??1,dcaVolumeRatio:s.volumeRatios?.dca??1,relateVolumeRatio:s.volumeRatios?.relate??1,
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
+    tpEndWindows:structuredClone(s.tpEndWindows??{}),
     baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
     variantBlockEnabled:s.coordinations.block.enabled,variantDcaEnabled:s.coordinations.dca.enabled,axisPrevEnabled:s.coordinations.axis.enabled,
     blockVolumeRatio:s.coordinations.block.ratio,axisPrevious:s.coordinations.axis.previous,axisLast:s.coordinations.axis.last,axisOutcome:s.coordinations.axis.outcome,axisReferenceStage:s.coordinations.axis.reference??'same-stage',

@@ -54,6 +54,8 @@ function CoordinationComparison({rows}:{rows:CoordinationRow[]}){
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
   const [draft, setDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  const [endStep,setEndStep]=useState(1)
+  const endWindows=(draft.tpEndWindows??{}) as Record<string,{exec:number;live:number}>
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -302,6 +304,21 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
             </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
+            {execEnabled && <details className="mt-4 text-xs">
+              <summary className="cursor-pointer">Exec End and Live continuation by TP step</summary>
+              <p className="my-2">Each gate uses its own closed samples. Unlisted steps inherit the global End count. Global zero disables both gates.</p>
+              <div className="flex items-center gap-2">
+                <label>TP step <input className="terminal-input w-20" type="number" min={1} step={1} value={endStep} onChange={e=>setEndStep(Number(e.target.value))}/></label>
+                <button type="button" className="underline" disabled={!Number.isSafeInteger(endStep)||endStep<1||!!endWindows[endStep]}
+                  onClick={()=>{const n=Number(draft.execEndWindow)||20;change("tpEndWindows",{...endWindows,[endStep]:{exec:n,live:n}})}}>Add step</button>
+              </div>
+              {Object.entries(endWindows).map(([step,pair])=><div key={step} className="my-2 flex flex-wrap items-center gap-3">
+                <span>TP {step}</span>
+                {(["exec","live"] as const).map(gate=><label key={gate}>{gate==="exec"?"Exec End":"Live"} <input className="terminal-input w-20" type="number" min={1} max={250} step={1}
+                  aria-label={`TP ${step} ${gate} samples`} value={pair[gate]} onChange={e=>change("tpEndWindows",{...endWindows,[step]:{...pair,[gate]:Number(e.target.value)}})}/></label>)}
+                <button type="button" className="underline" onClick={()=>{const next={...endWindows};delete next[step];change("tpEndWindows",next)}}>Use global</button>
+              </div>)}
+            </details>}
             {execEnabled && <p className="terminal-muted mt-4 text-xs">Every qualified Exec configuration continues into its own Live lane. Live keeps each Set’s closed-outcome PF and funding decision independent, including while a lane is gathering its continuation window.</p>}
             {!execEnabled&&(["base","main","real"] as const).map(stage=><BlockPolicyFields key={stage} label={stage+" Last-N blocks"} value={(draft.stageBlocks as Partial<Record<string,BlockPolicy>>|undefined)?.[stage]} onChange={policy=>{const next={...(draft.stageBlocks as Partial<Record<string,BlockPolicy>>??{})};if(policy)next[stage]=policy;else delete next[stage];change("stageBlocks",next)}}/>)}
             <details className="mt-5 space-y-4">

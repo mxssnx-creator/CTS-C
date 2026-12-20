@@ -1,4 +1,5 @@
-// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail [10,14,20,40] [signed-window-book.json]
+// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail|unfiltered [10,14,20,40] [signed-window-book.json]
+// CTS_TP_END_WINDOWS='{"1":{"exec":12,"live":5}}' overrides TP 1. Scalar End zero disables both checks.
 import {generateEngineCatalog} from '../core/catalog.ts'
 import {readFileSync} from 'node:fs'
 import {TradingEngine,DEFAULT_ENGINE_SETTINGS as defaults} from '../core/engine.ts'
@@ -7,12 +8,13 @@ import {THIN_COORDINATIONS,thinWindows,SQUEEZE_RESEARCH} from '../core/thin-sett
 const [file,coord,plan,periods='10']=process.argv.slice(2)
 const lookbacks=periods.split(',').map(Number)
 const endWindow=Number(process.env.CTS_REPLAY_END??20)
+const tpEndWindows=JSON.parse(process.env.CTS_TP_END_WINDOWS??'{}')
 const warmup=Number(process.env.CTS_REPLAY_WARMUP??7200)
 const split=Number(process.env.CTS_REPLAY_SPLIT??28800)
 const autoPf=process.env.CTS_REPLAY_AUTO_PF===undefined?plan!=='squeeze':process.env.CTS_REPLAY_AUTO_PF==='1'
 if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
 const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
-if(!['thin','default','squeeze','recovery','trail'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
+if(!['thin','default','squeeze','recovery','trail','unfiltered'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
 const coordinations={
  axis:{...defaults.coordinations.axis,...(process.env.CTS_AXIS_BASE==='1'?{reference:'base'}:{}),enabled:coord==='axis'},
@@ -30,16 +32,29 @@ const trail=plan==='trail'?{
  strategyExitModes:['fixed','bracket-trail-fixed','bracket-trail-dynamic'],
  strategyTrailStartSteps:[3,5],strategyTrailBaseSteps:[1],strategyTrailRatios:[.5],
 }: {}
-const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:endWindow,
+const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:endWindow,tpEndWindows,
  catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:autoPf,
  strategyExecWindows:plan==='thin'?thinWindows():DEFAULT_EXEC_WINDOWS,
  strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
- strategyIndicationTypes:['Active_Trend','Active_VWAP_Reclaim','Active_CMF_Reversal','Active_Keltner_Impulse'],
+ strategyIndicationTypes:['Trend','VWAP_Reclaim','CMF_Reversal','Keltner_Impulse'].map(type=>plan==='unfiltered'?type:'Active_'+type),
  strategyEnabledRanges:['Micro','Minimal','Short'],
  strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
-const rows={},events=[],decisions={}
+const rows={},events=[],decisions={},byStep={}
 const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
-engine.observeStageDecisions(d=>{if(d.timestamp<bars[warmup].timestamp)return; const key=[d.stage,d.reason].join('|');decisions[key]=(decisions[key]??0)+1})
+const stepById=new Map()
+engine.observeStageDecisions(d=>{
+ if(d.timestamp<bars[warmup].timestamp)return
+ let step=stepById.get(d.configId)
+ if(!step){
+  step=/_tp(\d+)_/.exec(d.configId)?.[1]
+  if(!step)throw Error('Missing TP step')
+  stepById.set(d.configId,step)
+ }
+ const key=[d.stage,d.reason].join('|')
+ const counts=byStep[step]??={}
+ counts[key]=(counts[key]??0)+1
+ decisions[key]=(decisions[key]??0)+1
+})
 let proofs=0
 engine.observeStageCloses(t=>{
  const start=(t.openedAt-bars[0].timestamp)/60000,end=(t.closedAt-bars[0].timestamp)/60000
@@ -65,6 +80,8 @@ engine.observeStageCloses(t=>{
  }
  if(t.executed){
   if(endWindow>0&&(!t.executionProof?.continuation?.qualified||!t.executionProof.endGate?.qualified))throw Error('Missing execution gate')
+  const pair=tpEndWindows[/_tp(\d+)_/.exec(t.configId)[1]]
+  if(endWindow>0&&(t.executionProof.endGate.count!==(pair?.exec??endWindow)||t.executionProof.continuation.count!==(pair?.live??endWindow)))throw Error('Incorrect TP window')
   a.funded++;a.fg+=Math.max(0,t.netPnl);a.fl+=Math.max(0,-t.netPnl);a.fee+=t.cost
   if(t.stage==='exec')events.push([end,t.netPnl])
  }
@@ -83,4 +100,4 @@ const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination==
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
-console.log(JSON.stringify({tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,proofs,rows,events,policies:snapshot.lastNPolicies}))
