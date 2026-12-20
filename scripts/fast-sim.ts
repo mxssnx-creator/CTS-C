@@ -19,7 +19,7 @@ import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
-import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomes, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
+import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomesForCount, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -53,18 +53,25 @@ const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].so
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
 const baseId = (id: string) => id.split('.')[0]
-const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number}) =>
-  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}`
+const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number;pause?:number}) =>
+  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}/${policy.pause??0}`
 const measuredPf = (row?: ReturnType<typeof describeProfitFactor> | null) =>
   row?.pfState === 'finite' ? row.profitFactor : null
 function configuredWindowRows(windows: ExecWindows) {
   const rows = new Map<string, any>()
   for (const stage of ['base','main','real','exec'] as const) {
     const w=windows[stage]
+    if (w.selected?.length) {
+      for (const item of w.selected) {
+        const policy={long:item.long,short:item.short,minimal:item.last,shortPolarity:item.shortPolarity,minimalPolarity:item.minimalPolarity,...(item.pause?{pause:item.pause}:{}),...(stage==='exec'&&item.short===10?{shortMinWins:EXEC_SHORT_MIN_WINS}:{})}
+        rows.set(windowKey(stage,policy as any),{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0})
+      }
+      continue
+    }
     for (const longChoice of w.long) for (const short of w.short) for (const minimal of w.last) {
       const long = typeof longChoice === 'number' ? longChoice : longChoice === 'none' ? 0 : 'inherit'
       if (long !== 'inherit' && long + short + minimal === 0) continue
-      for (const shortPolarity of execShortOutcomesForCount(w,short)) for (const minimalPolarity of execLastOutcomes(w)) {
+      for (const shortPolarity of execShortOutcomesForCount(w,short)) for (const minimalPolarity of execLastOutcomesForCount(w,minimal)) {
         const shortMinWins=stage==='exec'&&short===10?EXEC_SHORT_MIN_WINS:undefined
         const policy={long,short,minimal,shortPolarity,minimalPolarity,...(shortMinWins?{shortMinWins}:{})}
         const key=windowKey(stage,policy as any)

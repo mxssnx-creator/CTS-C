@@ -87,16 +87,48 @@ export function formatSummary(summary) {
   return lines.join('\n')
 }
 
+function stageOutcome(stages) {
+  if (!stages || typeof stages !== 'object') return []
+  const lines = ['stage results (pool PF, later post-stage PF, validated window that must clear its floor)']
+  for (const name of ['base', 'main', 'real', 'exec', 'live']) {
+    const stage = stages[name]
+    if (!stage) continue
+    const post = stage.postStage ?? {}
+    const validated = stage.validatedWindow ?? {}
+    const executed = stage.executed
+    lines.push([
+      name.padEnd(5),
+      `pool ${fixed(stage.pf, 3)}`,
+      `later ${fixed(post.profitFactor, 3)} (${post.closed ?? 0})`,
+      `validated ${fixed(validated.profitFactor, 3)} ${validated.meetsMinPF === true ? 'clears' : validated.meetsMinPF === false ? 'fails' : 'n/a'} floor ${fixed(validated.minPF, 3)}`,
+      executed ? `executed ${fixed(executed.profitFactor, 3)} (${executed.closed ?? 0})` : '',
+    ].filter(Boolean).join('  '))
+  }
+  return lines
+}
+
 async function main() {
   for (const file of ['.env.local', '.env']) if (existsSync(file)) loadEnvFile(file)
   if (!process.env.CTS_ADMIN_PASSWORD) throw new Error('CTS_ADMIN_PASSWORD is required (.env.local)')
   const origin = `http://127.0.0.1:${Number(process.env.PORT || '3001')}`
   const { request, authenticate } = createRequester(origin, process.env.CTS_ADMIN_PASSWORD)
   await authenticate()
-  const { result } = await request('/api/terminal')
+  const asked = wordIn(process.argv, '--connection')
+  const ids = asked ? [asked === 'x01' || asked === 'x02' ? `bingx-${asked}` : asked] : ['bingx-x01', 'bingx-x02']
+  let selected
+  for (const id of ids) {
+    const { result } = await request(`/api/terminal?connection=${encodeURIComponent(id)}`)
+    const running = result.readiness?.engineStatus === 'running'
+    if (!selected || running) selected = { id, result, running }
+    if (asked && running) break
+  }
   const by = wordIn(process.argv, '--by') ?? 'range'
   if (by !== 'range' && by !== 'tp' && by !== 'config') throw new Error('--by must be range, tp or config')
-  const summary = summarizeComparison(result.execution?.comparison, by)
-  console.log(process.argv.includes('--json') ? JSON.stringify(summary, null, 1) : formatSummary(summary))
+  const summary = summarizeComparison(selected.result.execution?.comparison, by)
+  const header = `${selected.id} ${selected.running ? 'running' : 'stopped'} — ${selected.result.readiness?.status ?? 'no status'}`
+  const body = process.argv.includes('--json')
+    ? JSON.stringify({ connection: selected.id, running: selected.running, status: selected.result.readiness?.status ?? null, stages: stageOutcome(selected.result.stages), ...summary }, null, 1)
+    : [header, ...stageOutcome(selected.result.stages), formatSummary(summary)].join('\n')
+  console.log(body)
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch(error => { console.error(error.message); process.exitCode = 1 })

@@ -209,7 +209,7 @@ function laneKey(connectionId: string, symbol: string, config: StrategyConfig, d
 type WindowResult={pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
-type SnapshotOptions={laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;sharedReadOnly?:boolean}
+type SnapshotOptions={laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
 type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
 const forwardTotals = () => ({open:0,closed:0,profit:0,loss:0,netPnl:0,cashClosed:0,cashProfit:0,cashLoss:0})
 function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, settled: LaneState["postStage"]) {
@@ -1267,6 +1267,27 @@ export class TradingEngine {
     else this.childrenByLane.set(id, [lane])
   }
 
+  /** Skip the next 1–5 eligible opens after a new positive last streak. The same streak does not rearm. */
+  private skipPausedOpen(lane: LaneState, policy: { pause?: number; minimal: number; minimalPolarity: string }): boolean {
+    const pause = policy && "pause" in policy ? policy.pause : undefined
+    if (!pause) return false
+    let streak = 0
+    while (streak < lane.samples.length && lane.samples[streak] > 0) streak++
+    const triggered = policy.minimalPolarity === "positive" && streak >= policy.minimal
+    const run = triggered ? (lane.sampleTimes?.[streak - 1] ?? lane.closedCount - streak) : 0
+    let left = lane.pauseLeft ?? 0
+    if (left <= 0 && triggered && run !== lane.pauseRun) {
+      left = pause
+      lane.pauseRun = run
+    }
+    if (left > 0) {
+      lane.pauseLeft = left - 1
+      this.markDirty(lane)
+      return true
+    }
+    lane.pauseLeft = 0
+    return false
+  }
   /** One observed parent entry can feed every eligible child once. Child books own their trades and exits. */
   private processBranches(symbol: string, geometry: StrategyConfig, direction: Direction, candle: Candle,
     coordinations: readonly Coordination[], allowExecution: boolean, emit: (event: EngineEvent) => void): void {
@@ -1284,6 +1305,10 @@ export class TradingEngine {
         this.markDirty(lane)
         return
       }
+      const windowStage: EvaluationStage = stage === "live" ? "exec" : stage
+      const pausePolicy = lane.config.branch?.windows?.[windowStage]
+      const pauseQualified = Boolean(baseGate?.qualified) || (!created && stage !== "live" && Boolean(pausePolicy?.pause) && this.stageWindow(lane, windowStage, candle.timestamp).qualified)
+      if (pausePolicy?.pause && pauseQualified && this.skipPausedOpen(lane, pausePolicy)) return
       const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof)
       if (parent) position.parentPositionId = parent.id
       if (!plan.exec && created && lane.parentProof && stage !== "live") this.registerChild(lane)
@@ -1692,7 +1717,7 @@ export class TradingEngine {
     // Keep only one bounded dashboard view. Price marks and intents are read
     // from current state even when the underlying stage books did not change.
     const key=options.includeCoordinationStats&&laneLimit<=500&&positionLimit<=1000
-      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.includeLastNPolicies===true]) : undefined
+      ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.includeLastNPolicies===true,options.lastNByCoordination===true]) : undefined
     if(key!==undefined&&this.stageSnapshot?.key===key)return this.snapshotView(this.stageSnapshot,options.sharedReadOnly===true)
     const s = this.state.settings
     const lanes: EngineSnapshot["lanes"] = [], openLanes:LaneState[]=[]
@@ -1771,9 +1796,9 @@ export class TradingEngine {
       if(lastNPolicies&&lane.stage!=="live"){
         const policy=lane.config.branch?.windows?.[lane.stage]
         if(policy){
-          const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0])
+          const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0,policy.pause??0,...(options.lastNByCoordination?[lane.coordination]:[])])
           let row=lastNPolicies.get(policyKey)
-          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};lastNPolicies.set(policyKey,row)}
+          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),...(policy.pause?{pause:policy.pause}:{}),...(options.lastNByCoordination?{coordination:lane.coordination}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0};lastNPolicies.set(policyKey,row)}
           row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
           row.qualifiedLanes+=Number(metrics.qualified)
           if(validated){

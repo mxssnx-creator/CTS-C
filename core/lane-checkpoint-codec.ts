@@ -24,6 +24,7 @@ const LANE_KEYS:Record<string,string>={
   symbol:"s",direction:"d",stage:"g",coordination:"o",samples:"a",closedCount:"n",wins:"w",
   netPnl:"p",grossProfit:"f",grossLoss:"l",sampleTimes:"m",untimedSamplesThrough:"u",
   open:"x",admittedAt:"h",lastTimestamp:"t",admissionCount:"q",costTotal:"k",
+  pauseLeft:"pl",pauseRun:"pr",
   admittedClosed:"ec",admittedProfit:"ep",admittedLoss:"el",admittedNetPnl:"en",
   executed:"ex",postStage:"ps",
 }

@@ -38,10 +38,12 @@ const settings: Partial<EngineSettings> = {
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   // Base uses six Long, six distinct Short-size/outcome policies and six Last counts; children each have three Short variants.
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 216 * 3 * 3 * 3)
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 11)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 11 * 4 * 4 * 4)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
-  for (const stage of ["base", "main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["negative"])
+  assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
+  for (const stage of ["main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["positive"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
   const samples = [1,1, 1,1,1,1, ...Array<number>(10).fill(-1)]
@@ -61,9 +63,9 @@ test("Base accepts the added 4-step negative Short windows while retaining prior
   assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
   assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows({}).base.short, [4, 6, 8, 9, 12])
-  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 20, 30, 40, 50, 60])
-  assert.deepEqual(checkExecWindows(undefined).base.shortOutcomesByCount, {4:["negative"],8:["negative"],12:["positive","negative"]})
+  assert.deepEqual(checkExecWindows(undefined).base.short, [4, 8, 12])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 20, 30])
+  assert.equal(checkExecWindows(undefined).base.selected?.length, 11)
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -306,7 +308,7 @@ test("compact Last-N report totals match the full per-lane view without allocati
   const compact=engine.snapshot({laneLimit:0,positionLimit:0,includeLastNPolicies:true})
   assert.ok(full.lanes.length>0)
   assert.equal(compact.lanes.length,0)
-  const groupKey=(stage:string,policy:any)=>JSON.stringify([stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0])
+  const groupKey=(stage:string,policy:any)=>JSON.stringify([stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0,policy.pause??0])
   const grouped=new Map<string,any>()
   const source=(engine as any).state.lanes as Record<string,any>
   for(const metric of full.lanes){

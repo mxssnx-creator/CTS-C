@@ -22,10 +22,25 @@ interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:
 const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,symbolSelection:UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:UNIVERSE_DEFAULTS.minQuoteVolume,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
-// Kline reads default to the documented one-per-second pace. CTS_KLINE_INTERVAL_MS (>= 250) tightens it for mainnet, where
-// 80+ symbols need one closed-minute read each per minute: at 1.05 s only about 57 symbols per minute can stay current.
-const KLINE_INTERVAL_MS = Number.isFinite(Number(process.env.CTS_KLINE_INTERVAL_MS)) && Number(process.env.CTS_KLINE_INTERVAL_MS) >= 250 ? Number(process.env.CTS_KLINE_INTERVAL_MS) : undefined
-const MARKET_CLIENT_OPTIONS: ClientOptions = {minRequestIntervalMs:45,pacePublicMarket:true,...(KLINE_INTERVAL_MS?{klineIntervalMs:KLINE_INTERVAL_MS}:{})}
+const KLINE_INTERVAL_FLOOR_MS = 250
+const KLINE_INTERVAL_DEFAULT_MS = 1050
+/** Leave slack inside the minute so every symbol still gets its closed candle when one read is slow. */
+const KLINE_CYCLE_BUDGET_MS = 55_000
+const explicitKlineInterval = Number(process.env.CTS_KLINE_INTERVAL_MS)
+/**
+ * Public klines default to one request per second. That pace cannot refresh more than about 52 symbols inside the
+ * budget, so a larger book (including the 80-symbol x01 run) tightens only the kline queue. An explicit
+ * CTS_KLINE_INTERVAL_MS of at least 250 ms still wins. The ticker stays on the documented one-per-second schedule.
+ */
+export function klineIntervalForSymbolCount(symbolCount: number, explicit = explicitKlineInterval): number {
+  if (Number.isFinite(explicit) && explicit >= KLINE_INTERVAL_FLOOR_MS) return explicit
+  const count = Number.isInteger(symbolCount) && symbolCount > 0 ? symbolCount : 1
+  if (count * KLINE_INTERVAL_DEFAULT_MS <= KLINE_CYCLE_BUDGET_MS) return KLINE_INTERVAL_DEFAULT_MS
+  return Math.max(KLINE_INTERVAL_FLOOR_MS, Math.floor(KLINE_CYCLE_BUDGET_MS / count))
+}
+export function marketClientOptions(symbolCount: number): ClientOptions {
+  return {minRequestIntervalMs:45,pacePublicMarket:true,klineIntervalMs:klineIntervalForSymbolCount(symbolCount)}
+}
 const TRADE_SLICE_MS = 15
 const HISTORY_QUOTE_WAIT_MS = 2_000
 const HISTORY_REQUESTS = 4
@@ -93,7 +108,8 @@ export class TerminalRuntime {
   private executor:DemoExecutor
   constructor(readonly connectionId:ConnectionId='bingx-x02',readonly store:StateStore=getStore(connectionId),private readonly createClient:(id:ConnectionId,options?:ClientOptions)=>BingxClient=connectionClient) {
     connectionInfo(connectionId)
-    this.client=this.createClient(connectionId,MARKET_CLIENT_OPTIONS)
+    const restoredControl = this.store.get<Control>('control')
+    this.client=this.createClient(connectionId,marketClientOptions(restoredControl?.symbolCount??DEFAULT_CONTROL.symbolCount))
     this.executor=new DemoExecutor(this.store,this.createClient(connectionId),{connectionId,beforeSubmit:()=>this.ensureLease(),validateIntent:intent=>this.validateLiveIntent(intent)})
     const restored = this.store.loadEngineState()
     this.hydratedCheckpointToken=this.store.loadedCheckpointToken()
@@ -102,7 +118,7 @@ export class TerminalRuntime {
     this.engine.setMemoryGuard(getHeapStatistics().heap_size_limit)
     this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))
     if(this.engine.settings.connectionId!==connectionId)throw new Error('Engine checkpoint belongs to another connection')
-    this.control = { ...DEFAULT_CONTROL, ...this.store.get<Control>('control'), warmed: [] }
+    this.control = { ...DEFAULT_CONTROL, ...restoredControl, warmed: [] }
   }
   private validateLiveIntent(intent:import('./types').ExecutionIntent){
     if(!this.control.exchangeExecution||!this.engine.isLiveIntentEligible(intent.positionId))throw new Error('Entry/add signal is no longer active or its qualification changed; no exchange order submitted')
@@ -197,7 +213,7 @@ export class TerminalRuntime {
     if(!connectionCredentials(this.connectionId))throw new Error(`Dedicated ${connectionInfo(this.connectionId).name} credentials are unavailable on the server.`)
     this.quoteGeneration++;this.quoteResult=undefined;this.quoteError=null
     this.accountGeneration++;this.accountError=null;this.accountRetryAt=0
-    this.client = this.createClient(this.connectionId,MARKET_CLIENT_OPTIONS)
+    this.client = this.createClient(this.connectionId,marketClientOptions(this.control.symbolCount))
     this.executor = new DemoExecutor(this.store,this.createClient(this.connectionId),{connectionId:this.connectionId,beforeSubmit:()=>this.ensureLease(),validateIntent:(intent)=>this.validateLiveIntent(intent)})
     const [balance,contracts,quotes] = await Promise.all([this.client.balance(),this.client.contracts(),this.client.quotes()])
     this.ensureLease()
