@@ -6,7 +6,7 @@ export const AUTO_PF_DEFAULTS = {
   autoPfHistory: 40,
   autoPfAdjustment: .75,
   /** Closes of a Set between two Auto PF calculations: the calibration is made once the minimum exists, then kept for this many closes. 1 = every close. */
-  autoPfRecalcEvery: 8,
+  autoPfRecalcEvery: 16,
   autoPfRatio: .2,
   autoPfMax: 2,
 } as const
