@@ -22,7 +22,7 @@ export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1
 /** Before Live, Exec must also pass an independent positive Short-only window of 20 closes. 0 switches it off. */
 export const DEFAULT_EXEC_END_WINDOW = 20
-export type SelectedWindow = { long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number }
+export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number }
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
@@ -119,9 +119,18 @@ function selectedStage(...selected: SelectedWindow[]) {
 const baseSelection = selectedStage(signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
   base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
-  main: selectedStage(signedWindow(10,-4,-2,2), signedWindow(20,-4,3,3), signedWindow(0,0,3)),
-  real: selectedStage(signedWindow(10,0,2), signedWindow(0,-4,2,4), signedWindow(0,0,1)),
-  exec: selectedStage(signedWindow(30,-8,-3,2), signedWindow(0,12,2)),
+  // Explicit step tags apply only to matching static TP geometries. The
+  // untagged lane continues collecting independent samples for every step.
+  main: selectedStage(signedWindow(0,0,1),
+    {...signedWindow(20,-4,2,3),tpStep:1}, {...signedWindow(0,12,-2,5),tpStep:6},
+    {...signedWindow(10,-8,3),tpStep:10}),
+  real: selectedStage(signedWindow(0,0,1),
+    {...signedWindow(20,-8,-1,2),tpStep:1}, {...signedWindow(20,0,-3,2),tpStep:10},
+    {...signedWindow(0,8,4,4),tpStep:14}),
+  exec: selectedStage(signedWindow(0,0,2),
+    {...signedWindow(20,-4,-2,2),tpStep:1}, {...signedWindow(0,0,3,3),tpStep:10},
+    // Preserve the existing TP 8 recovery route outside the measured cohort.
+    {...signedWindow(0,12,2),tpStep:8}),
 }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
@@ -192,11 +201,17 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
         }
         const minimalPolarity = last === 0 ? "positive" : requestedMinimal
-        const key = `${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
+        const tpStep = item.tpStep
+        if (tpStep !== undefined && (stage === "base" || typeof tpStep !== "number" || !Number.isSafeInteger(tpStep) || tpStep < 1))
+          throw new Error("TP step selection requires a positive integer on a child stage")
+        const key = `${tpStep ?? "*"}/${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
         if (seen.has(key)) continue
         seen.add(key)
-        selected.push({ long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}) })
+        selected.push({ ...(tpStep !== undefined ? {tpStep} : {}), long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}) })
       }
+      // A shared row already covers the same policy for every tagged step.
+      selected = selected.filter(w => w.tpStep === undefined || !seen.has(
+        `*/${w.long}/${w.short}/${w.last}/${w.shortPolarity}/${w.minimalPolarity}/${w.pause ?? 0}`))
       fields.long = stage === "base" ? [...new Set(selected.map(item => item.long))].sort((a, b) => a - b) : ["none"]
       fields.short = [...new Set(selected.map(item => item.short))].sort((a, b) => a - b)
       fields.last = [...new Set(selected.map(item => item.last))].sort((a, b) => a - b)
@@ -250,11 +265,23 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   return result
 }
 
-export function execPathCount(windows: ExecWindows): number {
+/** Optional TP restricts the count to routes applicable to that geometry. */
+export function execPathCount(windows: ExecWindows, tpStep?: number): number {
+  if (tpStep === undefined) {
+    const tags = new Set(EXEC_EVALUATION_STAGES.flatMap(stage =>
+      windows[stage].selected?.flatMap(w => w.tpStep === undefined ? [] : [w.tpStep]) ?? []))
+    if (tags.size) {
+      // Shared routes occur in every step. Count them only once.
+      const shared = execPathCount(windows, 0)
+      let total = shared
+      for (const tag of tags) total += execPathCount(windows, tag) - shared
+      return total
+    }
+  }
   return EXEC_EVALUATION_STAGES.reduce((count, stage) => {
     const w = windows[stage]
     const longs = stage === "base" ? w.long : w.long
-    if (w.selected?.length) return count * w.selected.length
+    if (w.selected?.length) return count * (tpStep === undefined ? w.selected.length : w.selected.filter(item=>item.tpStep===undefined||item.tpStep===tpStep).length)
     let variants = 0
     for (const long of longs) for (const short of w.short) for (const last of w.last) {
       const longCount = typeof long === "number" ? long : long === "inherit" ? 1 : 0
@@ -332,7 +359,7 @@ export function signedWindow(long:number, short:number, last:number, pause=0): S
 /** Enumerate one stage at a time for research, without constructing its Cartesian descendants. */
 export function researchWindows(stage:EvaluationStage, includePause=false): SelectedWindow[] {
   const result:SelectedWindow[]=[]
-  for(const long of stage==="base"?[10,20,30,40,50]:[0,10,20,30,40,50])
+  for(const long of stage==="base"?[10,20,30,40,50]:[0,10,20])
     for(const short of [0,4,8,12,-4,-8])for(const last of [0,1,2,3,4,5,-1,-2,-3]){
       if(!long&&!short&&!last)continue
       for(let pause=0;pause<=(includePause&&last?5:0);pause++)result.push(signedWindow(long,short,last,pause))

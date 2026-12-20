@@ -73,7 +73,7 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
 }
 vector<W> grid(bool base){
  vector<W> a;
- for(int l=base?10:0;l<=50;l+=10)for(int s:{0,4,8,12,-4,-8})
+ for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
  for(int m:{0,1,2,3,4,5,-1,-2,-3})for(int p=0;p<=(m?5:0);p++){
   if(!l&&!s&&!m)continue;
   a.push_back({l,s,m,p});

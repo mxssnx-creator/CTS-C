@@ -39,7 +39,7 @@ const settings: Partial<EngineSettings> = {
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   assert.equal(execPathCount(checkExecWindows(LEGACY_MEASURED_WINDOWS)), 704)
   assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 3)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 3 ** 3 * 2)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 54)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
   assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
@@ -749,10 +749,44 @@ test("selected windows validate their own widths and restore only the original s
 test("signed grids retain independent child Long counts and every distinct Pause policy",()=>{
   for(const stage of ["base","main","real","exec"] as const){
     const selected=researchWindows(stage,true)
-    assert.equal(researchWindows(stage).length,stage==="base"?270:323)
-    assert.equal(selected.length,stage==="base"?1470:1763)
-    const raw={...DEFAULT_EXEC_WINDOWS,[stage]:{selected}}
-    assert.deepEqual(checkExecWindows(raw,67)[stage].selected,selected)
-    assert.throws(()=>checkExecWindows(raw,66),/retained samples/)
+    assert.equal(researchWindows(stage).length,stage==="base"?270:161)
+    assert.equal(selected.length,stage==="base"?1470:881)
+    const raw={base:{selected:[{long:10,short:0,last:1}]},[stage]:{selected}}
+    const max = stage==="base"?67:37
+    if(stage!=="base")assert.deepEqual([...new Set(selected.map(w=>w.long))],[0,10,20])
+    assert.deepEqual(checkExecWindows(raw,max)[stage].selected,selected)
+    assert.throws(()=>checkExecWindows(raw,max-1),/retained samples/)
   }
+})
+
+test("TP-specific stage defaults preserve shared windows and never mix sibling steps",()=>{
+ const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
+ const plan=new ParentBranches({strategyExecWindows:windows},true)
+ const source=generateStrategyCatalog("test",settings.catalog!)[0]
+ for(const [tpStep,expected] of [[1,24],[6,6],[8,6],[10,24],[14,6],[3,3]]){
+  assert.equal(execPathCount(windows,tpStep),expected)
+  const geometry={...source,id:"tp"+tpStep,tpStep,stepUnitPct:.1}
+  let lanes=plan.variants(geometry,undefined,"base")
+  for(const stage of ["main","real","exec"] as const){
+   lanes=lanes.flatMap(parent=>plan.variants(parent,"normal",stage))
+   for(const lane of lanes){
+    const w=lane.branch!.windows![stage]!
+    assert.ok(windows[stage].selected!.some(item=>(!item.tpStep||item.tpStep===tpStep)&&
+      item.long===w.long&&item.short===w.short&&item.last===w.minimal&&item.pause===w.pause))
+   }
+  }
+  assert.equal(lanes.length,expected)
+ }
+})
+
+test("TP tags survive settings round trips and cannot duplicate an untagged lane",()=>{
+ const main=DEFAULT_EXEC_WINDOWS.main.selected!
+ const first=main[0]
+ const selected=[{...first,tpStep:1},...main]
+ const checked=checkExecWindows({main:{selected}})
+ assert.deepEqual(checked.main.selected,main)
+ assert.throws(()=>checkExecWindows({base:{selected:[{...first,long:10,tpStep:1}]}}),/TP step/)
+ assert.throws(()=>checkExecWindows({exec:{selected:[{...first,tpStep:0}]}}),/TP step/)
+ const validated=validateConfiguration({...DEFAULTS,strategyExecWindows:DEFAULT_EXEC_WINDOWS})
+ assert.deepEqual(checkExecWindows(validated.strategyExecWindows).main.selected,main)
 })

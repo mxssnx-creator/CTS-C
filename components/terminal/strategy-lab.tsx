@@ -338,9 +338,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
                   {windows.selected && <details className="text-xs sm:col-span-2">
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause settings.</p>
+                    <p className="my-2">Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause and TP-step settings.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
-                      Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
+                      {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
                         onChange={event=>{
                           const pause=Number(event.target.value)||undefined

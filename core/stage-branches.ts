@@ -3,6 +3,10 @@ import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-la
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
 
+function matchesStep(config: StrategyConfig, step?: number): boolean {
+  return step === undefined || (config.stepUnitPct === .1 && config.tpStep === step)
+}
+
 type ChildStage = Exclude<EvaluationStage, "base">
 export type StageCoordinations = Partial<Record<EvaluationStage, readonly Coordination[]>>
 export const BRANCH_COORDINATIONS = ["normal", "axis", "block", "dca", "relate"] as const
@@ -147,7 +151,7 @@ export class ParentBranches {
         const listed = windows.selected
         configs = []
         if (listed?.length) {
-          for (const item of listed) configs.push(this.make(parent, coordination, stage, undefined, this.policy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, stage === "exec" && item.short === 10 ? EXEC_SHORT_MIN_WINS : undefined, item.pause)))
+          for (const item of listed) if (matchesStep(parent,item.tpStep)) configs.push(this.make(parent, coordination, stage, undefined, this.policy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, stage === "exec" && item.short === 10 ? EXEC_SHORT_MIN_WINS : undefined, item.pause)))
         } else {
         const longs = windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long)
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
@@ -200,7 +204,7 @@ export class ParentBranches {
         if (!policy || !policy.lastRequiresPF || !blockRequired(policy) ||
             policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined)) return
         if (listed?.length) {
-          if (!listed.some(item => item.long === policy.long && item.short === policy.short && item.last === policy.minimal &&
+          if (!listed.some(item => matchesStep(geometry,item.tpStep) && item.long === policy.long && item.short === policy.short && item.last === policy.minimal &&
               item.shortPolarity === policy.shortPolarity && item.minimalPolarity === policy.minimalPolarity && item.pause === policy.pause)) return
         } else {
           if (policy.pause !== undefined || !windows.short.includes(policy.short) || !windows.last.includes(policy.minimal) ||
