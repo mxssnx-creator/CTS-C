@@ -6,8 +6,9 @@ import json
 import re
 import sys
 
-def screen(paths, floor=1.10, minimum=30):
+def screen(paths):
     totals = collections.defaultdict(collections.Counter)
+    passed = collections.defaultdict(list)
     markets = collections.defaultdict(set)
     seen = set()
     cohort = None
@@ -21,6 +22,27 @@ def screen(paths, floor=1.10, minimum=30):
         if run['symbol'] in seen:
             raise ValueError('Duplicate market. Compare window books and End settings separately.')
         seen.add(run['symbol'])
+        if 'baseSets' not in run:
+            raise ValueError('Replay lacks validated Base sets. Rerun thin-engine.mjs.')
+        for geometry in run.get('geometries', []):
+            match = re.fullmatch(r'v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)',geometry)
+            if not match:
+                raise ValueError(geometry)
+            totals[(*match.groups()[:4],geometry)].update({})
+        ids = set()
+        for item in run['baseSets']:
+            if item['id'] in ids or not (item['count'] > 0 and item['profit'] > 0 and
+                    item['loss'] >= 0 and item['floor'] >= 1 and
+                    item['profit'] >= item['floor'] * item['loss']):
+                raise ValueError('Duplicate or invalid Base evidence')
+            ids.add(item['id'])
+            geometry = item['config'].split('.branch2.')[0]
+            passed[geometry].append(item)
+            markets[geometry].add(run['symbol'])
+            match = re.fullmatch(r'v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)',geometry)
+            if not match:
+                raise ValueError(geometry)
+            totals[(*match.groups()[:4],geometry)].update({})
         for key, row in run['rows'].items():
             _, stage, config = key.split('|')
             if stage != 'base':
@@ -31,22 +53,21 @@ def screen(paths, floor=1.10, minimum=30):
                 raise ValueError('Expected static TP and SL steps in '+geometry)
             group = (*match.groups()[:4],geometry)
             totals[group].update(row)
-            if row['post']:
-                markets[group].add(run['symbol'])
     for group, row in sorted(totals.items()):
         ret = row['g']/row['l'] if row['l'] else None
         cash = row['cg']/row['cl'] if row['cl'] else None
-        decision = 'collect'
-        if row['post'] >= minimum and len(markets[group]) >= 2 and cash is not None and ret is not None:
-            decision = 'candidate' if cash >= floor else 'review' if cash >= 1 or ret >= floor else 'hold'
-        yield [*group,row['post'],len(markets[group]),ret,cash,decision]
+        sets = passed[group[-1]]
+        gain = sum(x['profit'] for x in sets)
+        loss = sum(x['loss'] for x in sets)
+        gate = gain/loss if loss else 'no losses' if gain else ''
+        yield [*group,len(sets),len(markets[group[-1]]),gate,
+               min((x['floor'] for x in sets),default=''),max((x['floor'] for x in sets),default=''),
+               row['post'],ret,cash,'accept' if sets else 'collect']
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('paths',nargs='+')
-    parser.add_argument('--floor',type=float,default=1.10)
-    parser.add_argument('--minimum',type=int,default=30)
     args = parser.parse_args()
     writer = csv.writer(sys.stdout)
-    writer.writerow(['Indication','Range','TP','SL','Exact geometry','Later closes','Markets','Return PF','Cash PF','Default review'])
-    writer.writerows(screen(args.paths,args.floor,args.minimum))
+    writer.writerow(['Indication','Range','TP','SL','Exact geometry','Valid Base sets','Valid markets','Base PF','Floor min','Floor max','Later closes','Later PF','Later cash PF','Default review'])
+    writer.writerows(screen(args.paths))

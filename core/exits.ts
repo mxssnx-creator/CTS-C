@@ -35,7 +35,7 @@ function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timest
   const move=sign*(price-entry)/entry*100
   const peakMove=sign*(peak-entry)/entry*100
   const start=input.trailStartPct??input.takeProfitPct
-  const trailingActive=trailingEnabled===false?input.trailingActive===true:(input.trailingActive===true||peakMove>=start)
+  const trailingActive=trailingEnabled===false?input.trailingActive===true:(input.trailingActive===true||peakMove+1e-12>=start)
   const initial=entry*(1-sign*input.stopLossPct/100)
   const base=input.trailDistancePct??input.stopLossPct
   const previous=input.trailingStopPrice??initial
@@ -47,7 +47,7 @@ function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timest
       const ratio=input.trailRatio??.5
       const rangeAt=(at:number)=>Math.max(base,ratio*Math.max(0,sign*(at-entry)/entry*100))
       // A position that has no anchor yet (first arm) updates immediately from its peak.
-      if(!(anchor>0)||sign*(peak-anchor)>=entry*rangeAt(anchor)/100*ratio){
+      if(!(anchor>0)||sign*(peak-anchor)+entry*1e-14>=entry*rangeAt(anchor)/100*ratio){
         anchor=peak
         const next=peak-sign*entry*rangeAt(peak)/100
         candidate=sign===1?Math.max(held,next):Math.min(held,next)
@@ -58,8 +58,8 @@ function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timest
     }
     stop=candidate
   }
-  const reason:ExitReason|undefined=sign*(price-stop)<=0?(trailingActive?"trailing_stop":"stop_loss")
-    :move>=input.takeProfitPct?"take_profit"
+  const reason:ExitReason|undefined=sign*(price-stop)<=input.entryPrice*1e-14?(trailingActive?"trailing_stop":"stop_loss")
+    :move+1e-12>=input.takeProfitPct?"take_profit"
     :input.maxHoldMinutes>0&&timestamp-input.openedAt>=input.maxHoldMinutes*60_000?"max_hold":undefined
   out.peak=peak;out.stop=stop;out.trailingActive=trailingActive;out.reason=reason;out.anchor=anchor
   return out
@@ -71,7 +71,7 @@ function evaluateExit(out:ExitResult,input:Omit<ExitInput,'price'|'timestamp'>&P
   const move=sign*(price-input.entryPrice)/input.entryPrice*100
   const peakMove=sign*(peak-input.entryPrice)/input.entryPrice*100
   const immediate = input.exitMode === "trailing-only" || input.exitMode === "trailing-only-fixed"
-  const trailingActive=input.exitMode!=="fixed"&&(trailingEnabled===false?input.trailingActive===true:(input.trailingActive===true||immediate||peakMove>=input.takeProfitPct))
+  const trailingActive=input.exitMode!=="fixed"&&(trailingEnabled===false?input.trailingActive===true:(input.trailingActive===true||immediate||peakMove+1e-12>=input.takeProfitPct))
   const initial=input.entryPrice*(1-sign*input.stopLossPct/100)
   const gapReference = isFixedTrailing(input.exitMode)
     ? input.trailingReferencePrice ?? input.entryPrice
@@ -79,8 +79,8 @@ function evaluateExit(out:ExitResult,input:Omit<ExitInput,'price'|'timestamp'>&P
   const trail=peak-sign*gapReference*(input.trailDistancePct??input.stopLossPct)/100
   const previous=input.trailingStopPrice??initial
   const stop=trailingEnabled===false?(sign===1?Math.max(initial,previous):Math.min(initial,previous)):trailingActive?(sign===1?Math.max(initial,trail,previous):Math.min(initial,trail,previous)):initial
-  const reason:ExitReason|undefined=sign*(price-stop)<=0?(trailingActive?"trailing_stop":"stop_loss")
-    :input.exitMode==="fixed"&&move>=input.takeProfitPct?"take_profit"
+  const reason:ExitReason|undefined=sign*(price-stop)<=input.entryPrice*1e-14?(trailingActive?"trailing_stop":"stop_loss")
+    :input.exitMode==="fixed"&&move+1e-12>=input.takeProfitPct?"take_profit"
     :input.maxHoldMinutes>0&&timestamp-input.openedAt>=input.maxHoldMinutes*60_000?"max_hold":undefined
   out.peak=peak;out.stop=stop;out.trailingActive=trailingActive;out.reason=reason;out.anchor=0
   return out

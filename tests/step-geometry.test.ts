@@ -19,8 +19,8 @@ test('the range grids are the static step ranges of the operator, one step = 0.1
   assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(1, 6), sl: range(1, 12)})
   assert.deepEqual(STEP_DOMAIN.Minimal, {tp: range(5, 10), sl: range(3, 16)})
   assert.deepEqual(STEP_DOMAIN.Short, {tp: range(8, 14), sl: range(4, 20)})
-  assert.deepEqual(TRAIL_BASE_DOMAIN, [1, 2, 4, 6, 8, 10, 12])
-  assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 4, 6, 8])
+  assert.deepEqual(TRAIL_BASE_DOMAIN, [1, 2, 3, 4, 5, 6, 8, 10, 12])
+  assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 3, 4, 5, 6, 8])
   assert.deepEqual(TRAIL_RATIO_DOMAIN, [0.2, 0.3, 0.4, 0.5, 0.6])
   assert.equal(checkStepSettings({}).unitPct, 0.1)
 })
@@ -53,7 +53,7 @@ test('the full grid counts every TP x SL pair under the SL / TP limit plus the t
     assert.equal(new Set(configs.map(config => config.id)).size, configs.length, 'every geometry has its own id')
     assert.ok(configs.every(config => config.catalogVersion === 5 && config.id.startsWith('v5_')))
   }
-  assert.equal(expectedCount('Micro', 2.5), 4296)
+  assert.equal(expectedCount('Micro', 2.5), 8046)
 })
 
 test('no generated stop is wider than the limit times its take-profit, in any range, mode or limit', () => {
@@ -219,4 +219,17 @@ test('the replay applies bracket trailing end to end from catalog distances', ()
   assert.equal(positions.length, 1)
   assert.equal(positions[0].exit_reason, 'trailing_stop')
   assert.equal(positions[0].exit_price, 100.2, 'peak 100.60 less a 0.31% gap first triggers at 100.20')
+})
+
+test('cost-inclusive one-step boundaries arm and settle on both sides',()=>{
+  for(const direction of ['long','short'] as const){
+    const sign=direction==='long'?1:-1
+    const input={...long,direction,peak:100,timestamp:60000,takeProfitPct:.51,stopLossPct:.21,trailStartPct:.21,trailDistancePct:.21}
+    for(const exitMode of ['bracket-trail-fixed','bracket-trail-dynamic'] as const){
+      assert.equal(observedExit({...input,exitMode,price:100+sign*.21}).trailingActive,true)
+      assert.equal(observedExit({...input,exitMode,price:100+sign*.209999}).trailingActive,false)
+      assert.equal(observedExit({...input,exitMode,price:100+sign*.51}).reason,'take_profit')
+      assert.equal(observedExit({...input,exitMode,price:100-sign*.21}).reason,'stop_loss')
+    }
+  }
 })

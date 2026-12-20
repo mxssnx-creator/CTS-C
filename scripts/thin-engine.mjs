@@ -1,4 +1,5 @@
-// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate thin|default|squeeze|recovery [10,14,20,40] [signed-window-book.json]
+// Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail [10,14,20,40] [signed-window-book.json]
+import {generateEngineCatalog} from '../core/catalog.ts'
 import {readFileSync} from 'node:fs'
 import {TradingEngine,DEFAULT_ENGINE_SETTINGS as defaults} from '../core/engine.ts'
 import {checkExecWindows,signedWindow,DEFAULT_EXEC_WINDOWS} from '../core/last-n-grid.ts'
@@ -11,10 +12,10 @@ const split=Number(process.env.CTS_REPLAY_SPLIT??28800)
 const autoPf=process.env.CTS_REPLAY_AUTO_PF===undefined?plan!=='squeeze':process.env.CTS_REPLAY_AUTO_PF==='1'
 if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
 const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
-if(!['thin','default','squeeze','recovery'].includes(plan)||!['normal','dca','block','relate'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
+if(!['thin','default','squeeze','recovery','trail'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
 const coordinations={
- axis:{...defaults.coordinations.axis,enabled:false},
+ axis:{...defaults.coordinations.axis,enabled:coord==='axis'},
  dca:{enabled:coord==='dca',steps:d.dcaSteps,distancePct:d.dcaDistancePct,multiplier:d.dcaMultiplier},
  block:{enabled:coord==='block',steps:b.blockSteps,ratio:b.blockVolumeRatio,mode:b.blockMode,behavior:b.blockBehavior},
  relate:{...defaults.coordinations.relate,enabled:coord==='relate',ratio:r.relateRatio,steps:r.relateSteps,stepMode:r.relateStepMode,maxMultiplier:r.relateMaxMultiplier,
@@ -22,13 +23,20 @@ const coordinations={
 const stages=['base','main','real','exec','live']
 const overrides=process.argv[6]?JSON.parse(readFileSync(process.argv[6])):undefined
 const windowBook=overrides?checkExecWindows(Object.fromEntries(stages.slice(0,4).map(s=>[s,{selected:overrides[s].map(w=>signedWindow(...w))}]))):undefined
+const trail=plan==='trail'?{
+ strategyIndicationTypes:['Active_Squeeze_Release','Break','Trend_Efficiency','Bollinger_Bounce'],
+ strategyEnabledRanges:['Micro','Minimal','Short'],strategyRangeTpSteps:{Micro:[3],Minimal:[6,10],Short:[8,12]},
+ strategyRangeSlSteps:{Micro:[3],Minimal:[6],Short:[8]},
+ strategyExitModes:['fixed','bracket-trail-fixed','bracket-trail-dynamic'],
+ strategyTrailStartSteps:[3,5],strategyTrailBaseSteps:[1],strategyTrailRatios:[.5],
+}: {}
 const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:endWindow,
  catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:autoPf,
  strategyExecWindows:plan==='thin'?thinWindows():DEFAULT_EXEC_WINDOWS,
  strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
  strategyIndicationTypes:['Active_Trend','Active_VWAP_Reclaim','Active_CMF_Reversal','Active_Keltner_Impulse'],
  strategyEnabledRanges:['Micro','Minimal','Short'],
- strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
+ strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
 const rows={},events=[],decisions={}
 engine.observeStageDecisions(d=>{if(d.timestamp<bars[warmup].timestamp)return; const key=[d.stage,d.reason].join('|');decisions[key]=(decisions[key]??0)+1})
 let proofs=0
@@ -57,10 +65,17 @@ engine.observeStageCloses(t=>{
  }
 })
 engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
-const snapshot=engine.snapshot({laneLimit:0,positionLimit:0,includeLastNPolicies:true,sharedReadOnly:true})
-if(snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:plan==='recovery'?3:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
+const snapshot=engine.snapshot({laneLimit:Infinity,laneStage:"base",positionLimit:0,includeLastNPolicies:true,sharedReadOnly:true})
+if(!snapshot.catalogCount||plan!=='trail'&&snapshot.catalogCount!==lookbacks.length*(plan==='squeeze'?2:plan==='recovery'?3:16)||engine.pendingIntents().length)throw Error('Catalog or orders')
 for(const [k,v] of Object.entries(rows))if(k.includes('|exec|')){
  const live=rows[k.replace('|exec|','|live|')]
  for(const f of ['funded','fg','fl','fee'])if(Math.abs(v[f]-(live?.[f]??0))>1e-8)throw Error('Live divergence')
 }
-console.log(JSON.stringify({symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))
+// Snapshot each independent Base decision once, even when several children used it.
+const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination===coord).map(l=>{
+ if(!l.qualified||l.count!==l.required||!(l.profitFactor>=l.minPF)||!(l.profit>0)||!(l.loss>=0))throw Error('Invalid Base decision')
+ return {id:l.id,config:l.configId,side:l.direction,count:l.count,profit:l.profit,loss:l.loss,floor:l.minPF}
+})
+const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
+if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
+console.log(JSON.stringify({geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,warmup,split,autoPf,decisions,proofs,rows,events,policies:snapshot.lastNPolicies}))

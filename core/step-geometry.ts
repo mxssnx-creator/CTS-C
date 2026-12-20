@@ -6,7 +6,7 @@
  *
  * Range grids (integers, in steps):
  *   Micro    TP 1-6   SL 1-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
- * Trailing (every range): base distance 1 or 2-12 step 2, start 1 or 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
+ * Trailing (every range): base distance 1-6, 8, 10, 12, start 1-6, 8, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
  *
  * Trailing keeps TP and SL in force ("bracket"). It arms once the peak move reaches the start distance:
  *   fixed    the stop follows every new peak at the constant base distance.
@@ -59,8 +59,8 @@ export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number
   "Low-Range": { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
 }
 
-export const TRAIL_BASE_DOMAIN = [1,...grid(2, 12, 2)]
-export const TRAIL_START_DOMAIN = [1,...grid(2, 8, 2)]
+export const TRAIL_BASE_DOMAIN = [1,2,3,4,5,6,8,10,12]
+export const TRAIL_START_DOMAIN = [1,2,3,4,5,6,8]
 export const TRAIL_RATIO_DOMAIN = grid(0.2, 0.6, 0.1)
 export const TRAIL_RATIO_DEFAULT = 0.5
 export const TRAIL_BASE_DEFAULT = [4]
