@@ -374,7 +374,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     <p className="terminal-muted mb-2">Exact windows are active. Each row is an independent Set; the row's Long, Short, Last, sign and TP step are authoritative.</p>
                     <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Direct 0/0/0 collects immediately. Promotion requires at least 4 prior closes and uses up to 20. Pause skips eligible opens once per matching streak.</p>
+                    <p className="my-2">Direct 0/0/0 accepts eligible parent entries immediately. Its PF uses closed results only. Other windows need all configured samples. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}

@@ -361,8 +361,6 @@ export function validateObservedCandles(candles:readonly Candle[]):void{
     previous=candle.timestamp
   }
 }
-const DIRECT_MIN_CLOSES = 4
-
 export class TradingEngine {
   private stageCloseObserver?: (trade: Readonly<ClosedTrade>) => void
   private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;timestamp:number;reason:StageDecisionReason}>) => void
@@ -914,9 +912,9 @@ export class TradingEngine {
     const settings = this.state.settings
     const ownBlocks = config?.branch?.windows?.[source]
     const minPF = this.stageMinimum(config, source)
-    // Zero disables signed filters only. Collect immediately, but never promote
-    // with fewer closes than the first nonzero Short preset. Include the minimum in the persisted lane identity.
-    if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true, minimum:DIRECT_MIN_CLOSES}
+    // Direct admission has no sample gate. The first close starts the
+    // independent PF evaluation, which grows to the last 20 closed results.
+    if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true}
     if (ownBlocks) return { required: blockRequired(ownBlocks), minPF, blocks: ownBlocks }
     if (source === "exec") return { required: 1, minPF, blocks: undefined }
     const own = config?.stageLastN?.[source]
@@ -927,10 +925,10 @@ export class TradingEngine {
     const { required, minPF, blocks, direct } = this.stageWindowPolicy(lane?.config, source)
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
     const context=lane&&scope!=="config"?this.contextEvidence(lane,before):undefined
-    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(DIRECT_MIN_CLOSES,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
+    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const configEvidence=this.configWindows.evidence(lane,before,(blocks?blockRequired(blocks):required)+autoHistory)
-    const width=direct ? Math.max(DIRECT_MIN_CLOSES,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
+    const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
     const wide=windowMetrics(configEvidence,width,minPF,blocks)
     if(scope==="config")return {...wide,windowScope:scope,windowKey:this.configWindowKey(lane)}
     const own=windowMetrics(context,width,minPF,blocks)
@@ -1001,15 +999,40 @@ export class TradingEngine {
     if(scope!=="both"&&proof.configWindow)return false
     return true
   }
+  // A direct relation can accept the current parent entry without claiming
+  // a measured PF. Never reuse this permission for a signed or measured window.
+  private directProof(lane: LaneState, stage: EvaluationStage, checkedAt: number, window: StageWindowResult, end?:StageWindowResult, continuation?:StageWindowResult): GateProof {
+    const policy=this.stageWindowPolicy(lane.config,stage)
+    if(!policy.direct)throw new Error("Missing direct window")
+    const proof=this.gateProof(lane,stage,checkedAt,{
+      count:0,required:0,minPF:policy.minPF,profit:null,loss:null,profitFactor:null,
+      pfState:"empty",enoughSamples:false,qualified:false,windowScope:this.stageScope(lane.config),
+      ...(lane.config.maxWindowDrawdownPct===undefined?{}:{
+        maxDrawdownPct:lane.config.maxWindowDrawdownPct,
+        drawdownPct:Math.max(window.drawdownPct??0,window.configWindow?.drawdownPct??0)
+      })
+    },end,continuation)
+    return {...proof,directAdmission:true}
+  }
   private validGateProof(proof: GateProof, config: StrategyConfig, source: EvaluationStage, scope: StageWindowScope): boolean {
     const { required, blocks, minPF, direct } = this.stageWindowPolicy(config,source)
+    if(proof.directAdmission!==undefined){
+      if(!direct||proof.directAdmission!==true||proof.qualified!==false||proof.stage!==source||
+          proof.count!==0||proof.required!==0||proof.profitFactor!==null||proof.pfState!=="empty"||
+          proof.minPF!==minPF||proof.windowScope!==scope||!Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||
+          proof.configWindow||proof.autoPf||proof.blockPolicyKey||proof.maxDrawdownPct!==config.maxWindowDrawdownPct)return false
+      if(config.maxWindowDrawdownPct===undefined ? proof.drawdownPct!==undefined :
+        !Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>config.maxWindowDrawdownPct)return false
+      if(source==="exec"&&!endCounts(this.state.settings,config,"exec").length)return false
+      return this.validFinalProof(proof,config,source,scope)
+    }
     if (!validAutoPfEvidence(config.autoPfPolicy,proof.autoPf)) return false
     const floor = Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,proof.autoPf))
     const cap = config.maxWindowDrawdownPct
     if (proof.stage!==source||!proof.qualified||!passedRatio(proof)||(proof.windowScope??"context")!==scope||
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
-        proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<DIRECT_MIN_CLOSES||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
+        proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<1||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
         !matchesBlockKey(proof.blockPolicyKey,blocks)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
@@ -1021,6 +1044,9 @@ export class TradingEngine {
       if(cap!==undefined&&(!Number.isFinite(wide.drawdownPct)||wide.drawdownPct!<0||wide.drawdownPct!>cap))return false
       if((wide.maxDrawdownPct??0)!==(cap??0))return false
     }
+    return this.validFinalProof(proof,config,source,scope)
+  }
+  private validFinalProof(proof: GateProof, config: StrategyConfig, source: EvaluationStage, scope: StageWindowScope): boolean {
     const execCounts=endCounts(this.state.settings,config,"exec")
     if(source!=="exec"||!execCounts.length)return proof.endGate===undefined&&proof.continuation===undefined
     if(!this.validEndGateProof(proof.endGate,config,execCounts,scope,proof.checkedAt,false))return false
@@ -1123,7 +1149,7 @@ export class TradingEngine {
         if(!this.validLineage(lane))throw new Error('Processed set lineage does not match this configuration')
       }else admission=LAST_N_STAGES.slice(0,depth).map(proof)
     }
-    if(admission?.some(proof=>!proof.qualified))throw new Error('Cannot admit a trade without its own qualified parent evidence')
+    if(admission?.some(proof=>!proof.qualified&&!proof.directAdmission))throw new Error('Cannot admit a trade without its own qualified parent evidence')
     const total = s.baseNotional * (s.volumeFactor / SYSTEM_VOLUME_DIVISOR)*(s.volumeRatios?.[lane.coordination]??1)*this.laneVolumeFactor(lane.coordination,lane.config,lane.symbol)
     const relateEvidence = lane.coordination === "relate" && lane.stage !== "base" && !mirror
       ? this.contextEvidence(lane,candle.timestamp) : undefined
@@ -1210,7 +1236,7 @@ export class TradingEngine {
     if(lane.costTotal!==undefined)lane.costTotal+=cost
     lane.grossProfit += Math.max(0, netReturnPct); lane.grossLoss += Math.max(0, -netReturnPct)
     const depth = lane.stage === "live" && !lane.config.branch?.windows ? LEGACY_STAGES.indexOf("live") : STAGE_INDEX[lane.stage]
-    if(lane.stage!=='base'&&open.admission?.length===depth&&open.admission.every(p=>p.qualified&&
+    if(lane.stage!=='base'&&open.admission?.length===depth&&open.admission.every(p=>(p.qualified||p.directAdmission)&&
       (!lane.config.branch?.windows||p.count===p.required&&p.checkedAt===open.openedAt))){
       lane.admittedClosed=(lane.admittedClosed??0)+1;lane.admittedProfit=(lane.admittedProfit??0)+Math.max(0,netReturnPct);lane.admittedLoss=(lane.admittedLoss??0)+Math.max(0,-netReturnPct);lane.admittedNetPnl=(lane.admittedNetPnl??0)+netPnl
     }
@@ -1442,11 +1468,15 @@ export class TradingEngine {
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
       const scoped: StageWindowResult = gate!
-      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
+      const directAdmission=plan.exec && !scoped.qualified && pausePolicy && blockRequired(pausePolicy)===0 &&
+        scoped.pfState!=="unknown" && scoped.configWindow?.pfState!=="unknown" &&
+        (config.maxWindowDrawdownPct===undefined || Math.max(scoped.drawdownPct??0,scoped.configWindow?.drawdownPct??0)<=config.maxWindowDrawdownPct) &&
+        (stage!=="exec" || endSamples(s,config,"exec")>0)
+      if (plan.exec && !directAdmission && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
       if(scoped.qualified)decision("qualified")
       // Config scope follows CTS-G: the direction-specific set tape is pooled
       // across symbols. `both` explicitly adds the exact market lane check.
-      const qualified = scoped.qualified
+      const qualified = scoped.qualified || directAdmission
       const final = stage === this.finalGate
       let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
       if (final) {
@@ -1460,7 +1490,9 @@ export class TradingEngine {
         }
       }
       const nextProof = plan.exec ? [...(entryProof ?? []),
-        this.immutableProof(this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult))] : undefined
+        this.immutableProof(directAdmission
+          ? this.directProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult)
+          : this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult))] : undefined
       if (final) {
         // Every Exec configuration with its own qualified End proof gets an
         // independent Live continuation lane and funding decision.

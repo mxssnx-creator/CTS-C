@@ -278,7 +278,7 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
  assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
 })
 
-test("direct lanes start immediately but each TP must earn its own stage and End proofs",()=>{
+test("direct lanes accept immediately and each TP must earn its own End proof",()=>{
   const direct={selected:[{long:0,short:0,last:0}]}
   const engine=new TradingEngine({...base,catalog:{...base.catalog,strategyTpSteps:[2,3],
     strategyExecWindows:checkExecWindows({base:direct,main:direct,real:direct,exec:direct})}})
@@ -295,6 +295,14 @@ test("direct lanes start immediately but each TP must earn its own stage and End
         assert.equal(proofs.length,4)
         for(const proof of proofs){
           const floors=progressiveStagePfFloors(lane.config,engine.settings)
+          if(proof.stage!=="exec"){
+            assert.equal(proof.directAdmission,true)
+            assert.equal(proof.profitFactor,null)
+            assert.equal(proof.pfState,"empty")
+            assert.equal(proof.count,0)
+            assert.equal(proof.qualified,false)
+            continue
+          }
           assert.ok(proof.qualified && proof.count>=1 && proof.count<=20 && proof.count===proof.required)
           assert.ok(proof.minPF>=floors[proof.stage as keyof typeof floors])
           assert.ok(proof.profitFactor!>=proof.minPF)

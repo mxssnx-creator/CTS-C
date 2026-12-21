@@ -830,7 +830,7 @@ test("TP summaries preserve independent floors, qualified sets, promotion and fu
   assert.deepEqual(TradingEngine.fromSerialized(engine.serializeState()).snapshot().stages,snapshot.stages)
 })
 
-test("direct and measured siblings reuse each parent Set and only promote on earlier closed samples",()=>{
+test("direct siblings accept immediately and measured siblings reuse each parent Set with earlier closes",()=>{
   const child={long:["none"],short:[0,4],last:[0]}
   const strategyExecWindows={base:{long:[0],short:[0],last:[0]},main:child,real:child,exec:child}
   for(const scope of ["context","config","both"] as const){
@@ -858,13 +858,34 @@ test("direct and measured siblings reuse each parent Set and only promote on ear
         assert.equal(lane.closedCount,counts.get(lane.id)?.length)
       }
     }
+    for(const stage of ["main","real","exec"] as const){
+      const first=new Map<string,number>()
+      for(const t of closed)for(const proof of t.admission??[]){
+        if(proof.stage===stage&&!first.has(proof.laneId))first.set(proof.laneId,proof.count)
+      }
+      assert.deepEqual([...new Set(first.values())].sort(),stage==="exec"?[1,4]:[0,4])
+    }
     for(const t of closed){
       if(t.stage==="base")continue
       const parent=byId.get(t.parentPositionId!)!
       assert.equal(parent.openedAt,t.openedAt)
       assert.equal(parent.laneId,t.admission!.at(-1)!.laneId)
       for(const proof of t.admission!){
-        assert.ok(proof.qualified&&proof.required>=4&&proof.count===proof.required)
+        const source=book[proof.laneId]
+        assert.ok(proof.stage!=="live")
+        const width=source.config.branch!.windows![proof.stage]!.short
+        const prior=counts.get(proof.laneId)!.filter(at=>at<t.openedAt).length
+        if(proof.directAdmission){
+          assert.equal(width,0)
+          assert.equal(prior,0)
+          assert.equal(proof.profitFactor,null)
+          assert.equal(proof.qualified,false)
+          assert.equal(proof.checkedAt,t.openedAt)
+          continue
+        }
+        assert.ok(proof.qualified&&proof.count===proof.required)
+        assert.equal(proof.required,width===0?Math.min(20,prior):4)
+        assert.ok(proof.required>0)
         assert.equal(proof.checkedAt,t.openedAt)
         assert.ok(counts.get(proof.laneId)![proof.required-1]<t.openedAt)
       }
