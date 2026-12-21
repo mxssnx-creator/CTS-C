@@ -23,3 +23,20 @@ Append `--extended` to the projection to include Long 60 on Base, 30 and 40 on c
 The study used 80 aligned symbols ending 2026-12-20 00:00 UTC, eight days of history, then December 14–16 and December 17–19. Entries crossing the split are excluded from both outcome tables. Each funded Exec trade is mirrored in Live and counted once. Metrics from different variants overlap. A capital allocation across markets is not simulated.
 
 The final research profile keeps selected signed and paused windows from comparison with an otherwise identical run with Pause disabled. It uses both periods to refine the shortlist. The second period is therefore exploratory. On that period the direct profile produced 132 Exec continuations at PF 1.466 and 43 funded paper closes at cash PF 1.111. The shortlist produced 189 at 1.524 and 56 at 1.217. All 56 were on MMT with 36 distinct direction and entry/exit time combinations. An earlier two-period check on December 6–11 with five days of history produced zero funded closes. These results do not support enabling this shortlist globally.
+
+## Signed Last with Next
+
+Choose an exact window in the strategy lab for Base, Main, Real or Exec. Add a Next sibling with its own Long, signed Short, signed Last (1 to 5 in either direction), count (1 to 5) and optional TP step. A positive Last block must meet its effective PF floor. A negative Last requires a negative net result. The first qualifying entry uses slot one. Only the Last trigger carries over for the remaining slots. Long and Short retain their offsets, and the current overall PF, minimum sample count, Auto PF, risk, parent and Exec End gates continue to apply. A blocked opportunity consumes no slot. Each eligible stage entry spends one slot regardless of the number of child lanes. The Live mirror retains its own funding test.
+
+After the final slot, a still-matching Last signal cannot start another run until it clears. A lane keeps collecting its own closed results during the wait. Reading statistics cannot advance a run. Pause and Next are separate sibling policies. Existing presets and connections stay unchanged.
+
+For the longer screen, use 19 days of aligned one-minute data per market. Five days warm the engine. The first seven-day interval selects candidates, the second checks them. The projection uses frozen fills and static floors. Verify candidates against a fresh replay with Auto PF and compare the same source, stage and TP against the direct profile and an otherwise identical window without Next.
+
+```sh
+CTS_STAGE_TAPES=1 node --import tsx scripts/stage-audit.mjs "$INPUT" research-data/stage-direct-80.json /tmp/next-direct 0 1 5 7
+g++ -O3 -std=c++17 scripts/window-screen.cpp -o /tmp/cts-screen
+python3 scripts/stage-tape-screen.py /tmp/cts-screen /tmp/next-direct 27360 --by-step --next > /tmp/next-windows.csv
+python3 scripts/pause-candidates.py /tmp/next-windows.csv research-data/stage-direct-80.json > /tmp/next-candidates.json
+node --import tsx scripts/stage-audit.mjs "$INPUT" /tmp/next-candidates.json /tmp/next-check 0 1 5 7
+python3 scripts/tp-defaults.py /tmp/next-check/*.json > /tmp/next-base.csv
+```

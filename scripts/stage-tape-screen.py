@@ -32,7 +32,7 @@ def distance_floor(data, config, stage):
     return floor
 
 
-def project(binary, directory, finish, by_step=False, extended=False):
+def project(binary, directory, finish, by_step=False, extended=False, include_next=False):
     groups = defaultdict(list)
     floors = defaultdict(set)
     seen = set()
@@ -73,7 +73,7 @@ def project(binary, directory, finish, by_step=False, extended=False):
     if not seen:
         raise ValueError('No stage tapes')
     out = csv.writer(sys.stdout)
-    out.writerow(['coord','stage'] + (['tpStep','minPF'] if by_step else []) + 'long short last pause fold lanes own skips post gain loss cashGain cashLoss'.split())
+    out.writerow(['coord','stage'] + (['tpStep','minPF'] if by_step else []) + ['long','short','last','pause'] + (['next'] if include_next else []) + 'fold lanes own skips post gain loss cashGain cashLoss'.split())
     for key,lines in sorted(groups.items()):
         coord,stage = key[:2]
         prefix = list(key)
@@ -81,7 +81,7 @@ def project(binary, directory, finish, by_step=False, extended=False):
             distinct = floors[key]
             prefix.append(round(next(iter(distinct)), 10) if len(distinct) == 1 else 'mixed')
         header = f'{cohort[0]} {cohort[1]} {finish}'
-        result = subprocess.run([binary,'--tapes',str(minimum),stage] + (['--extended'] if extended else []), input='\n'.join([header,*lines])+'\n',
+        result = subprocess.run([binary,'--tapes',str(minimum),stage] + (['--next'] if include_next else ['--extended'] if extended else []), input='\n'.join([header,*lines])+'\n',
                                 text=True,capture_output=True,check=True)
         for row in csv.reader(result.stdout.splitlines()):
             out.writerow([*prefix,*row])
@@ -92,5 +92,7 @@ if __name__ == '__main__':
     parser.add_argument('directory')
     parser.add_argument('finish', type=int)
     parser.add_argument('--by-step',action='store_true',help='Keep separate TP-step results and progressive floors')
-    parser.add_argument('--extended',action='store_true',help='Include Base Long 60, child Long 30/40, Short -12 and Last -4/-5')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--next',dest='include_next',action='store_true',help='Test signed Last 1–5 with Next 1–5 instead of Pause')
+    modes.add_argument('--extended',action='store_true',help='Include Base Long 60, child Long 30/40, Short -12 and Last -4/-5')
     project(**vars(parser.parse_args()))

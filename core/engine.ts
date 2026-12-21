@@ -177,6 +177,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   for (const stage of ["base", "main", "real"] as const) { finite(settings.stageLastN[stage], `${stage} lastN`, 1, settings.maxSamples, true); finite(settings.stageMinPF[stage], `${stage} PF`, 0, 999) }
   if(settings.stageBlocks)for(const [stage,policy]of Object.entries(settings.stageBlocks)){
     if(!["base","main","real"].includes(stage))throw new Error("Invalid block stage");checkBlockPolicy(policy);
+    if(policy.next!==undefined)throw new Error("Next requires an exact Exec branch window")
     if(blockRequired(policy)>settings.maxSamples)throw new Error("Disjoint blocks exceed retained samples");
     if(settings.stageMinPF[stage as "base"|"main"|"real"]<1)throw new Error("Disjoint block PF must be at least one");
   }
@@ -225,7 +226,7 @@ function edgePasses(edge:GateProof["edge"],minPF:number):boolean {
     Number.isFinite(edge.profit) && Number.isFinite(edge.loss) && edge.loss>=0 &&
     edge.profit>edge.loss && edge.profit>=minPF*edge.loss
 }
-type WindowResult={edge?:GateProof["edge"];pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
+type WindowResult={nextSignal?:boolean;nextEligible?:boolean;edge?:GateProof["edge"];pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string;endChecks?:EndGateCheck[]}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
 type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
@@ -258,7 +259,7 @@ function summarizeForward({open,closed,profit,loss,netPnl,cashClosed,cashProfit,
 }
 const windowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;value:WindowResult}>()
 const blockWindowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];head:number|undefined;length:number;key:string;value:WindowResult}>()
-export type StageDecisionReason = "busy" | "lineage" | "axis" | "capacity" | "pause" | "opened" | "samples" | "pf-or-polarity" | "qualified" | "end-samples" | "end-pf" | "continuation-samples" | "continuation-pf" | "funded" | "disabled"
+export type StageDecisionReason = "busy" | "lineage" | "axis" | "capacity" | "pause" | "next-wait" | "next-start" | "next-continue" | "opened" | "samples" | "pf-or-polarity" | "qualified" | "end-samples" | "end-pf" | "continuation-samples" | "continuation-pf" | "funded" | "disabled"
 type ExactWindow = { minPF:number; autoFloor:number; auto?:AutoPfPolicy; timed:number; phase:number; cap?:number; sampleMinimum:number; value:WindowResult }
 const exactWindows = new WeakMap<BlockPolicy,WeakMap<number[],ExactWindow>>()
 const sharedBlockPrefixes = new WeakMap<number[], BlockPrefix>()
@@ -342,6 +343,7 @@ function evaluateWithMinimum(lane:WindowEvidence|undefined,required:number,floor
   return {...pattern,profit:evidence.profit,loss:evidence.loss,pfSampleCount:evidence.pfSampleCount??evidence.count,
     profitFactor:evidence.profitFactor,pfState:evidence.pfState,
     ...(evidence.drawdownPct!==undefined?{drawdownPct:evidence.drawdownPct}:{}),
+    ...(blocks?.next?{nextEligible:pattern.nextEligible&&evidence.qualified}:{}),
     enoughSamples:pattern.enoughSamples&&evidence.enoughSamples,qualified:pattern.qualified&&evidence.qualified}
 }
 function evaluateWindow(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, cacheLane=true, evidenceWidth=0):WindowResult {
@@ -364,7 +366,16 @@ function evaluateWindow(lane: WindowEvidence | undefined, required: number, minP
     const pfSampleCount = blocks.lastRequiresPF ? result.count : result.long.count
     const pf=unknown?{profitFactor:null,pfState:'unknown' as const}:describeProfitFactor(profit,loss,pfSampleCount);
     const drawdown:{drawdownPct?:number;maxDrawdownPct:number}|undefined=cap===undefined?undefined:unknown?{maxDrawdownPct:cap}:windowRisk(samples,result.required,cap)
-    const value={profit:unknown?null:profit,loss:unknown?null:loss,pfSampleCount,count:result.count,required:result.required,minPF,enoughSamples:!unknown&&result.count===result.required,...pf,...drawdown,qualified:patternPassed&&(cap===undefined||drawdown?.drawdownPct!==undefined&&drawdown.drawdownPct<=cap),blockPolicyKey:result.key};
+    const riskPass=cap===undefined||drawdown?.drawdownPct!==undefined&&drawdown.drawdownPct<=cap
+    // Keep only the Last trigger for the run. Every subsequent entry must still
+    // pass its current, disjoint Short and Long blocks and its own net PF.
+    const next=blocks.next?{
+      nextSignal:result.minimal.state==="qualified",
+      nextEligible:!unknown && result.count===result.required && riskPass &&
+        result.short.state==="qualified" && result.long.state==="qualified" &&
+        (Boolean(pullbackOnly) || profit>0 && (loss===0 || profit/loss>=minPF)),
+    }:undefined
+    const value={...next,profit:unknown?null:profit,loss:unknown?null:loss,pfSampleCount,count:result.count,required:result.required,minPF,enoughSamples:!unknown&&result.count===result.required,...pf,...drawdown,qualified:patternPassed&&riskPass,blockPolicyKey:result.key};
     if(lane&&cacheLane)blockWindowCache.set(lane,{closed:lane.closedCount,samples,head:samples[0],length:samples.length,key,value});
     return value;
   }
@@ -558,6 +569,11 @@ export class TradingEngine {
     const openLanes:LaneState[]=[],orders=new Set<number>()
     for (const lane of Object.values(this.state.lanes)) {
       this.checkpointConfigs[lane.configId]??=lane.config
+      if(lane.nextLeft!==undefined){
+        const limit=lane.stage!=="live" && lane.config.branch?.windows?.[lane.stage]?.next
+        if(!limit || !Number.isSafeInteger(lane.nextLeft) || lane.nextLeft<0 || lane.nextLeft>=limit)
+          throw new Error("Invalid Next checkpoint counter")
+      }
       if ((lane.sampleTimes?.length ?? 0) < lane.samples.length && lane.untimedSamplesThrough === undefined) {
         lane.untimedSamplesThrough = lane.sampleTimes?.at(-1) ?? lane.open?.openedAt ?? lane.lastTimestamp
         this.markDirty(lane)
@@ -987,12 +1003,19 @@ export class TradingEngine {
     const minSamples=this.minimumStageSamples()
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
     const context=lane?this.contextEvidence(lane,before):undefined
-    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks,lane,minSamples)
+    // Window metrics can be cached across siblings. Apply the mutable counter
+    // only after the pure evidence lookup and never spend it on a snapshot.
+    const ownWindow=(width:number)=>{
+      const result=windowMetrics(context,width,minPF,blocks,lane,minSamples)
+      if(!blocks?.next || lane?.nextLeft===undefined)return result
+      return {...result,qualified:lane.nextLeft>0 && result.nextEligible===true}
+    }
+    if(!lane||scope==="context")return ownWindow(direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const configEvidence=this.configWindows.evidence(lane,before,Math.max(blocks?blockRequired(blocks):required,required,minSamples)+autoHistory)
     const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
     const wide=windowMetrics(configEvidence,width,minPF,blocks,lane,minSamples)
-    const own=windowMetrics(context,width,minPF,blocks,lane,minSamples)
+    const own=ownWindow(width)
     return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,
       configWindowKey:this.configWindowKey(lane),
       configWindow:{count:wide.count,pfSampleCount:wide.pfSampleCount??wide.count,profitFactor:wide.profitFactor,pfState:wide.pfState,qualified:wide.qualified,minPF:wide.minPF,profit:wide.profit,loss:wide.loss,
@@ -1529,8 +1552,9 @@ export class TradingEngine {
       const warming=plan.exec && lane.closedCount<this.minimumStageSamples()
       const gate = stage === "live" || warming ? undefined : baseGate && !this.edgeEnabled() && this.stageScope(config) === "context"
         ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
-      const pausePolicy = stage !== "live" && config.branch?.windows?.[stage]
-      if (pausePolicy && pausePolicy.pause && gate?.qualified && this.skipPausedOpen(lane, pausePolicy, candle.timestamp)) { decision("pause"); return }
+      const policy = stage !== "live" ? config.branch?.windows?.[stage] : undefined
+      if(policy?.next && lane.nextLeft===0 && gate?.nextSignal===false)delete lane.nextLeft
+      if (policy?.pause && gate?.qualified && this.skipPausedOpen(lane, policy, candle.timestamp)) { decision("pause"); return }
       // A direct receiver collects this qualified parent entry immediately.
       // Its own closed results decide whether it may forward the entry further.
       if(plan.exec && stage!=="base"){
@@ -1575,7 +1599,7 @@ export class TradingEngine {
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
       if(warming){ decision("samples");return }
       const scoped = gate!
-      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
+      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(lane.nextLeft===0?"next-wait":scoped.enoughSamples?"pf-or-polarity":"samples"); return }
       if(scoped.qualified)decision("qualified")
       // A pooled check can only narrow the exact market decision.
       const qualified = scoped.qualified
@@ -1590,6 +1614,13 @@ export class TradingEngine {
           const continuationCount=endSamples(this.state.settings,lane.config,"live")
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined
         }
+      }
+      // Count this eligible stage entry once, after Exec End and before child
+      // fan-out. A continuing signal cannot refill an exhausted allowance.
+      if(policy?.next && qualified){
+        decision(lane.nextLeft===undefined?"next-start":"next-continue")
+        lane.nextLeft=(lane.nextLeft??policy.next)-1
+        if(!lane.nextLeft && !scoped.nextSignal)delete lane.nextLeft
       }
       const nextProof = plan.exec ? [...(entryProof ?? []),
         this.immutableProof(this.gateProof(lane,stage,candle.timestamp,scoped,endResult,continuationResult))] : undefined
@@ -2070,9 +2101,9 @@ export class TradingEngine {
       if(lastNPolicies&&lane.stage!=="live"){
         const policy=lane.config.branch?.windows?.[lane.stage]
         if(policy){
-          const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0,policy.pause??0,...(options.lastNByCoordination?[lane.coordination]:[])])
+          const policyKey=JSON.stringify([lane.stage,policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins??0,policy.pause??0,...(policy.next?["next",policy.next]:[]),...(options.lastNByCoordination?[lane.coordination]:[])])
           let row=lastNPolicies.get(policyKey)
-          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),...(policy.pause?{pause:policy.pause}:{}),...(options.lastNByCoordination?{coordination:lane.coordination}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0};lastNPolicies.set(policyKey,row)}
+          if(!row){row={stage:lane.stage,long:policy.long,short:policy.short,minimal:policy.minimal,shortPolarity:policy.shortPolarity,minimalPolarity:policy.minimalPolarity,...(policy.shortMinWins?{shortMinWins:policy.shortMinWins}:{}),...(policy.pause?{pause:policy.pause}:{}),...(policy.next?{next:policy.next}:{}),...(options.lastNByCoordination?{coordination:lane.coordination}:{}),lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,validSets:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,minPF:null,maxPF:null,minSetPF:null,maxSetPF:null,meetsMinPF:null,configGateSamples:0,configGateProfit:0,configGateLoss:0,configGateUnknownLanes:0,configMinPF:null,configMaxPF:null,configMinSetPF:null,configMaxSetPF:null,configMeetsMinPF:null,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0};lastNPolicies.set(policyKey,row)}
           row.lanes++;row.closed+=lane.closedCount;row.wins+=lane.wins;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
           row.qualifiedLanes+=Number(metrics.qualified)
           if(validated){

@@ -67,7 +67,7 @@ for (const file of files) {
       const tp=lane.config.tpStep??0
       record(laterByTp,`${stage}/${tp}`,net,trade.netPnl)
       const window=lane.config.branch?.windows?.[stage]
-      const windowKey=window?JSON.stringify([window.long,window.short,window.minimal,window.shortPolarity,window.minimalPolarity,window.pause??0]):'context'
+      const windowKey=window?JSON.stringify([window.long,window.short,window.minimal,window.shortPolarity,window.minimalPolarity,window.pause??0,...(window.next?["next",window.next]:[])]):'context'
       record(laterByWindow,`${stage}/${lane.config.range}/${tp}/${lane.coordination}/${lane.direction}/${windowKey}`,net,trade.netPnl)
     }
     if (!trade.executed) return
@@ -87,7 +87,7 @@ for (const file of files) {
     const stage = lane.stage
     const window = lane.config.branch?.windows?.[stage==="live"?"exec":stage]
     if (!window) continue
-    const windowKey = JSON.stringify([window.long,window.short,window.minimal,window.shortPolarity,window.minimalPolarity,window.pause??0])
+    const windowKey = JSON.stringify([window.long,window.short,window.minimal,window.shortPolarity,window.minimalPolarity,window.pause??0,...(window.next?["next",window.next]:[])])
     const key = `${stage}/${lane.config.range}/${lane.config.tpStep??0}/${lane.coordination}/${lane.direction}/${windowKey}`
     const row = laneInventory[key] ??= {lanes:0,open:0,closed:0,qualified:0}
     row.lanes++

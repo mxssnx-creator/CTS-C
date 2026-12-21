@@ -20,7 +20,7 @@ const Engine=control==='progressive'?TradingEngine:FixedFloorControl
 const width=1440*(warmup+2*days)
 mkdirSync(output,{recursive:true})
 const stages=['base','main','real','exec','live']
-const label=p=>p?[p.long,p.short*(p.shortPolarity==='negative'?-1:1),p.minimal*(p.minimalPolarity==='negative'?-1:1),p.pause??0].join('/'):'mirror'
+const label=p=>p?[p.long,p.short*(p.shortPolarity==='negative'?-1:1),p.minimal*(p.minimalPolarity==='negative'?-1:1),p.pause??0,...(p.next?['n'+p.next]:[])].join('/'):'mirror'
 const inc=(table,key,n=1)=>table[key]=(table[key]??0)+n
 const near=(x,y)=>assert(Math.abs(x-y)<=1e-8*Math.max(1,Math.abs(y)),x+' != '+y)
 function add(table,key,net,cash,cost=0){

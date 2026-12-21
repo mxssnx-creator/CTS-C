@@ -25,7 +25,10 @@ def select(rows, minimum=30):
         coord = row['coord']
         stage = row['stage']
         step, long, short, last, pause, count = (int(row[k]) for k in ('tpStep', 'long', 'short', 'last', 'pause', 'post'))
-        key = (stage, step, long, short, last, pause)
+        n = int(row.get('next', 0))
+        if n and (pause or not 1 <= n <= 5 or not 1 <= abs(last) <= 5):
+            raise ValueError('Next 1–5 requires signed Last 1–5 and no Pause')
+        key = (stage, step, long, short, last, pause, n)
         if key in seen:
             raise ValueError('Duplicate projected window')
         seen.add(key)
@@ -38,7 +41,7 @@ def select(rows, minimum=30):
         # not a confidence interval. Lane returns can be correlated.
         score = (gain - floor * loss) / (gain + loss) * math.sqrt(count)
         group = (stage, step)
-        rank = (score, count, -pause, -long, -short, -last)
+        rank = (score, count, -pause, -n, -long, -short, -last)
         if group not in candidates or rank > candidates[group][0]:
             candidates[group] = (rank, key)
     return [candidates[k][1] for k in sorted(candidates)]
@@ -48,10 +51,12 @@ def replay_plan(preset, selected):
     result = dict(preset)
     book = {stage: {'selected': [dict(long=0, short=0, last=0)]}
             for stage in ('base', 'main', 'real', 'exec')}
-    for stage, step, long, short, last, pause in selected:
+    for stage, step, long, short, last, pause, n in selected:
         row = dict(tpStep=step, long=long, short=abs(short), last=abs(last),
                    shortPolarity='negative' if short < 0 else 'positive',
                    minimalPolarity='negative' if last < 0 else 'positive')
+        if n:
+            row['next'] = n
         if pause:
             row['pause'] = pause
         book[stage]['selected'].append(row)

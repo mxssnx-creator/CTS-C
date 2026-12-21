@@ -22,7 +22,7 @@ export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1
 /** Exec End defaults to Long counts 5, 10 and 20. Zero disables the gate. */
 export const DEFAULT_EXEC_END_WINDOW = 20
-export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number }
+export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number; next?: number }
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
@@ -196,9 +196,11 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
         const requestedMinimal = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
+        const next = item.next
         const legalLong = (long === 0 && (stage !== "base" || short + last === 0)) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
         if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(requestedMinimal) || (short === 0 && shortPolarity !== "positive") ||
+            (next !== undefined && (typeof next !== "number" || !Number.isSafeInteger(next) || next < 1 || next > 5 || last < 1 || pause !== undefined)) ||
             (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1))) {
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
         }
@@ -206,16 +208,16 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const tpStep = item.tpStep
         if (tpStep !== undefined && (typeof tpStep !== "number" || !Number.isSafeInteger(tpStep) || tpStep < 1))
           throw new Error("TP step selection requires a positive integer")
-        const key = `${tpStep ?? "*"}/${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
+        const key = `${tpStep ?? "*"}/${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}/${next ?? 0}`
         if (seen.has(key)) continue
         seen.add(key)
-        selected.push({ ...(tpStep !== undefined ? {tpStep} : {}), long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}) })
+        selected.push({ ...(tpStep !== undefined ? {tpStep} : {}), long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}), ...(next ? {next:next as number} : {}) })
       }
       if(stage==="base" && !selected.some(item=>item.tpStep===undefined))
         throw new Error("Keep a shared Base window for every TP step")
       // A shared row already covers the same policy for every tagged step.
       selected = selected.filter(w => w.tpStep === undefined || !seen.has(
-        `*/${w.long}/${w.short}/${w.last}/${w.shortPolarity}/${w.minimalPolarity}/${w.pause ?? 0}`))
+        `*/${w.long}/${w.short}/${w.last}/${w.shortPolarity}/${w.minimalPolarity}/${w.pause ?? 0}/${w.next ?? 0}`))
       fields.long = stage === "base" ? [...new Set(selected.map(item => item.long))].sort((a, b) => a - b) : ["none"]
       fields.short = [...new Set(selected.map(item => item.short))].sort((a, b) => a - b)
       fields.last = [...new Set(selected.map(item => item.last))].sort((a, b) => a - b)
@@ -325,8 +327,8 @@ export function execLastOutcomesForCount(windows: ShortLast, last: number): read
   return windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
 }
 
-export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number): BlockPolicy {
-  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}), ...(pause?{pause}:{}) }
+export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number,next?:number): BlockPolicy {
+  return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}), ...(pause?{pause}:{}), ...(next?{next}:{}) }
 }
 
 export function checkLastNGrid(input: unknown, max = 250): LastNGrid {
@@ -364,19 +366,20 @@ export function comparisonWindows(): ExecWindows {
 }
 
 /** Signed counts encode polarity only while defining a grid. Zero has one identity. */
-export function signedWindow(long:number, short:number, last:number, pause=0): SelectedWindow {
+export function signedWindow(long:number, short:number, last:number, pause=0, next=0): SelectedWindow {
   return {long, short:Math.abs(short), last:Math.abs(last),
     shortPolarity:short<0?"negative":"positive",minimalPolarity:last<0?"negative":"positive",
-    ...(pause?{pause}:{})}
+    ...(pause?{pause}:{}), ...(next?{next}:{})}
 }
 
 /** Enumerate one stage at a time for research, without constructing its Cartesian descendants. */
-export function researchWindows(stage:EvaluationStage, includePause=false): SelectedWindow[] {
+export function researchWindows(stage:EvaluationStage, includePause=false, includeNext=false): SelectedWindow[] {
   const result:SelectedWindow[]=[signedWindow(0,0,0)]
   for(const long of stage==="base"?[10,20,30,40,50]:[0,10,20])
-    for(const short of [0,4,8,12,-4,-8])for(const last of [0,1,2,3,4,5,-1,-2,-3]){
+    for(const short of [0,4,8,12,-4,-8])for(const last of [0,1,2,3,4,5,-1,-2,-3,...(includeNext?[-4,-5]:[])]){
       if(!long&&!short&&!last)continue
       for(let pause=0;pause<=(includePause&&last?5:0);pause++)result.push(signedWindow(long,short,last,pause))
+      if(includeNext && last)for(let next=1;next<=5;next++)result.push(signedWindow(long,short,last,0,next))
     }
   return result
 }

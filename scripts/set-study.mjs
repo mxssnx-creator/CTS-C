@@ -70,7 +70,7 @@ e.observeStageCloses(t=>{
  if(t.stage!=='base'&&(!t.parentPositionId||!t.admission?.length||t.admission.some(p=>
     !p.qualified||p.checkedAt!==t.openedAt||!p.count||p.count!==p.required||!Number.isFinite(p.profitFactor)||p.profitFactor<p.minPF)))throw Error('Missing qualified parent')
  const w=c.branch?.windows?.exec
- const source=mode==='microMulti'?(w?JSON.stringify([w.short,w.minimal,w.pause??0]):''):c.indicationSourceId??''
+ const source=mode==='microMulti'?(w?JSON.stringify([w.short,w.minimal,w.pause??0,...(w.next?["next",w.next]:[])]):''):c.indicationSourceId??''
  const range=mode.startsWith('micro')?c.range+' SL'+c.slStep:c.range
  const k=[c.type,source,range,c.tpStep,t.coordination,t.direction,t.openedAt<bars[earlier?12960:15840].timestamp?'A':'B'].join('|')
  const row=rows[k]??={}

@@ -53,8 +53,8 @@ const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].so
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
 const baseId = (id: string) => id.split('.')[0]
-const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number;pause?:number}) =>
-  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}/${policy.pause??0}`
+const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number;pause?:number;next?:number}) =>
+  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}/${policy.pause??0}/${policy.next??0}`
 const measuredPf = (row?: ReturnType<typeof describeProfitFactor> | null) =>
   row?.pfState === 'finite' ? row.profitFactor : null
 function configuredWindowRows(windows: ExecWindows) {
@@ -63,7 +63,7 @@ function configuredWindowRows(windows: ExecWindows) {
     const w=windows[stage]
     if (w.selected?.length) {
       for (const item of w.selected) {
-        const policy={long:item.long,short:item.short,minimal:item.last,shortPolarity:item.shortPolarity,minimalPolarity:item.minimalPolarity,...(item.pause?{pause:item.pause}:{}),...(stage==='exec'&&item.short===10?{shortMinWins:EXEC_SHORT_MIN_WINS}:{})}
+        const policy={long:item.long,short:item.short,minimal:item.last,shortPolarity:item.shortPolarity,minimalPolarity:item.minimalPolarity,...(item.pause?{pause:item.pause}:{}),...(item.next?{next:item.next}:{}),...(stage==='exec'&&item.short===10?{shortMinWins:EXEC_SHORT_MIN_WINS}:{})}
         rows.set(windowKey(stage,policy as any),{stage,...policy,configured:true,lanes:0,closed:0,wins:0,profit:0,loss:0,netPnl:0,qualifiedLanes:0,gateSamples:0,gateProfit:0,gateLoss:0,gateUnknownLanes:0,postClosed:0,postProfit:0,postLoss:0,postNetPnl:0,postCashClosed:0,postCashProfit:0,postCashLoss:0})
       }
       continue
@@ -327,8 +327,8 @@ async function main() {
     console.log('  stage     closes       PF         net   post closes   post PF   executed   exec PF')
     for(const s of w.allAvailableStages)console.log(`  ${s.stage.padEnd(8)}${String(s.closed).padStart(8)}${String(s.profitFactor??'n/a').padStart(10)}${s.netPnl.toFixed(4).padStart(13)}${String(s.postClosed??'').padStart(13)}${String(s.postProfitFactor??'n/a').padStart(10)}${String(s.executedClosed??'').padStart(10)}${String(s.executedProfitFactor??'n/a').padStart(10)}`)
     console.log(`\nDetailed Last-N policies across all available samples (window ${w.window}; siblings share market paths)`)
-    console.log('  stage long short last shortPol lastPol pause lanes closes allPF gatePF     net qualified postCl postPF')
-    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.pause??0).padStart(5)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
+    console.log('  stage long short last shortPol lastPol pause next lanes closes allPF gatePF     net qualified postCl postPF')
+    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.pause??0).padStart(5)} ${String(r.next??0).padStart(4)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
   }
   table('Live and exec by exit reason (range / family / reason)', [...all.liveReason].filter(([k]) => k.startsWith('live/') || k.startsWith('exec/')).map(([k, a]) => [k, a.row()]))
   const configRows = [...all.config].filter(([, a]) => a.n >= minCloses).map(([k, a]) => [k, a.row()] as [string, ReturnType<Acc['row']>])

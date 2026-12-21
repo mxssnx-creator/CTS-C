@@ -37,3 +37,12 @@ class Selection(unittest.TestCase):
             choose["select"]([row(), row()])
         with self.assertRaises(ValueError):
             choose["select"]([row(), row(coord="dca")])
+
+    def test_next_is_distinct_and_never_uses_confirmation_to_choose(self):
+        rows = [row(pause='0', next='2', last='-5'), row(pause='0', next='4', gain='20'),
+                row(pause='0', next='5', fold='1', gain='1000')]
+        plan = choose['replay_plan']({}, choose['select'](rows))
+        self.assertEqual(plan['strategyExecWindows']['base']['selected'][1]['next'], 4)
+        for bad in [row(next='3'), row(pause='0', next='6'), row(pause='0', next='2', last='0')]:
+            with self.assertRaises(ValueError):
+                choose['select']([bad])
