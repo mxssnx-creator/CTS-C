@@ -1,4 +1,4 @@
-// node --import tsx scripts/later-audit.mjs DIR INDEX [5|10] [10|20] [direct|multi]
+// node --import tsx scripts/later-audit.mjs DIR INDEX [5|10] [10|20] [multi|multi-min12|active|quality|pullback]
 import {readFileSync,readdirSync} from 'node:fs'
 import {TradingEngine,DEFAULT_ENGINE_SETTINGS,STEP_ENGINE_CATALOG} from '../core/engine.ts'
 import {applyFlatSettings} from '../core/flat-settings.ts'
@@ -10,7 +10,7 @@ const symbol=files[+index].split('.')[0]
 const bars=JSON.parse(readFileSync(dir+'/'+files[+index]))
 if(bars.length<28800||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(symbol)
 const preset=JSON.parse(readFileSync(new URL('../research-data/CTS-C-Cash-L'+long+'-S-'+(+long/5)+'.json',import.meta.url)))
-if(mode==='multi'){
+if(mode==='multi'||mode==='multi-min12'){
  for(const [stage,opts] of Object.entries(preset.strategyExecWindows)){
   opts.selected=stage==='base'?[w(0,0,0),w(10,0,-1),w(20,0,-1)]:[w(0,0,0),w(0,4,-1)]
  }
@@ -18,6 +18,14 @@ if(mode==='multi'){
 const cfg=validateConfiguration({...DEFAULTS,...preset,slippagePctOfFees:+slip})
 const {settings}=applyFlatSettings({...DEFAULT_ENGINE_SETTINGS,symbols:[symbol],catalog:structuredClone(STEP_ENGINE_CATALOG)},cfg,{symbolCount:files.length,historyCandles:bars.length})
 const e=new TradingEngine(settings),rows={},audit=new Map()
+if(mode==='multi-min12'){
+ const stageWindow=e.stageWindow.bind(e)
+ e.stageWindow=(lane,stage,now,exact)=>{
+  const gate=stageWindow(lane,stage,now,exact)
+  if(!lane||!['base','main','real'].includes(stage)||lane.closedCount>=12)return gate
+  return {...gate,enoughSamples:false,qualified:false}
+ }
+}
 const cutoff=bars[7200].timestamp,split=bars[Math.floor((bars.length+7200)/2)].timestamp
 if(mode==='active'){
  // Only consider a fresh Base signal after 20 completed minutes of movement.
@@ -85,4 +93,4 @@ e.observeStageCloses(t=>{
 })
 e.processCandles(symbol,bars,{eventLimit:0})
 for(const r of Object.values(rows))if(JSON.stringify(r.funded)!==JSON.stringify(r.mirror))throw Error('Mirror')
-console.log(JSON.stringify({symbol,checked,sets:audit.size,rows}))
+console.log(JSON.stringify({symbol,checked,sets:audit.size,minStageSamples:mode==='multi-min12'?12:0,rows}))
