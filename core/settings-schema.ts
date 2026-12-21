@@ -439,7 +439,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
   values.autoPfEnabled = s.catalog.autoPfEnabled === true
   if (values.autoPfEnabled && s.catalog.autoPfMode === undefined) values.autoPfMode = "tp-distance"
   return {...values,stageBlocks:s.stageBlocks??{},liveEntryMode:s.liveEntryMode??'independent',stageGateMode:s.stageGateMode??'continuous-ancestors',symbolCount:control.symbolCount,symbolSelection:control.symbolSelection??UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:control.symbolMinQuoteVolume??UNIVERSE_DEFAULTS.minQuoteVolume,historyCandles:control.historyCandles,volumeFactor:s.volumeFactor,baseNotional:s.baseNotional,
-    stageWindowScope:s.stageWindowScope??"config",microStageWindowScope:s.microStageWindowScope??"inherit",
+    stageWindowScope:s.stageWindowScope??"context",microStageWindowScope:s.microStageWindowScope??"inherit",
     normalVolumeRatio:s.volumeRatios?.normal??1,axisVolumeRatio:s.volumeRatios?.axis??1,blockVolumeFactor:s.volumeRatios?.block??1,dcaVolumeRatio:s.volumeRatios?.dca??1,relateVolumeRatio:s.volumeRatios?.relate??1,
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
     tpEndWindows:structuredClone(s.tpEndWindows??{}),
