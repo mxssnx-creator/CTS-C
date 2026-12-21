@@ -318,7 +318,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
-              {execEnabled&&<MultiChoice title="Exec End Short windows" description="Every selected closed-position count is evaluated independently per Set. All selected windows must clear the effective Exec End PF before the Set can continue to Live." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
+              {execEnabled&&<MultiChoice title="Exec End Long windows" description="Every selected closed-position count is evaluated independently per Set. All selected windows must clear the effective Exec End PF before the Set can continue to Live." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
             </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
@@ -374,7 +374,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     <p className="terminal-muted mb-2">Exact windows are active. Each row is an independent Set; the row's Long, Short, Last, sign and TP step are authoritative.</p>
                     <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Direct 0/0/0 accepts eligible parent entries immediately. Its PF uses closed results only. Other windows need all configured samples. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
+                    <p className="my-2">Direct 0/0/0 accepts new entries from a qualified parent immediately. To forward an entry, the set must pass its own PF check on 1–20 prior closes. Other windows need all configured samples. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}

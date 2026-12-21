@@ -9,7 +9,7 @@ export const EXEC_END_COUNT_OPTIONS = [5,10,20] as const
 export function checkExecEndCounts(value:unknown,maxSamples=250):number[] {
   if(!Array.isArray(value)||!value.length||new Set(value).size!==value.length||
       value.some(n=>!Number.isSafeInteger(n)||Number(n)<1||Number(n)>Math.min(maxSamples,250)))
-    throw Error("Exec End counts must be distinct positive retained Short windows")
+    throw Error("Exec End counts must be distinct positive retained Long windows")
   return [...value].sort((a,b)=>a-b) as number[]
 }
 

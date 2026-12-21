@@ -863,7 +863,7 @@ test("direct siblings accept immediately and measured siblings reuse each parent
       for(const t of closed)for(const proof of t.admission??[]){
         if(proof.stage===stage&&!first.has(proof.laneId))first.set(proof.laneId,proof.count)
       }
-      assert.deepEqual([...new Set(first.values())].sort(),stage==="exec"?[1,4]:[0,4])
+      assert.deepEqual([...new Set(first.values())].sort(),[1,4])
     }
     for(const t of closed){
       if(t.stage==="base")continue
@@ -875,14 +875,8 @@ test("direct siblings accept immediately and measured siblings reuse each parent
         assert.ok(proof.stage!=="live")
         const width=source.config.branch!.windows![proof.stage]!.short
         const prior=counts.get(proof.laneId)!.filter(at=>at<t.openedAt).length
-        if(proof.directAdmission){
-          assert.equal(width,0)
-          assert.equal(prior,0)
-          assert.equal(proof.profitFactor,null)
-          assert.equal(proof.qualified,false)
-          assert.equal(proof.checkedAt,t.openedAt)
-          continue
-        }
+        assert.equal(proof.directAdmission,undefined)
+        assert.ok(proof.profitFactor!==null&&proof.profitFactor>=proof.minPF)
         assert.ok(proof.qualified&&proof.count===proof.required)
         assert.equal(proof.required,width===0?Math.min(20,prior):4)
         assert.ok(proof.required>0)
@@ -891,4 +885,37 @@ test("direct siblings accept immediately and measured siblings reuse each parent
       }
     }
   }
+})
+
+test("direct receivers collect the first eligible entry but cannot relay an unqualified parent or restore its bypass",()=>{
+  const direct={selected:[{long:0,short:0,last:0}]}
+  const engine=new TradingEngine({...settings,catalog:{...settings.catalog,strategyExecWindows:
+    {base:direct,main:direct,real:direct,exec:direct}}})
+  let firstMain=-1
+  for(const [i,bar] of bars.entries()){
+    engine.processCandles(symbol,[bar])
+    const lanes=Object.values(engine.exportState().lanes)
+    const main=lanes.find(l=>l.stage==="main")
+    if(!main)continue
+    firstMain=i
+    assert.ok(main.open)
+    assert.equal(main.closedCount,0)
+    const parent=lanes.find(l=>l.open?.id===main.open!.parentPositionId)!
+    assert.equal(parent.stage,"base")
+    assert.equal(parent.open!.openedAt,main.open.openedAt)
+    assert.equal(main.open.admission![0].qualified,true)
+    assert.equal(main.open.admission![0].count,1)
+    assert.ok(!lanes.some(l=>l.stage==="real"))
+    break
+  }
+  assert.ok(firstMain>0)
+  const checkpoint=engine.exportState()
+  const main=Object.values(checkpoint.lanes).find(l=>l.stage==="main")!
+  main.parentProof=[{...main.parentProof![0],directAdmission:true,qualified:false,count:0,required:0,profitFactor:null,pfState:"empty"}]
+  const restored=TradingEngine.fromOwnedCheckpoint(checkpoint)
+  restored.processCandles(symbol,bars.slice(firstMain+1))
+  assert.ok(!Object.values(restored.exportState().lanes).some(l=>l.stage==="real"))
+  assert.ok(!restored.exportState().lanes[main.id].open,"the former entry still settles")
+  engine.processCandles(symbol,bars.slice(firstMain+1))
+  assert.ok(engine.snapshot().stages.find(s=>s.stage==="live")!.closed>0)
 })

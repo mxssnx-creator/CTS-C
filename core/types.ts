@@ -42,7 +42,7 @@ export interface EngineSettings {
   liveEntryMode?:'independent'|'real-mirror'
   stageGateMode?:'continuous-ancestors'|'processed-sets'|'parent-branches'|'exec-branches'
   execMinPF?:number
-  /** End gate before Live: all selected positive Short-only windows are independently checked (default 5, 10 and 20). */
+  /** End gate before Live: all selected Long-only windows are independently checked (default 5, 10 and 20). */
   tpEndWindows?:import("./tp-end").TpEndWindows
   execEndWindow?:number
   execEndCounts?:number[]

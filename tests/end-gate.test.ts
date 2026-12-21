@@ -86,8 +86,9 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.equal(proof.required,20)
     assert.equal(proof.windowScope,"config","the final gate uses the same pooled per-configuration scope as the stages")
     assert.ok(proof.minPF>1, "the TP-step progressive Exec floor is strictly profitable")
-    assert.equal(proof.blockPolicyKey,blockPolicyKey({long:0,short:20,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
+    assert.equal(proof.blockPolicyKey,blockPolicyKey({long:20,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    for(const check of proof.checks!)assert.equal(check.blockPolicyKey,blockPolicyKey({long:check.required,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.ok(proof.checks?.every(check=>check.minPF>1&&check.qualified&&check.profitFactor!>=check.minPF),"every independent End window clears its own above-neutral PF floor")
   }
   const validatedExec=gated.engine.snapshot().stages.find(stage=>stage.stage==="exec")?.validatedWindow
@@ -107,6 +108,7 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     const proof=trade.executionProof?.continuation
     assert.ok(proof?.qualified&&proof.count===20&&proof.required===20&&proof.checkedAt===trade.openedAt)
     assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    for(const check of proof.checks!)assert.equal(check.blockPolicyKey,blockPolicyKey({long:check.required,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.ok(proof.checks?.every(check=>check.qualified&&check.profitFactor!>=check.minPF))
     assert.ok(proof.profitFactor!>=proof.minPF)
   }
@@ -278,7 +280,7 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
  assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
 })
 
-test("direct lanes accept immediately and each TP must earn its own End proof",()=>{
+test("direct receivers collect immediately but each sending TP needs its own stage and End proofs",()=>{
   const direct={selected:[{long:0,short:0,last:0}]}
   const engine=new TradingEngine({...base,catalog:{...base.catalog,strategyTpSteps:[2,3],
     strategyExecWindows:checkExecWindows({base:direct,main:direct,real:direct,exec:direct})}})
@@ -295,14 +297,6 @@ test("direct lanes accept immediately and each TP must earn its own End proof",(
         assert.equal(proofs.length,4)
         for(const proof of proofs){
           const floors=progressiveStagePfFloors(lane.config,engine.settings)
-          if(proof.stage!=="exec"){
-            assert.equal(proof.directAdmission,true)
-            assert.equal(proof.profitFactor,null)
-            assert.equal(proof.pfState,"empty")
-            assert.equal(proof.count,0)
-            assert.equal(proof.qualified,false)
-            continue
-          }
           assert.ok(proof.qualified && proof.count>=1 && proof.count<=20 && proof.count===proof.required)
           assert.ok(proof.minPF>=floors[proof.stage as keyof typeof floors])
           assert.ok(proof.profitFactor!>=proof.minPF)

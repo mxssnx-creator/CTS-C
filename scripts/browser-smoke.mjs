@@ -132,7 +132,7 @@ try{
  assert.deepEqual([lowRange.relateStepMode,lowRange.relateAutoEnabled,lowRange.relateAutoMinSamples],['wins','true','12'])
 
  await page.getByLabel('Stage progression',{exact:true}).selectOption('exec-branches')
- const endCounts=page.getByText('Exec End Short windows',{exact:true}).locator('xpath=ancestor::fieldset[1]')
+ const endCounts=page.getByText('Exec End Long windows',{exact:true}).locator('xpath=ancestor::fieldset[1]')
  assert.deepEqual(await Promise.all(['5','10','20'].map(n=>endCounts.getByRole('button',{name:n,exact:true}).getAttribute('aria-pressed'))),['true','true','true'])
  assert.ok(await page.getByText(/Every qualified Exec configuration continues into its own Live lane/).isVisible())
  const trendDca=page.getByRole('checkbox',{name:'Trend + DCA execution profile',exact:true})
