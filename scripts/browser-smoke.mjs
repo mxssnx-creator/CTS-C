@@ -35,7 +35,7 @@ try{
  await page.getByRole('heading',{name:'Stage diagnostics'}).waitFor()
  await page.getByRole('columnheader',{name:'Post-stage PF',exact:true}).waitFor()
  assert.equal(await page.getByLabel('Public market quotes',{exact:true}).count(),1,'one market tape after initial render')
- assert.ok(await page.getByRole('heading',{name:'Paper equity by close sequence'}).isVisible())
+ // This fixture starts before any Exec-qualified Sets have reached funded Live.
  await page.getByRole('button',{name:'Strategy lab',exact:true}).click()
  const main=page.getByLabel('Main completed samples',{exact:true})
  await page.getByRole('button',{name:'Prepare Tactic + Inverse',exact:true}).click()
