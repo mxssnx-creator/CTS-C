@@ -34,7 +34,7 @@ test("Relate's Real allocation and exact Live mirror survive a checkpoint withou
   })
   const defaults = validateEngineSettings()
   const engine = new TradingEngine({
-    symbols: [symbol], stageGateMode: "processed-sets", catalog,
+    symbols: [symbol], stageGateMode: "processed-sets", stageMinSamples:1, catalog,
     stageLastN:{ base:1, main:1, real:1 }, stageMinPF:{ base:0, main:0, real:0 },
     coordinations: {
       ...defaults.coordinations,
@@ -141,7 +141,7 @@ test("Relate Auto sizes the real entry from eight returns and the Live mirror ma
   })
   const defaults = validateEngineSettings()
   const engine = new TradingEngine({
-    symbols: [symbol], stageGateMode: "processed-sets", catalog,
+    symbols: [symbol], stageGateMode: "processed-sets", stageMinSamples:1, catalog,
     stageLastN:{ base:1, main:1, real:1 }, stageMinPF:{ base:0, main:0, real:0 },
     coordinations: {
       ...defaults.coordinations,
@@ -189,7 +189,7 @@ test("with a real edge Relate Auto compounds volume across relations while entri
   const run = (relate: typeof policy) => {
     const defaults = validateEngineSettings()
     const engine = new TradingEngine({
-      symbols: [symbol], stageGateMode: "processed-sets", catalog,
+      symbols: [symbol], stageGateMode: "processed-sets", stageMinSamples:1, catalog,
       stageLastN:{ base:1, main:1, real:1 }, stageMinPF:{ base:0, main:0, real:0 },
       coordinations: { ...defaults.coordinations, axis:{...defaults.coordinations.axis, enabled:false}, block:{...defaults.coordinations.block, enabled:false}, dca:{...defaults.coordinations.dca, enabled:false}, relate },
     })
@@ -233,7 +233,7 @@ test("inherited Relate evidence is the ancestor's older stream: never overlappin
   })
   const defaults = validateEngineSettings()
   const engine = new TradingEngine({
-    symbols: [symbol], stageGateMode: "exec-branches",
+    symbols: [symbol], stageGateMode: "exec-branches", stageMinSamples:1,
     catalog: {...catalog, strategyExecWindows:{
       base:{long:[10], short:[4], last:[1]}, main:{long:["none"], short:[4], last:[1]},
       real:{long:["none"], short:[4], last:[1]}, exec:{long:["none"], short:[4], last:[1]},
@@ -359,7 +359,7 @@ test("on a real edge every losing order raises the next one exactly by X within 
     const relate = {...DEFAULT_RELATE, enabled:true, stepMode:"loss" as const, steps:4, ratio:.4, maxMultiplier:2, auto:{...quick, inherit}}
     const defaults = validateEngineSettings()
     const engine = new TradingEngine({
-      symbols: [symbol], stageGateMode: "processed-sets", catalog,
+      symbols: [symbol], stageGateMode: "processed-sets", stageMinSamples:1, catalog,
       stageLastN:{ base:1, main:1, real:1 }, stageMinPF:{ base:0, main:0, real:0 },
       coordinations: { ...defaults.coordinations, axis:{...defaults.coordinations.axis, enabled:false}, block:{...defaults.coordinations.block, enabled:false}, dca:{...defaults.coordinations.dca, enabled:false}, relate },
     })
@@ -397,7 +397,7 @@ test("Relate sizes the real entry from a short tape ending in losses and the Liv
   })
   const defaults = validateEngineSettings()
   const engine = new TradingEngine({
-    symbols: [symbol], stageGateMode: "processed-sets", catalog,
+    symbols: [symbol], stageGateMode: "processed-sets", stageMinSamples:1, catalog,
     stageLastN:{ base:1, main:1, real:1 }, stageMinPF:{ base:0, main:0, real:0 },
     coordinations: { ...defaults.coordinations, axis:{...defaults.coordinations.axis, enabled:false}, block:{...defaults.coordinations.block, enabled:false}, dca:{...defaults.coordinations.dca, enabled:false}, relate:{...DEFAULT_RELATE, enabled:true, stepMode:"loss", auto:{...auto, inherit:false}} },
   })
@@ -442,7 +442,7 @@ test("re-pricing a neutral Relate run offline with relateAllocation equals the e
   const run = (relate: typeof policyUnderTest) => {
     const defaults = validateEngineSettings()
     const engine = new TradingEngine({
-      symbols: [symbol], stageGateMode: "exec-branches",
+      symbols: [symbol], stageGateMode: "exec-branches", stageMinSamples:1,
       catalog: {...catalog, strategyExecWindows:{
         base:{long:[10], short:[4], last:[1]}, main:{long:["none"], short:[4], last:[1]},
         real:{long:["none"], short:[4], last:[1]}, exec:{long:["none"], short:[4], last:[1]},

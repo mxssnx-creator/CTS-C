@@ -5,13 +5,28 @@ const DEFAULT_STEP_UNIT_PCT = 0.1
 const DEFAULT_STEP_MULTIPLIER = 2
 const DEFAULT_STAGE_GROWTH_FACTOR = 1
 
+export function checkTpStepPfMultipliers(raw: unknown):Record<string,number>{
+  if(!raw || typeof raw!=="object" || Array.isArray(raw) ||
+    ![Object.prototype,null].includes(Object.getPrototypeOf(raw)))throw Error("Invalid TP step PF multipliers")
+  const result:Record<string,number>={}
+  for(const [key,value] of Object.entries(raw)){
+    if(!/^[1-9]\d*$/.test(key)||Number(key)>40||typeof value!=="number"||
+      !Number.isInteger(2*value)||value<1||value>10)
+      throw Error("Use TP steps 1–40 and PF multipliers 1–10 in increments of 0.5")
+    result[key]=value
+  }
+  return result
+}
+
 /** Resolve the progressive floor for one exact configuration and stage. */
 export function progressiveStagePfFloors(
   config: StrategyConfig | undefined,
   settings: Pick<EngineSettings, "stageMinPF" | "execMinPF" | "rangeMinPF" | "catalog">,
 ): Record<EvaluationStage, number> {
   const catalog = settings.catalog
-  const multiplier = Number(catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER)
+  const overrides=catalog.tpStepPfMultipliers as Record<string,number>|undefined
+  const exact=config?.stepUnitPct===.1 && config.tpStep ? overrides?.[config.tpStep] : undefined
+  const multiplier = Number(exact ?? catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER)
   // `stageMinPfGrowthFactor` is the user-facing 1–10 slider: each whole
   // factor is ten percent of the prior PF excess above neutral. Keep older
   // saved presets (which stored a percentage such as 20) readable.

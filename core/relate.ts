@@ -4,7 +4,7 @@ import type { RelateAutoSettings, RelateSettings, StrategyConfig } from "./types
 
 export const DEFAULT_RELATE: RelateSettings = {
   enabled: false, steps: 5, ratio: .2, stepMode: "loss", lastN: 250, minTrades: 60,
-  minPF: 1.1, maxMultiplier: 2, maxSlRatio: .5,
+  minPF: 1.01, maxMultiplier: 2, maxSlRatio: .5,
 }
 /**
  * Judge the newest 30 returns once 12 exist, and only with a positive mean 2.33 standard errors above zero (99%,
@@ -13,7 +13,7 @@ export const DEFAULT_RELATE: RelateSettings = {
  * no Relate on the 48 validation days: 0.25 with this gate (0.3% of orders raised), 1.8 with 8 returns and 1.64 standard
  * errors (2.7%), 12.6 with 6 returns and 1.0 (12.9%) and 16.5 with no gate (32.2%), on a base loss of 119.
  */
-export const DEFAULT_RELATE_AUTO: RelateAutoSettings = { enabled: false, lastN: 30, minSamples: 12, minPF: 1.1, confidence: 2.33, inherit: true }
+export const DEFAULT_RELATE_AUTO: RelateAutoSettings = { enabled: false, lastN: 30, minSamples: 12, minPF: 1.01, confidence: 2.33, inherit: true }
 
 export function validateRelateAuto(policy: RelateAutoSettings): RelateAutoSettings {
   const base = validateStepAuto(policy, "Relate")

@@ -59,8 +59,10 @@ function CoordinationComparison({rows}:{rows:CoordinationRow[]}){
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
   const [draft, setDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  const [pfStep,setPfStep]=useState(1)
+  const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
   const [endStep,setEndStep]=useState(1)
-  const endWindows=(draft.tpEndWindows??{}) as Record<string,{exec:number;live:number}>
+  const endWindows=(draft.tpEndWindows??{}) as Record<string,{exec:number;live:number;short?:number}>
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -130,7 +132,6 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
         : { strategyTpSteps: kind === "micro" ? [2, 3, 4, 5] : kind === "balanced" ? [...BALANCED_STEPS] : [...STEPS],
             strategySlRatios: kind === "balanced" ? [...BALANCED_RATIOS] : kind === "micro" ? RATIOS.filter(r=>r<=1.6) : [...RATIOS], strategyExitModes: kind === "full" ? [...LEGACY_EXIT_MODES] : [...DEFAULT_EXIT_MODES] }),
       strategyIndicationTypes: kind==="full"?INDICATIONS.filter(type=>type!=="Trend-Reversal"||(current.strategyIndicationSources as string[]).some(id=>id.startsWith("trend-reversal-"))):[...CORE_INDICATIONS],
-      baseProfitFactor: 1.1, mainProfitFactor: 1.1, realProfitFactor: 1.1,
       mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20, ...(kind==="micro"?{autoPfEnabled:true,blockBehavior:"rounds",microTradeStream:true,strategySignalTimeframes:[1/6,1],microTrailRatio:.5}:{} ) }))
   }
   const save = async (event: React.FormEvent) => {
@@ -329,7 +330,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
             </div>
-            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration scope pools symbols with the same configuration, coordination, stage and direction. “Both” requires both checks. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
+            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration and Both also check all symbols with the same configuration, coordination, stage and direction. Each market must still qualify on its own. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
             {!execEnabled&&<><div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -340,13 +341,29 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
+              {execEnabled&&<label className="text-xs"><input type="checkbox" checked={draft.stageEdgeEnabled===true} onChange={e=>change("stageEdgeEnabled",e.target.checked)}/> Edge · also require 12 lifetime closes and the same TP-specific effective minimum PF for each Set</label>}
               {execEnabled&&<label className="text-xs"><input type="checkbox" checked={draft.cashPfGates===true} onChange={e=>change("cashPfGates",e.target.checked)}/> Cash PF gates · weight closes against each set’s first budget</label>}
               {execEnabled&&<MultiChoice title="Exec End Long windows" description="Every selected closed-position count is evaluated independently per Set. Short uses the newest closes, Long the preceding closes. Each Long and the combined PF must pass. Live retains its own Long window." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
             </div>
+            {stepGeometry && <details className="mt-4 text-xs">
+              <summary className="cursor-pointer">Individual TP minimum PF settings</summary>
+              <p className="my-2">Each multiplier replaces the global slope for one TP step. Stage and range floors still apply. Auto PF can raise each Set’s minimum using its own older closes.</p>
+              <label>Target step <input className="terminal-input w-20" type="number" min={1} max={40} value={pfStep} onChange={e=>setPfStep(Number(e.target.value))}/></label>
+              <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||!!pfOverrides[pfStep]}
+                onClick={()=>change("tpStepPfMultipliers",{...pfOverrides,[pfStep]:Number(draft.tpStepMinPfMultiplier??2)})}>Customize minimum</button>
+              {Object.entries(pfOverrides).map(([step,value])=><div key={step} className="mt-2 flex flex-wrap items-center gap-3">
+                <label>TP {step} multiplier <select className="terminal-input" value={value}
+                  onChange={e=>change("tpStepPfMultipliers",{...pfOverrides,[step]:Number(e.target.value)})}>
+                  {Array.from({length:19},(_,i)=>1+i/2).map(n=><option key={n} value={n}>{n}</option>)}
+                </select></label>
+                <span>Distance floor {(1+Number(step)*value/100).toFixed(3)}</span>
+                <button type="button" className="underline" onClick={()=>{const next={...pfOverrides};delete next[step];change("tpStepPfMultipliers",next)}}>Use global slope</button>
+              </div>)}
+            </details>}
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
               <summary className="cursor-pointer">Exec End and Live continuation by TP step</summary>
-              <p className="my-2">Unlisted steps evaluate every selected global count independently. TP overrides use one count per stage. Global zero disables both gates.</p>
+              <p className="my-2">Unlisted steps evaluate every selected global count independently. Each TP can use its own Exec Long, signed Short and Live Long. Short 0 disables the extra block for this step. Global End 0 disables both gates.</p>
               <div className="flex items-center gap-2">
                 <label>TP step <input className="terminal-input w-20" type="number" min={1} step={1} value={endStep} onChange={e=>setEndStep(Number(e.target.value))}/></label>
                 <button type="button" className="underline" disabled={!Number.isSafeInteger(endStep)||endStep<1||!!endWindows[endStep]}
@@ -356,6 +373,16 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 <span>TP {step}</span>
                 {(["exec","live"] as const).map(gate=><label key={gate}>{gate==="exec"?"Exec End":"Live"} <input className="terminal-input w-20" type="number" min={1} max={250} step={1}
                   aria-label={`TP ${step} ${gate} samples`} value={pair[gate]} onChange={e=>change("tpEndWindows",{...endWindows,[step]:{...pair,[gate]:Number(e.target.value)}})}/></label>)}
+                <label>Exec Short <select className="terminal-input" aria-label={`TP ${step} Exec End Short`} value={pair.short??""}
+                  onChange={event=>{
+                    const next={...pair}
+                    if(event.target.value==="")delete next.short
+                    else next.short=Number(event.target.value)
+                    change("tpEndWindows",{...endWindows,[step]:next})
+                  }}>
+                  <option value="">Global</option>
+                  {Array.from({length:17},(_,i)=>i-8).map(n=><option key={n} value={n}>{n>0?"+":""}{n}</option>)}
+                </select></label>
                 <button type="button" className="underline" onClick={()=>{const next={...endWindows};delete next[step];change("tpEndWindows",next)}}>Use global</button>
               </div>)}
             </details>}
@@ -394,10 +421,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 return <section key={stage} className="grid gap-4 border-t border-[var(--terminal-border)] pt-4 sm:grid-cols-2">
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
                   {windows.selected ? <div className="text-xs sm:col-span-2">
-                    <p className="terminal-muted mb-2">Exact windows are active. Each row is an independent Set; the row's Long, Short, Last, sign and TP step are authoritative.</p>
+                    <p className="terminal-muted mb-2">Each row creates an independent Set for the listed TP steps, window lengths and signs.</p>
                     <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Direct 0/0/0 accepts new entries from a qualified parent immediately. To forward an entry, the set must pass its own PF check on 1–20 prior closes. Other windows need all configured samples. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
+                    <p className="my-2">Direct 0/0/0 accepts new entries from a qualified parent immediately. Each Set needs at least {Number(draft.stageMinSamples??12)} of its own prior closes to forward. Last uses the newest closes, Short the preceding ones and Long the oldest. Each block must pass independently. A negative-only pattern also needs a wider profitable PF window. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}

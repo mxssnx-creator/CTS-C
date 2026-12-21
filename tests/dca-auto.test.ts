@@ -13,7 +13,7 @@ const bar = (i: number): Candle => {
 
 function config(auto = true): EngineSettings {
   return validateEngineSettings({
-    symbols: ["BTC-USDT"], stageGateMode: "processed-sets",
+    symbols: ["BTC-USDT"], stageGateMode: "processed-sets", stageMinSamples:1,
     stageLastN: { base: 1, main: 1, real: 1 }, stageMinPF: { base: 0, main: 0, real: 0 },
     catalog: { strategyTpSteps: [3], strategySlRatios: [1.6], strategyExitModes: ["fixed"], strategyIndicationTypes: ["MA_Cross"] },
     coordinations: {

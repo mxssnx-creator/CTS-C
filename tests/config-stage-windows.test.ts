@@ -8,7 +8,7 @@ import type { Candle, EngineState, LaneState, Stage } from "../core/types"
 const symbols = ["BTC-USDT", "ETH-USDT"]
 const stages: Stage[] = ["base", "main", "real", "live"]
 const settings = validateEngineSettings({
-  symbols, stageGateMode: "processed-sets", stageWindowScope: "config",
+  symbols, stageGateMode: "processed-sets", stageWindowScope: "config", stageMinSamples:4,
   stageLastN: { base: 4, main: 4, real: 4 }, stageMinPF: { base: 0, main: 0, real: 0 },
   catalog: { strategyEnabledRanges: ["Micro"], strategyTpSteps: [3], strategySlRatios: [1, 1.4], strategyExitModes: ["fixed"], strategyIndicationTypes: ["Trend"] },
   coordinations: { axis: {enabled:true,previous:1,last:1,outcome:"any"}, block: {enabled:true,steps:2,ratio:.2,mode:"shared"}, dca: {enabled:true,steps:2,distancePct:.1,multiplier:.2} },
@@ -74,11 +74,15 @@ test("Exec branch config windows pool symbols by configuration and direction whi
   btc.samples=[3,2];btc.sampleTimes=[300,100];btc.closedCount=2;eth.samples=[1];eth.sampleTimes=[200];eth.closedCount=1
   const pooled=(engine as any).configWindows.evidence(btc,Infinity,3).samples
   assert.deepEqual(pooled,[3,1,2])
-  assert.equal((engine as any).stageWindow(btc,"main",Infinity).qualified,true,"three pooled closes pass while the BTC lane alone has only two")
+  const laneWindow=(engine as any).stageWindow(btc,"main",Infinity)
+  assert.equal(laneWindow.qualified,false,"a pooled configuration cannot validate a Set with only two own closes")
+  assert.equal(laneWindow.count,2,"the reported PF uses only this Set's own closes")
+  assert.equal(laneWindow.configWindow?.count,3,"the pooled evidence remains supplemental for the explicitly selected config scope")
+  assert.equal(laneWindow.configWindow?.qualified,false,"the pooled window also respects the minimum evidence floor")
   assert.deepEqual((engine as any).configWindows.evidence(short,Infinity,3).samples,[])
 
   const autoPfEngine=new TradingEngine({
-    ...settings,symbols,stageGateMode:"exec-branches",stageWindowScope:"config",
+    ...settings,symbols,stageGateMode:"exec-branches",stageWindowScope:"config",stageMinSamples:3,
     stageMinPF:{base:1,main:1,real:1},stageLastN:{base:4,main:3,real:4},
     catalog:{...settings.catalog,autoPfEnabled:true,autoPfMode:"set-history",autoPfFallback:1,autoPfMinSamples:3,
       autoPfHistory:3,autoPfAdjustment:.75,autoPfMax:2,autoPfRecalcEvery:1,strategyExecWindows:undefined},
@@ -89,8 +93,10 @@ test("Exec branch config windows pool symbols by configuration and direction whi
   a.samples=[3,-1,-1];a.sampleTimes=[600,300,100];a.closedCount=3
   b.samples=[1,2,-1];b.sampleTimes=[500,400,200];b.closedCount=3
   const pooledAuto=(autoPfEngine as any).stageWindow(a,"main",Infinity)
-  assert.deepEqual(pooledAuto.autoPf,{mode:"set-history",samples:3,profit:0,loss:3})
-  assert.equal(pooledAuto.minPF,1.75,"Auto PF history and its recalc count are pooled with the configuration tape")
+  assert.deepEqual(pooledAuto.autoPf,{mode:"fallback",samples:0},"the Set's reported Auto PF comes from its own history")
+  assert.deepEqual(pooledAuto.configWindow?.autoPf,{mode:"set-history",samples:3,profit:0,loss:3})
+  assert.ok(pooledAuto.minPF<pooledAuto.configWindow.minPF,"the Set's own floor remains independent")
+  assert.equal(pooledAuto.configWindow?.minPF,1.75,"pooled Auto PF is supplemental and independently calculated")
 })
 
 test("config windows select strictly earlier, newest own closes with stable ties and isolate sibling policies", () => {
@@ -136,7 +142,8 @@ test("pooled stage progression preserves independent Set lineage, causal replay 
   }
   const base = engine.snapshot().stages[0]
   assert.ok(base.validatedWindow!.sets>0)
-  assert.ok(base.currentQualified>base.validatedWindow!.sets)
+  assert.equal(base.currentQualified,base.validatedWindow!.sets,"each qualifying market keeps its own PF evidence")
+  assert.ok(base.validatedWindow!.configWindow!.sets<base.validatedWindow!.sets,"only the supplementary pooled result is deduplicated")
   assert.equal(base.validatedWindow!.samples,4*base.validatedWindow!.sets)
   assert.ok(Object.values(expected.lanes).some(lane=>lane.sampleTimes?.length===5),"retain the prior Last-N when the newest close is simultaneous")
 })
@@ -152,7 +159,7 @@ test("market replay rejects a second batch with an unseen earlier or same-clock 
 for (const scope of ["context", "both"] as const) {
   test(`${scope} stage and Axis admission use strictly prior exact-lane closes`, () => {
     const engine = new TradingEngine({
-      ...settings, symbols: [symbols[0]], stageWindowScope: scope,
+      ...settings, symbols: [symbols[0]], stageMinSamples:1, stageWindowScope: scope,
       stageLastN: {base: 1, main: 1, real: 1},
     })
     const closes = new Map<string, number[]>()
@@ -219,7 +226,7 @@ test("a passing pooled Real window cannot replace exact Real promotion evidence"
   real.sampleTimes=[];real.samples=[]
   neighbor.sampleTimes=times;neighbor.samples=[2,2,2,2]
   const check = new TradingEngine(settings,state)
-  assert.equal(check.snapshot().lanes.find(lane=>lane.id===real.id)?.qualified,true)
+  assert.equal(check.snapshot().lanes.find(lane=>lane.id===real.id)?.qualified,false,"a sibling's four pooled closes do not validate the exact Real Set")
   assert.equal(check.isLiveIntentEligible(live.open.id),false)
 })
 

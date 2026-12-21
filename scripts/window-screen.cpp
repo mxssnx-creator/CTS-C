@@ -19,27 +19,35 @@ struct Stats {
  void add(double v){n++;gp+=max(0.,v);gl+=max(0.,-v);}
 };
 struct Pair {Stats fold[2];};
+int minimumSamples=1;
 struct Prefix {
- double up[69]={},down[69]={};
+ static constexpr int retained=256;
+ double up[retained+1]={},down[retained+1]={};
  int n=0,run=0;
  void push(double v){
-  int i=n%68;n++;
+  int i=n%retained;n++;
   up[i+1]=up[i]+max(v,0.);down[i+1]=down[i]+max(-v,0.);
-  if(i==67){up[0]=up[68];down[0]=down[68];}
+  if(i==retained-1){up[0]=up[retained];down[0]=down[retained];}
   run=v>0?max(0,run)+1:v<0?min(0,run)-1:0;
  }
  bool pass(W w,double floor,double &g,double &b)const{
   if(!w.width()){if(!n)return false;w.l=min(n,20);}
-  if(n<w.width())return false;
-  int i=n%68;
+  if(n<max(minimumSamples,w.width()))return false;
+  int i=n%retained;
   auto block=[&](int size){
    if(!size)return true;
-   int j=(i+68-abs(size))%68;
+   int j=(i+retained-abs(size))%retained;
    double gain=up[i]-up[j],loss=down[i]-down[j];i=j;
    return size<0?gain<loss:gain>loss&&gain>=floor*loss;
   };
   if(!block(w.m)||!block(w.s)||!block(w.l))return false;
-  g=up[n%68]-up[i];b=down[n%68]-down[i];
+  g=up[n%retained]-up[i];b=down[n%retained]-down[i];
+  const bool pullbackOnly=!w.l&&w.s<=0&&w.m<=0&&w.width()<minimumSamples;
+  if(!pullbackOnly && !(g>0&&g>=b*floor))return false;
+  if(w.width()<minimumSamples){
+   i=(n%retained+retained-minimumSamples)%retained;
+   g=up[n%retained]-up[i];b=down[n%retained]-down[i];
+  }
   return g>0&&g>=b*floor;
  }
 };
@@ -72,10 +80,11 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
  }
  double g,b;if(admitted&&book.pass(w,floor,g,b))total.fold[1].valid++;
 }
-vector<W> grid(bool base){
+vector<W> grid(bool base,bool extended=false){
  vector<W> a{{0,0,0,0}};
- for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
- for(int m:{0,1,2,3,4,5,-1,-2,-3})for(int p=0;p<=(m?5:0);p++){
+ for(int l=base?10:0;l<=(base?(extended?60:50):(extended?40:20));l+=10)for(int s:{0,4,8,12,-4,-8,-12})
+ for(int m:{0,1,2,3,4,5,-1,-2,-3,-4,-5})for(int p=0;p<=(m?5:0);p++){
+  if(!extended&&(s==-12||m< -3))continue;
   if(!l&&!s&&!m)continue;
   a.push_back({l,s,m,p});
  }
@@ -85,9 +94,11 @@ int main(int argc,char**argv){
  ios::sync_with_stdio(false);cin.tie(nullptr);
  // --tapes projects alternative gates on independent, already settled lane
  // histories. Fills and sizing are frozen. Confirm changes with a fresh engine.
- if(argc==2&&string(argv[1])=="--tapes"){
+ if(argc>=2&&string(argv[1])=="--tapes"){
+  if(argc>2) minimumSamples=stoi(argv[2]);
+  if(minimumSamples<1||minimumSamples>250)return 2;
   if(!(cin>>warm>>cut>>finish)||warm<0||cut<=warm||finish<=cut)return 2;
-  const auto choices=grid(false);
+  const auto choices=grid(argc>3&&string(argv[3])=="base",argc>4&&string(argv[4])=="--extended");
   vector<Pair> rows(choices.size());
   int count;double floor;
   while(cin>>count){

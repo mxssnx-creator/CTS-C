@@ -60,3 +60,10 @@ test("one-per-position batching leaves unknown entries ahead of their follow-on 
   const plan = planExecutionIntents(rows, { ...context, limit: 8, perPositionLimit: 1 })
   assert.deepEqual(plan.ready.map(row => row.id), ["a-entry", "b-entry"])
 })
+test("an add in retry cooldown holds back just that position's later close",()=>{
+  const entry=intent("entry","entry","position-a",now-1000)
+  const add=intent("add","add","position-a",now-500)
+  const plan=planExecutionIntents([entry,add,intent("close","close","position-a",now),intent("other","entry","position-b",now)],
+    {...context,retryAt:new Map([["add",now+1]])})
+  assert.deepEqual(plan.ready.map(i=>i.id),["entry","other"])
+})

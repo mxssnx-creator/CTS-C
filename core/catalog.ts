@@ -187,8 +187,9 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
   // hashing so an old policy cannot supply evidence to its replacement.
   const autoSettings = Object.fromEntries(Object.keys(AUTO_PF_DEFAULTS)
     .filter(key => catalog[key] !== undefined).map(key => [key, catalog[key]]))
-  // A shared fallback can tighten the dedicated profile's minimum.
-  autoSettings.autoPfFallback = Math.min(Number(autoSettings.autoPfMax ?? preset.autoPfMax), Math.max(preset.autoPfFallback, Number(autoSettings.autoPfFallback ?? 1)))
+  // Every profile uses the configured history fallback and its own TP floor.
+  // Importing the historic DCA preset must not flatten the first four steps.
+  autoSettings.autoPfFallback ??= AUTO_PF_DEFAULTS.autoPfFallback
   for (const profile of EXEC_PROFILES) if (execProfileEnabled(settings,profile)) {
     for (const variant of steps ? profile.stepCatalogs : profile.catalogs) {
       const geometries = generateStrategyCatalog(settings.connectionId,{

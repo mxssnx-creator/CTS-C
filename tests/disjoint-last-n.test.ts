@@ -58,7 +58,9 @@ test("expanded Last-N grid preserves every stage tuple above the old 100k ceilin
   assert.equal(v?.main,1+Math.floor(i/50)%50);
   assert.equal(v?.real,1+i%50);
  }
- assert.throws(()=>lastNVariants({base:counts,main:counts,real:Array.from({length:101},(_,i)=>i+1)}),/too large/);
+ const more=Array.from({length:101},(_,i)=>i+1)
+ assert.equal(lastNVariants({base:counts,main:counts,real:more}).length,252500)
+ assert.throws(()=>lastNVariants({base:more,main:more,real:more}),/too large/);
 });
 
 import {checkExecWindows} from "../core/last-n-grid";

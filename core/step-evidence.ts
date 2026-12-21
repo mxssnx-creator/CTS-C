@@ -1,7 +1,7 @@
 import { describeProfitFactor } from "./metrics"
 import type { StepAutoPolicy, StepVerdict } from "./types"
 
-export const DEFAULT_STEP_AUTO: StepAutoPolicy = { enabled: false, lastN: 30, minSamples: 15, minPF: 1.1 }
+export const DEFAULT_STEP_AUTO: StepAutoPolicy = { enabled: false, lastN: 30, minSamples: 15, minPF: 1.01 }
 
 export function validateStepAuto(policy: StepAutoPolicy, name: string): StepAutoPolicy {
   if (

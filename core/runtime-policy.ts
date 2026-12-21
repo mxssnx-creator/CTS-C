@@ -2,7 +2,7 @@ import type { ExecutionIntent } from "./types"
 
 /** Keep independent live positions moving in one executor cycle without
  * allowing one candle burst to create an unbounded exchange request batch. */
-export const DEFAULT_INTENT_BATCH_LIMIT = 8
+export const DEFAULT_INTENT_BATCH_LIMIT = 32
 
 export interface IntentPolicyContext {
   activePositionIds: ReadonlySet<string>
@@ -56,8 +56,9 @@ export function planExecutionIntents(intents: readonly ExecutionIntent[], contex
   })).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.items[0].timestamp - b.items[0].timestamp || a.key.localeCompare(b.key))
   const ready: ExecutionIntent[] = []
   for (const {items} of ordered) {
-    if ((context.retryAt?.get(items[0].id) ?? 0) > context.now) continue
-    for (const intent of items.slice(0,perPositionLimit)) {
+    for (let i=0;i<items.length && i<perPositionLimit;i++) {
+      const intent=items[i]
+      if ((context.retryAt?.get(intent.id) ?? 0) > context.now) break
       ready.push(intent)
       if (ready.length === limit) return { ready, rejected }
     }

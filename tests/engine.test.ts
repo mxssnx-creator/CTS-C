@@ -14,7 +14,7 @@ function candles(count: number, start = 0, scale = 1): Candle[] {
   })
 }
 function settings(overrides: Partial<EngineSettings> = {}): EngineSettings {
-  return validateEngineSettings({ ...structuredClone(DEFAULT_ENGINE_SETTINGS), symbols: ["BTC-USDT"], stageLastN: { base: 2, main: 2, real: 2 }, stageMinPF: { base: 0, main: 0, real: 0 },
+  return validateEngineSettings({ ...structuredClone(DEFAULT_ENGINE_SETTINGS), symbols: ["BTC-USDT"], stageLastN: { base: 2, main: 2, real: 2 }, stageMinPF: { base: 0, main: 0, real: 0 }, stageMinSamples:2,
     coordinations: { axis: { enabled: false, previous: 2, last: 1, outcome: "any" }, block: { enabled: false, steps: 2, ratio: .2, mode: "shared" }, dca: { enabled: false, steps: 2, distancePct: .5, multiplier: 2 } },
     catalog: { strategyTpSteps: [3], strategySlRatios: [1], strategyExitModes: ["fixed"], strategyIndicationTypes: ["MA_Cross"] }, ...overrides })
 }
