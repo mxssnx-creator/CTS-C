@@ -1824,6 +1824,9 @@ export class TradingEngine {
     const lastNPolicies=options.includeLastNPolicies?new Map<string,LastNPolicyMetrics>():undefined
     const coordinationReport=options.includeCoordinationStats?this.coordinationReport():undefined
     const stageStats = Object.fromEntries(STAGES.map(stage => [stage, { stage, lanes: 0, open: 0, closed: 0, enoughSamples: 0, enoughSamplesPct: 0, qualified: 0, profitFactor: 1, netPnl: 0, profit: 0, loss: 0,wins:0,fees:0 as number|null,longOpen:0,shortOpen:0,currentLanes:0,currentEnoughSamples:0,currentQualified:0,admissionReady:0,blockedByParent:0,currentProfit:0,currentLoss:0,currentCount:0,currentUnknown:0,validatedProfit:0,validatedLoss:0,validatedCount:0,validatedSets:0,validatedMinPF:Infinity,validatedMaxPF:0,validatedMinSetPF:Infinity,validatedMaxSetPF:0,validatedConfigProfit:0,validatedConfigLoss:0,validatedConfigCount:0,validatedConfigSets:0,validatedConfigMinPF:Infinity,validatedConfigMaxPF:0,validatedConfigMinSetPF:Infinity,validatedConfigMaxSetPF:0,admittedCount:0,admittedProfit:0,admittedLoss:0,admittedNet:0 }])) as Record<Stage,StageMetricsAccumulator>
+    const tpTotals = () => ({sets:0,samples:0,profit:0,loss:0,defaults:0,effective:0,
+      weighted:0,historySets:0,later:forwardTotals(),executed:forwardTotals()})
+    const byTp = STAGES.map(()=>new Map<number,ReturnType<typeof tpTotals>>())
     const forwarded = STAGES.map(forwardTotals)
     const fundedExec=forwardTotals(), fundedLive=forwardTotals()
     let fundedWins:number|null=0, fundedFees:number|null=0, longOpen=0, shortOpen=0
@@ -1873,7 +1876,13 @@ export class TradingEngine {
       stats.enoughSamples += metrics.enoughSamples ? 1 : 0; stats.qualified += metrics.qualified ? 1 : 0
       stats.profit += lane.grossProfit; stats.loss += lane.grossLoss; stats.netPnl += lane.netPnl
       stats.wins+=lane.wins
+      const step = lane.config.tpStep ?? 0
+      const group = byTp[STAGE_INDEX[lane.stage]]
+      let tp = group.get(step)
+      if (!tp) group.set(step,tp=tpTotals())
       const postOpen=Boolean(lane.open?.progressionProof)
+      if (postOpen || lane.postStage) addForward(tp.later,postOpen,lane.postStage)
+      if (lane.open?.executed || lane.executed) addForward(tp.executed,!!lane.open?.executed,lane.executed)
       if (postOpen || lane.postStage) addForward(forwarded[STAGE_INDEX[lane.stage]],postOpen,lane.postStage)
       const acceptedOpen=Boolean(lane.open?.executed)
       const liveOpen=Boolean(lane.open && (!lane.config.branch?.windows || acceptedOpen))
@@ -1970,6 +1979,16 @@ export class TradingEngine {
         if(validated&&(!windowKey||!validatedWindows.has(windowKey))){
           if(windowKey)validatedWindows.add(windowKey)
           const effectiveFloor=metrics.minPF
+          tp.sets++
+          tp.samples+=metrics.pfSampleCount??metrics.count
+          tp.historySets+=Number(metrics.autoPf?.mode==="set-history")
+          tp.profit+=metrics.profit??0
+          tp.loss+=metrics.loss??0
+          const endFloor=lane.stage==="live" && metrics.endChecks
+            ? s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF : 0
+          tp.defaults+=Math.max(endFloor,this.stageMinimum(lane.config,source))
+          tp.effective+=effectiveFloor
+          tp.weighted+=(metrics.loss??0)*effectiveFloor
           stats.validatedSets++;stats.validatedProfit+=metrics.profit??0;stats.validatedLoss+=metrics.loss??0;stats.validatedCount+=metrics.pfSampleCount??metrics.count
           stats.validatedMinPF=Math.min(stats.validatedMinPF,effectiveFloor);stats.validatedMaxPF=Math.max(stats.validatedMaxPF,effectiveFloor)
           if(metrics.profitFactor!==null){
@@ -2015,7 +2034,13 @@ export class TradingEngine {
       const validatedConfigFloor=validatedConfigSets?validatedConfigMinPF:null
       const validatedConfigMeetsFloor=validatedConfigSets?true:null
       const post = summarizeForward(forwarded[STAGE_INDEX[stage]])
-      return { ...stats, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
+      const tpPf=[...byTp[STAGE_INDEX[stage]]].sort(([a],[b])=>a-b).map(([step,t])=>({
+        tpStep:step||null,sets:t.sets,samples:t.samples,historySets:t.historySets,
+        defaultMean:t.sets?t.defaults/t.sets:null,effectiveMean:t.sets?t.effective/t.sets:null,
+        lossWeightedFloor:t.loss?t.weighted/t.loss:null,...describeProfitFactor(t.profit,t.loss,t.samples),
+        later:summarizeForward(t.later),executed:summarizeForward(t.executed),
+      }))
+      return { ...stats, tpPf, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
         ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {postStage:post}),
         ...(stage === "exec" && {executed:summarizeForward(fundedExec)}),

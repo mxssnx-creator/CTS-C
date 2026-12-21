@@ -34,7 +34,12 @@ try{
  await page.goto(origin)
  await page.getByLabel('Workspace password').fill(password);await page.getByRole('button',{name:'Open workspace'}).click()
  await page.getByRole('heading',{name:'Stage diagnostics'}).waitFor()
- await page.getByRole('columnheader',{name:'Post-stage PF',exact:true}).waitFor()
+ const diagnostics=page.locator('section').filter({has:page.getByRole('heading',{name:'Stage diagnostics',exact:true})}).last()
+ for(const name of ['Validated PF','Later PF','Executed paper PF']) await diagnostics.getByRole('columnheader',{name,exact:true}).waitFor()
+ const breakdown=diagnostics.getByText('PF by stage and TP step',{exact:true})
+ await breakdown.click()
+ for(const name of ['TP step','Mean default floor','Mean effective floor','Loss-weighted floor']) await diagnostics.getByRole('columnheader',{name,exact:true}).waitFor()
+ await breakdown.click()
  assert.equal(await page.getByLabel('Public market quotes',{exact:true}).count(),1,'one market tape after initial render')
  // This fixture starts before any Exec-qualified Sets have reached funded Live.
  await page.getByRole('button',{name:'Strategy lab',exact:true}).click()

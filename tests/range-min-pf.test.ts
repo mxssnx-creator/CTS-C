@@ -94,3 +94,15 @@ test('saved flat settings apply the range floors to the engine and read back unc
   assert.equal(cleared.rangeMinPF, undefined, 'an empty map removes every override')
   assert.deepEqual(flatEngineSettings(cleared, control).rangeMinPF, {})
 })
+
+test('lower range floors never weaken Auto PF and profiles inherit the saved calibration',()=>{
+  const catalog={...STEP_ENGINE_CATALOG,strategyTrendDcaEnabled:true,autoPfFallback:1.35,autoPfHistory:32,autoPfRecalcEvery:7}
+  const configs=generateEngineCatalog(validateEngineSettings({stageGateMode:"exec-branches",rangeMinPF:{Micro:1.01,Short:1.02},catalog}))
+  assert.ok(configs.some(c=>c.execProfile))
+  assert.ok(configs.some(c=>!c.execProfile))
+  for(const c of configs){
+    assert.equal(c.autoPfPolicy?.fallback,1.35)
+    assert.equal(c.autoPfPolicy?.history,32)
+    assert.equal(c.autoPfPolicy?.recalcEvery,7)
+  }
+})
