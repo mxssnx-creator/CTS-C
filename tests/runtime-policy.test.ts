@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { planExecutionIntents } from "../core/runtime-policy"
+import { DEFAULT_INTENT_BATCH_LIMIT, planExecutionIntents } from "../core/runtime-policy"
 import type { ExecutionIntent } from "../core/types"
 const now = 1_000_000
 function intent(id: string, kind: ExecutionIntent["kind"], positionId = "position-a", timestamp = now - 1000): ExecutionIntent {
@@ -42,4 +42,15 @@ test("duplicate and previously settled engine intents are not requeued", () => {
   const row = intent("entry", "entry")
   const plan = planExecutionIntents([row, row, { ...intent("settled", "entry"), status: "acknowledged" }], context)
   assert.deepEqual(plan.ready.map(item => item.id), ["entry"])
+})
+test("the default execution batch drains independent positions while preserving each position order", () => {
+  const intents = Array.from({ length: DEFAULT_INTENT_BATCH_LIMIT + 3 }, (_, index) => {
+    const id = "position-" + String(index).padStart(2, "0")
+    return intent(id, "entry", id)
+  })
+  const plan = planExecutionIntents(intents, {
+    now, activePositionIds: new Set(intents.map(row => row.positionId)), submittedIntentIds: new Set(),
+  })
+  assert.equal(plan.ready.length, DEFAULT_INTENT_BATCH_LIMIT)
+  assert.deepEqual(plan.ready.map(row => row.positionId), intents.slice(0, DEFAULT_INTENT_BATCH_LIMIT).map(row => row.positionId))
 })
