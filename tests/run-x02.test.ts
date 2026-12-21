@@ -5,10 +5,17 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { assertPortAvailable, childCompletion, childIsRunning, createRequester, observeRuntime, stopChild, writeObservation, RunnerRequestError, saveInitialSettings, waitForReady, STARTUP_REQUEST_TIMEOUT } from '../scripts/run-x02.mjs'
+import { assertPortAvailable, childCompletion, childIsRunning, createRequester, observeRuntime, stopChild, writeObservation, RunnerRequestError, saveInitialSettings, waitForReady, STARTUP_REQUEST_TIMEOUT, DEFAULT_X02_WARMUP_CANDLES, historyCandlesFromArgs } from '../scripts/run-x02.mjs'
 
 const token = 'a'.repeat(64), replacement = 'b'.repeat(64)
 function login(cookie = token) { return Response.json({ authenticated: true }, { headers: { 'Set-Cookie': `cts_session=${cookie}; Path=/; HttpOnly` } }) }
+
+test('X02 defaults to a warm-up window inside the VST one-minute history horizon', () => {
+  assert.equal(DEFAULT_X02_WARMUP_CANDLES, 12 * 1440)
+  assert.equal(historyCandlesFromArgs(['node', 'scripts/run-x02.mjs']), 12 * 1440)
+  assert.equal(historyCandlesFromArgs(['node', 'scripts/run-x02.mjs', '--history-candles', '20160']), 20160)
+  assert.throws(() => historyCandlesFromArgs(['node', 'scripts/run-x02.mjs', '--history-candles', 'not-a-number']), /--history-candles/)
+})
 
 test('runner refreshes one expired session and retries only the denied request', async () => {
   const calls: { path: string; cookie: string; method: string; redirect: string }[] = []
