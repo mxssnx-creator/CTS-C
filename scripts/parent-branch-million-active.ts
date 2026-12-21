@@ -34,6 +34,9 @@ const settings = {
   stageGateMode: "parent-branches" as const,
   stageWindowScope: "context" as const,
   liveEntryMode: "real-mirror" as const,
+  // This capacity fixture intentionally exercises every width from 1 to 35.
+  // Keep the requested widths exact, including the one-close synthetic lane.
+  stageMinSamples: 1,
   stageLastN: { base: 1, main: 1, real: 1 },
   stageMinPF: { base: 0, main: 0, real: 0 },
   catalog,
