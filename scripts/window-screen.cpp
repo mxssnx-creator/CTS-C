@@ -111,8 +111,17 @@ int main(int argc,char**argv){
   if(minimumSamples<1||minimumSamples>250)return 2;
   if(!(cin>>warm>>cut>>finish)||warm<0||cut<=warm||finish<=cut)return 2;
   const bool base=argc>3&&string(argv[3])=="base";
-  const bool withNext=argc>4&&string(argv[4])=="--next";
+  const bool all=argc>4&&string(argv[4])=="--all";
+  const bool withNext=all||(argc>4&&string(argv[4])=="--next");
   vector<W> choices;
+  if(all){
+   choices.push_back({0,0,0,0});
+   for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
+    for(int m=-5;m<=5;++m){
+     if(!l&&!s&&!m)continue;
+     for(int p=0;p<=(m?5:0);++p)choices.push_back({l,s,m,p});
+    }
+  }
   if(withNext){
    for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
     for(int m:{1,2,3,4,5,-1,-2,-3,-4,-5})for(int count=1;count<=5;++count)
@@ -128,6 +137,9 @@ int main(int argc,char**argv){
     if(!(cin>>t.start>>t.end>>t.ret>>t.amount)||t.start<0||t.end<t.start||
        t.end>=finish||!isfinite(t.ret)||!isfinite(t.amount)||t.amount<=0||
        (i&&lane.back().end>=t.start))return 2;
+    // Tape returns are percentages. The other input format already uses
+    // fractional returns. Normalize cash weights only for this format.
+    t.amount/=100.;
     lane.push_back(t);
    }
    for(size_t j=0;j<choices.size();j++)run(lane,choices[j],floor,rows[j],nullptr,false);

@@ -46,3 +46,11 @@ class Selection(unittest.TestCase):
         for bad in [row(next='3'), row(pause='0', next='6'), row(pause='0', next='2', last='0')]:
             with self.assertRaises(ValueError):
                 choose['select']([bad])
+
+    def test_independent_modes_need_sized_confirmation_in_training_only(self):
+        rows = [row(pause='0'), row(), row(pause='0', next='2'),
+                row(stage='exec', gain='100', cashGain='1', cashLoss='2'),
+                row(stage='main', gain='100', cashGain='nan', cashLoss='1'),
+                row(stage='main', fold='1', gain='999')]
+        self.assertEqual(len(choose['select'](rows)), 1)
+        self.assertEqual(len(choose['select'](rows, by_mode=True)), 3)

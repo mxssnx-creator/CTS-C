@@ -20,7 +20,7 @@ def screen(paths):
         with open(path, encoding="utf-8") as stream:
             run = json.load(stream)
         signature = [run.get(k) for k in ('coord', 'plan', 'lookbacks', 'endWindow', 'autoPf',
-                                          'minStageSamples', 'warmup', 'split', 'control')]
+                                          'minStageSamples', 'warmup', 'split', 'control', 'end', 'firstClose', 'widthGate', 'gateStages')]
         if cohort is not None and cohort != signature:
             raise ValueError('Separate runs with different replay settings')
         cohort = signature

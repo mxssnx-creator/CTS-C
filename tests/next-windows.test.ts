@@ -112,3 +112,31 @@ test("a retained Last trigger cannot waive current Long, Short, net PF or the ev
   assert.equal(check(valid.map((x,i)=>i===9?-10:x)).nextEligible,false)
   assert.equal(check(valid.map((x,i)=>i===15?-15:x)).nextEligible,false)
 })
+
+test("every eligible parent expands its own TP rules, independent of coordination and cache order",()=>{
+  const strategyExecWindows=windows([direct,{...next(-1,2),tpStep:3},{...signedWindow(10,0,1,1),tpStep:4}])
+  const plan=new ParentBranches({strategyExecWindows},true)
+  const template=generateStrategyCatalog("fanout",{strategyIndicationTypes:["MA_Cross"],strategySignalPeriods:[20],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:["fixed"],strategyEnabledRanges:["Micro"]})[0]
+  for(const tpStep of [4,3,5]){
+    const geometry={...template,id:"tp"+tpStep,tpStep,stepUnitPct:.1}
+    const width=tpStep===5?1:2
+    let parents=[...plan.variants(geometry,undefined,"base")]
+    assert.equal(parents.length,width)
+    for(const stage of ["main","real","exec"] as const){
+      const children=parents.flatMap(parent=>(["normal","axis","block","dca","relate"] as const).flatMap(coord=>{
+        const rows=plan.variants(parent,coord,stage)
+        assert.equal(rows,plan.variants(parent,coord,stage))
+        assert.equal(rows.length,width)
+        for(const row of rows){
+          assert.deepEqual(row.branch!.ancestors.at(-1),{configId:parent.id,coordination:coord})
+          const rule=row.branch!.windows![stage]!
+          assert.ok(!rule.next||tpStep===3)
+          assert.ok(!rule.pause||tpStep===4)
+        }
+        return rows
+      }))
+      assert.equal(new Set(children.map(c=>c.id)).size,parents.length*5*width)
+      parents=children
+    }
+  }
+})
