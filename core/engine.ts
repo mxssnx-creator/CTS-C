@@ -148,7 +148,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     checkExecWindows(settings.catalog.strategyExecWindows, settings.maxSamples)
     finite(settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec PF", 1, 999)
     finite(settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW, "Exec End window", 0, Math.min(250, settings.maxSamples), true)
-    settings.execEndCounts=checkExecEndCounts(input.execEndCounts??(input.execEndWindow!==undefined&&input.execEndWindow>0?[input.execEndWindow]:d.execEndCounts),Math.min(250,settings.maxSamples))
+    settings.execEndCounts=checkExecEndCounts(input.execEndCounts??(input.execEndWindow!==undefined&&input.execEndWindow>0&&input.execEndWindow!==DEFAULT_EXEC_END_WINDOW?[input.execEndWindow]:d.execEndCounts),Math.min(250,settings.maxSamples))
     finite(settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec End PF", 1, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1, 999)
   }
