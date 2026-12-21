@@ -7,7 +7,7 @@ import {chromium} from 'playwright-core'
 const report=resolve(process.argv[2]||''),summary=JSON.parse(await readFile(resolve(process.argv[3]||''),'utf8'))
 const number=v=>new Intl.NumberFormat('en-US',{maximumFractionDigits:0}).format(v),pf=r=>!r?.closes?'—':!r.loss&&r.profit>0?'∞':new Intl.NumberFormat('en-US',{maximumFractionDigits:4}).format(r.loss?r.profit/r.loss:1),stages=['base','main','real','live']
 assert.equal(summary.completedJobs,50*summary.types.length);assert.ok(summary.types.length>0)
-const browser=await chromium.launch({headless:true,args:['--no-sandbox']})
+const browser=await chromium.launch({executablePath:process.env.CTS_CHROMIUM_PATH||undefined,headless:true,args:['--no-sandbox']})
 let verifiedNumericCells=0
 try{
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[]

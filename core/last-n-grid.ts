@@ -164,7 +164,9 @@ export function stageShortCounts(stage: EvaluationStage): readonly number[] {
 }
 
 export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindows {
-  if (raw === undefined || raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 0) return structuredClone(DEFAULT_EXEC_WINDOWS)
+  // Omitted and explicit defaults must pass the same normalization and
+  // retention checks; otherwise a small maxSamples silently skips validation.
+  if (raw === undefined || raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 0) raw = DEFAULT_EXEC_WINDOWS
   function record(value: unknown): Record<string, unknown> {
     if (value === undefined) return {}
     if (!value || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error("Exec windows must be a stage map")
