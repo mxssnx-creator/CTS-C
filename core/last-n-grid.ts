@@ -114,23 +114,28 @@ function selectedStage(...selected: SelectedWindow[]) {
     lastOutcomes: EXEC_OUTCOMES.filter(p=>selected.some(w=>w.minimalPolarity===p)), selected }
 }
 
-// Stage-specific paper shortlist. The unpaused route preserves fresh observations
-// for the independent Exec End and continuation gates. No row skips qualification.
-const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
+// Include each lane-local Pause length in both Last polarities at every stage.
+// Base keeps its smallest long window; descendants use a zero Long block.
+const pauseWindows = (long=0): SelectedWindow[] => [1,2,3,4,5].flatMap(pause => [
+  signedWindow(long,0,1,pause), signedWindow(long,0,-1,pause),
+])
+// Stage-specific paper shortlist. Every selected Pause route is a separate
+// lane and retains the same independent PF/Last-N qualification.
+const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4), ...pauseWindows(10))
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
   base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
   // Explicit step tags apply only to matching static TP geometries. The
   // untagged lane continues collecting independent samples for every step.
   main: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
     {...signedWindow(20,-4,2,3),tpStep:1}, {...signedWindow(0,12,-2,5),tpStep:6},
-    {...signedWindow(10,-8,3),tpStep:10}),
+    {...signedWindow(10,-8,3),tpStep:10}, ...pauseWindows()),
   real: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
     {...signedWindow(20,-8,-1,2),tpStep:1}, {...signedWindow(20,0,-3,2),tpStep:10},
-    {...signedWindow(0,8,4,4),tpStep:14}),
+    {...signedWindow(0,8,4,4),tpStep:14}, ...pauseWindows()),
   exec: selectedStage(signedWindow(0,0,0), signedWindow(0,0,2),
     {...signedWindow(20,-4,-2,2),tpStep:1}, {...signedWindow(0,0,3,3),tpStep:10},
     // Preserve the existing TP 8 recovery route outside the measured cohort.
-    {...signedWindow(0,12,2),tpStep:8}),
+    {...signedWindow(0,12,2),tpStep:8}, ...pauseWindows()),
 }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }

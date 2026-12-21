@@ -44,6 +44,7 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
       if(key==='execMinPF'){next.execMinPF=Number(value);continue}
       if(key==='tpEndWindows'){next.tpEndWindows=structuredClone(value) as EngineSettings['tpEndWindows'];continue}
       if(key==='execEndWindow'){next.execEndWindow=Number(value);continue}
+      if(key==='execEndCounts'){next.execEndCounts=[...(value as number[])];continue}
       if(key==='execEndMinPF'){next.execEndMinPF=Number(value);continue}
       if(key==='rangeMinPF'){const map=value as Record<string,number>;if(Object.keys(map).length)next.rangeMinPF={...map};else delete next.rangeMinPF;continue}
       if(key==='stageWindowScope'){next.stageWindowScope=value as EngineSettings['stageWindowScope'];continue}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
 import { DEFAULT_EXEC_END_WINDOW, checkExecWindows } from "../core/last-n-grid"
+import { DEFAULT_EXEC_END_COUNTS, endCounts } from "../core/tp-end"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
 import { progressiveStagePfFloors } from "../core/stage-pf"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
@@ -37,10 +38,17 @@ const liveOpened = (settings: Partial<EngineSettings>) => {
   return { engine, live: opened }
 }
 
-test("the End gate defaults to the last 20 closes and is a setting of the form, the engine and the checkpoint", () => {
+test("the End gate independently evaluates 5, 10 and 20 closes by default in settings and engine", () => {
   assert.equal(DEFAULT_EXEC_END_WINDOW, 20)
+  assert.deepEqual(DEFAULT_EXEC_END_COUNTS,[5,10,20])
   assert.equal(DEFAULTS.execEndWindow, 20)
+  assert.deepEqual(DEFAULTS.execEndCounts,[5,10,20])
   assert.equal(hydrate({}).execEndWindow, 20)
+  assert.deepEqual(hydrate({}).execEndCounts,[5,10,20])
+  assert.deepEqual(validateConfiguration({...DEFAULTS,execEndCounts:[20,5,10]}).execEndCounts,[5,10,20])
+  assert.throws(()=>validateConfiguration({...DEFAULTS,execEndCounts:[5,5]}))
+  assert.deepEqual(endCounts(DEFAULT_ENGINE_SETTINGS,{tpStep:3},"exec"),[5,10,20])
+  assert.deepEqual(endCounts({...DEFAULT_ENGINE_SETTINGS,execEndWindow:0},{tpStep:3},"exec"),[])
   assert.equal(DEFAULTS.execEndMinPF, 1)
   assert.equal(DEFAULTS.execMinPF, 1)
   assert.equal(validateConfiguration({ ...DEFAULTS, execEndWindow: 0 }).execEndWindow, 0)
@@ -76,6 +84,8 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.equal(proof.windowScope,"config","the final gate uses the same pooled per-configuration scope as the stages")
     assert.ok(proof.minPF>=1, "the End evaluation carries its own resolved PF floor")
     assert.equal(proof.blockPolicyKey,blockPolicyKey({long:0,short:20,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
+    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    assert.ok(proof.checks?.every(check=>check.qualified&&check.profitFactor!>=check.minPF),"each independent End window clears its own PF floor")
   }
   assert.ok(gated.engine.snapshot().stages.find(stage=>stage.stage==="live")?.validatedWindow,
     "Live exposes the rolling Exec-window check on its own realized outcomes")
@@ -88,8 +98,23 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
   for(const trade of actual){
     const proof=trade.executionProof?.continuation
     assert.ok(proof?.qualified&&proof.count===20&&proof.required===20&&proof.checkedAt===trade.openedAt)
+    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    assert.ok(proof.checks?.every(check=>check.qualified&&check.profitFactor!>=check.minPF))
     assert.ok(proof.profitFactor!>=proof.minPF)
   }
+})
+
+test("each End sample count is evaluated independently and a failing window blocks promotion",()=>{
+  const {engine}=liveOpened({...base,stageWindowScope:"context"})
+  const internals=engine as unknown as {state:EngineState;endGate:(lane:LaneState,before:number)=>{qualified:boolean;endChecks?:{required:number;qualified:boolean;profitFactor:number|null}[]}|undefined}
+  const lane=Object.values(internals.state.lanes).find(item=>item.stage==="exec")!
+  lane.samples=[-1,-1,-1,-1,-1,10,10,10,10,10,...Array(10).fill(10)]
+  lane.closedCount=20
+  lane.sampleTimes=undefined
+  const result=internals.endGate(lane,Infinity)!
+  assert.deepEqual(result.endChecks?.map(check=>check.required),[5,10,20])
+  assert.deepEqual(result.endChecks?.map(check=>check.qualified),[false,true,true])
+  assert.equal(result.qualified,false,"one failed independent PF window blocks promotion")
 })
 
 test("a failed realized continuation window pauses mirrored Exec and Live scale-ins", () => {
@@ -235,8 +260,11 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
  const {settings}=applyFlatSettings(validateEngineSettings({...base,execEndWindow:20}),{tpEndWindows},control)
  assert.deepEqual(flatEngineSettings(settings,control).tpEndWindows,tpEndWindows)
  for(const stage of ["exec","live"] as const){
+  assert.deepEqual(endCounts(settings,{tpStep:3},stage),[tpEndWindows[3][stage]])
   assert.equal(endSamples(settings,{tpStep:3},stage),tpEndWindows[3][stage])
+  assert.deepEqual(endCounts(settings,{tpStep:4},stage),[5,10,20])
   assert.equal(endSamples(settings,{tpStep:4},stage),20)
+  assert.deepEqual(endCounts({...settings,execEndWindow:0},{tpStep:3},stage),[])
   assert.equal(endSamples({...settings,execEndWindow:0},{tpStep:3},stage),0)
  }
  assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
