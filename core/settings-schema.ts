@@ -70,7 +70,7 @@ export const DEFAULTS: Record<string, unknown> = {
   relateAutoEnabled: DEFAULT_RELATE_AUTO.enabled, relateAutoLastN: DEFAULT_RELATE_AUTO.lastN, relateAutoMinSamples: DEFAULT_RELATE_AUTO.minSamples,
   relateAutoMinPF: DEFAULT_RELATE_AUTO.minPF, relateAutoConfidence: DEFAULT_RELATE_AUTO.confidence, relateAutoInherit: DEFAULT_RELATE_AUTO.inherit,
   normalVolumeRatio: 1, axisVolumeRatio: 1, blockVolumeFactor: 1, dcaVolumeRatio: 1, relateVolumeRatio: 1,
-  microTrailRatio: .5, microMinSlDistancePct: .1, microMinTrailDistancePct: .05, strategyTpFactor: 1, strategySlFactor: 1, strategyTrailRatio: 1, holdTimeFactor: 1,
+  microTrailRatio: .5, microMinSlDistancePct: .1, microMinTrailDistancePct: .05, strategyTpFactor: 1, strategySlFactor: 1, strategyTrailRatio: 1, holdTimeFactor: 1, adaptiveSetTiming:false,
   blockVolumeRatio: 0.2, makerFeePct: 0.02, takerFeePct: 0.05, slippagePctOfFees: 10,
   symbolCount: 100, historyCandles: DEFAULT_WARMUP_CANDLES, volumeFactor: 0.01, baseNotional: 100,
   symbolSelection: UNIVERSE_DEFAULTS.selection, symbolMinQuoteVolume: UNIVERSE_DEFAULTS.minQuoteVolume,

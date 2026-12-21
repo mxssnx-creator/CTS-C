@@ -419,6 +419,8 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </div>)}
               <p className="terminal-muted text-xs">Enabled profiles add independent 1m configurations with their own Auto PF and Exec Short 4, 8 and 12. The DCA coordination switch applies to all profiles.</p>
             </div>}
+            <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.adaptiveSetTiming===true} onChange={e=>change('adaptiveSetTiming',e.target.checked)}/>Adaptive hold and re-entry pauses (step geometry)</label>
+            <p className="terminal-muted text-xs">Every 32 closes, each set updates its hold cap and separate pauses after wins and losses. Existing positions keep their original deadline.</p>
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.autoPfEnabled===true} onChange={e=>change('autoPfEnabled',e.target.checked)}/>Auto PF</label>
             {draft.autoPfEnabled === true && <div className="mt-3 space-y-3">
               {enumField("autoPfMode", "Auto PF method", [{value:"set-history",label:"Independent Set history"},{value:"tp-distance",label:"Legacy TP distance"}])}

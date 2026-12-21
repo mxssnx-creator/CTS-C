@@ -1,3 +1,4 @@
+import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
@@ -1145,7 +1146,7 @@ export class TradingEngine {
       entryPrice: candle.close, peak: candle.close, lastAddPrice: candle.close, addedSteps: 0,
       costPct: lane.config.roundTripCostPct ?? POSITION_COST_PCT_DEFAULT,
       takeProfitPct: lane.config.takeprofit * 100, stopLossPct: lane.config.stoploss * 100,
-      exitMode, maxHoldMinutes: lane.config.maxHoldMinutes ?? 240, notional,
+      exitMode, maxHoldMinutes: mirror?.maxHoldMinutes ?? lane.timing?.hold ?? lane.config.maxHoldMinutes ?? 240, notional,
       trailingBasis: (lane.config.catalogVersion ?? 2)>=3?"peak":"entry",
       ...(isFixedTrailing(exitMode) ? { trailingReferencePrice: candle.close } : {}),
       trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,
@@ -1206,6 +1207,10 @@ export class TradingEngine {
         delete lane.pauseRun
         delete lane.pauseLeft
       }
+    }
+    if (lane.config.adaptiveTiming && !lane.calculationOnly && !(lane.stage==="live" && (this.branches || this.realMirror))) {
+      const base=lane.config.maxHoldMinutes ?? 240
+      settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,netReturnPct)
     }
     this.recordSample(lane,netReturnPct,candle.timestamp)
     lane.closedCount++; lane.wins += netPnl > 0 ? 1 : 0; lane.netPnl += netPnl
@@ -1394,6 +1399,7 @@ export class TradingEngine {
       const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,timestamp:candle.timestamp,reason})
       let lane = this.cachedLane(symbol,config.id,direction,coordination,stage)
       if (lane?.open || lane && lane.lastTimestamp >= candle.timestamp) { decision("busy"); return }
+      if (stage!=="live" && coolingDown(lane?.timing,candle.timestamp)) { decision("pause"); return }
       if(lane && !this.validLineage(lane)) { decision("lineage"); return }
       if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) { decision("axis"); return }
       const created = !lane
@@ -1659,7 +1665,7 @@ export class TradingEngine {
             const axisReady=coordination!=="axis"||this.axisAllows(symbol,config,signal,stage,candle.timestamp)
             const parentReady=!this.processedSets||this.hasParentEvidence(symbol,config,signal,coordination,stage,!lane,candle.timestamp)
             const mirrorReady=!this.realMirror||stage!=='live'||Boolean(realPositionId)
-            if(axisReady&&parentReady&&mirrorReady&&!lane?.open&&(!lane||lane.lastTimestamp<candle.timestamp)){
+            if(axisReady&&parentReady&&mirrorReady&&!coolingDown(lane?.timing,candle.timestamp)&&!lane?.open&&(!lane||lane.lastTimestamp<candle.timestamp)){
               lane??=this.lane(symbol, config, signal, coordination, stage)
               if(coordination==='block'&&s.coordinations.block.behavior==='rounds'&&!(this.realMirror&&stage==='live')&&consumeBlockPause(lane,s.coordinations.block)){
                 this.markDirty(lane)
