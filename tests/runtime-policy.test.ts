@@ -54,3 +54,9 @@ test("the default execution batch drains independent positions while preserving 
   assert.equal(plan.ready.length, DEFAULT_INTENT_BATCH_LIMIT)
   assert.deepEqual(plan.ready.map(row => row.positionId), intents.slice(0, DEFAULT_INTENT_BATCH_LIMIT).map(row => row.positionId))
 })
+test("one-per-position batching leaves unknown entries ahead of their follow-on intents", () => {
+  const rows = [intent("a-entry", "entry", "position-a"), intent("a-close", "close", "position-a", now),
+    intent("b-entry", "entry", "position-b"), intent("b-close", "close", "position-b", now)]
+  const plan = planExecutionIntents(rows, { ...context, limit: 8, perPositionLimit: 1 })
+  assert.deepEqual(plan.ready.map(row => row.id), ["a-entry", "b-entry"])
+})
