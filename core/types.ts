@@ -229,6 +229,8 @@ export interface StageMetrics { tpPf?: TpPfSummary[]; stage: Stage; lanes: numbe
   autoPf?:{historySets:number;fallbackSets:number;minThreshold:number;maxThreshold:number}
   validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null;configWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null}}
   admittedForward?:{closes:number;profitFactor:number;pfState:ProfitFactorState;netPnl:number;unprovenCloses:number}
+  currentPostStage?: ForwardMetrics
+  currentLaterByRange?: {range: string; tpStep:number|null; later:ForwardMetrics}[]
   postStage?: ForwardMetrics
   fundedLive?: ForwardMetrics & {wins:number|null;fees:number|null;longOpen:number;shortOpen:number}
   executed?: ForwardMetrics
