@@ -1,8 +1,20 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { TradingEngine, DEFAULT_ENGINE_SETTINGS } from "../core/engine"
-import { checkExecWindows } from "../core/last-n-grid"
+import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES } from "../core/last-n-grid"
 import type { Candle } from "../core/types"
+
+test("default stages keep independent Pause lanes and cover Pause lengths 1–5",()=>{
+  const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
+  const allPauses=new Set<number>()
+  for(const stage of EXEC_EVALUATION_STAGES){
+    const pauseRows=windows[stage].selected!.filter(row=>row.pause)
+    assert.ok(pauseRows.length>0,stage+" has at least one separate Pause lane")
+    assert.ok(pauseRows.every(row=>row.last>0),stage+" only pauses a nonzero Last lane")
+    for(const row of pauseRows)allPauses.add(row.pause!)
+  }
+  assert.deepEqual(allPauses,new Set([1,2,3,4,5]))
+})
 
 test("Pause skips the next 1–5 eligible opens on that lane and does not rearm inside the same streak", () => {
   const selected = [1, 2, 3, 4, 5].map(pause => ({ long: 10, short: 0, last: 1, shortPolarity: "positive" as const, minimalPolarity: "positive" as const, pause }))

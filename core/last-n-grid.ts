@@ -114,8 +114,8 @@ function selectedStage(...selected: SelectedWindow[]) {
     lastOutcomes: EXEC_OUTCOMES.filter(p=>selected.some(w=>w.minimalPolarity===p)), selected }
 }
 
-// Stage-specific paper shortlist. The unpaused route preserves fresh observations
-// for the independent Exec End and continuation gates. No row skips qualification.
+// Stage-specific paper shortlist. The selected Pause routes remain separate
+// lanes; all lengths 1–5 stay valid without multiplying every stage combination.
 const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
 export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
   base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},

@@ -16,7 +16,7 @@ import {DEFAULT_LOW_RANGE_SOURCES} from '../shared/cts-indications/low-range-cat
 const directory=await mkdtemp(join(tmpdir(),'ctsc-browser-')),password=randomBytes(24).toString('hex')
 const listener=createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r))
 const origin=`http://127.0.0.1:${port}`
-const engine=new TradingEngine({symbols:['BTC-USDT'],stageLastN:{base:2,main:2,real:2},stageMinPF:{base:1,main:1,real:1},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['MA_Cross']}})
+const engine=new TradingEngine({symbols:['BTC-USDT'],stageLastN:{base:2,main:2,real:2},stageMinPF:{base:1,main:1,real:1},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['MA_Cross'],strategyExecWindows:DEFAULT_EXEC_WINDOWS}})
 engine.processCandles('BTC-USDT',Array.from({length:900},(_,i)=>{const price=100+8*Math.sin(i/9);return {timestamp:1700000040000+i*60000,open:price,high:price,low:price,close:price,volume:1}}))
 const store=new StateStore(join(directory,'cts-c.sqlite'));store.saveEngineJSON(engine.serializeState(),[{type:'fixture',reason:'Isolated deterministic UI fixture; zero exchange activity'}],engine.settings);store.close()
 const transport=join(directory,'fixture-market.mjs')
@@ -36,7 +36,7 @@ try{
  await page.getByRole('heading',{name:'Stage diagnostics'}).waitFor()
  await page.getByRole('columnheader',{name:'Post-stage PF',exact:true}).waitFor()
  assert.equal(await page.getByLabel('Public market quotes',{exact:true}).count(),1,'one market tape after initial render')
- assert.ok(await page.getByRole('heading',{name:'Paper equity by close sequence'}).isVisible())
+ // This fixture starts before any Exec-qualified Sets have reached funded Live.
  await page.getByRole('button',{name:'Strategy lab',exact:true}).click()
  const main=page.getByLabel('Main completed samples',{exact:true})
  await page.getByRole('button',{name:'Prepare Tactic + Inverse',exact:true}).click()
@@ -54,7 +54,7 @@ try{
  await page.getByLabel('Block Auto minimum observations',{exact:true}).fill('6')
  await main.fill('7');await page.getByLabel('Axis budget ratio',{exact:true}).fill('1.5');await page.getByLabel('TP distance factor',{exact:true}).fill('1.2');await page.getByRole('button',{name:'Save configuration',exact:true}).click()
  await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
- const saved=(await (await page.request.get(origin+'/api/terminal')).json()).settings;assert.equal(saved.mainEvalPosCount,'7');assert.equal(saved.axisVolumeRatio,'1.5');assert.equal(saved.strategyTpFactor,'1.2');assert.equal(saved.execEndWindow,'20');await page.getByRole('heading',{name:'Coordination versus Normal'}).waitFor()
+ const saved=(await (await page.request.get(origin+'/api/terminal')).json()).settings;assert.equal(saved.mainEvalPosCount,'7');assert.equal(saved.axisVolumeRatio,'1.5');assert.equal(saved.strategyTpFactor,'1.2');assert.equal(saved.execEndWindow,'20');assert.deepEqual(JSON.parse(saved.execEndCounts),[5,10,20]);await page.getByRole('heading',{name:'Coordination versus Normal'}).waitFor()
  assert.equal(saved.liveEntryMode,'real-mirror');assert.deepEqual(new Set(JSON.parse(saved.strategyIndicationSources)),new Set(['tactic-dca-bounce-8-percent-0.5-1-0.25','inverse-known-ema-9-21']));assert.deepEqual(JSON.parse(saved.strategyProcessingByRange),{Micro:{normal:false,trailing:false}});assert.equal(JSON.parse(saved.relationalVolumeRatios).overall,1.1)
  assert.equal(JSON.parse(saved.relationalVolumeRatios).indicationTypes.inverse,2);assert.equal(JSON.parse(saved.relationalVolumeRatios).ranges.micro,1.5)
  assert.deepEqual([saved.blockAutoEnabled,saved.blockAutoLastN,saved.blockAutoMinSamples],['true','12','6'])
@@ -127,6 +127,8 @@ try{
  assert.deepEqual([lowRange.relateStepMode,lowRange.relateAutoEnabled,lowRange.relateAutoMinSamples],['wins','true','12'])
 
  await page.getByLabel('Stage progression',{exact:true}).selectOption('exec-branches')
+ const endCounts=page.getByText('Exec End Short windows',{exact:true}).locator('xpath=ancestor::fieldset[1]')
+ assert.deepEqual(await Promise.all(['5','10','20'].map(n=>endCounts.getByRole('button',{name:n,exact:true}).getAttribute('aria-pressed'))),['true','true','true'])
  assert.ok(await page.getByText(/Every qualified Exec configuration continues into its own Live lane/).isVisible())
  const trendDca=page.getByRole('checkbox',{name:'Trend + DCA execution profile',exact:true})
  assert.ok(await trendDca.isChecked())

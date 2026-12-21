@@ -42,9 +42,10 @@ export interface EngineSettings {
   liveEntryMode?:'independent'|'real-mirror'
   stageGateMode?:'continuous-ancestors'|'processed-sets'|'parent-branches'|'exec-branches'
   execMinPF?:number
-  /** End gate before Live: last N positive Short-only closes use the configured stage evidence scope (0 disables; default 20). */
+  /** End gate before Live: all selected positive Short-only windows are independently checked (default 5, 10 and 20). */
   tpEndWindows?:import("./tp-end").TpEndWindows
   execEndWindow?:number
+  execEndCounts?:number[]
   execEndMinPF?:number
   /** Minimum PF per strategy range. A listed value can only raise the TP-step and progressive stage floors; Auto PF floors also apply. */
   rangeMinPF?: Partial<Record<StrategyRange, number>>
@@ -94,7 +95,8 @@ export interface StepVerdict {
   step: number; samples: number; required: number; profitFactor: number | null; state: "warming" | "unknown" | "held" | "qualified"
 }
 export interface EntryFill { price: number; quantity: number; timestamp: number; kind: "entry" | "block" | "dca" }
-export interface EndGateProof {count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;windowScope?:StageWindowScope;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
+export interface EndGateCheck {count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;blockPolicyKey?:string;windowScope?:StageWindowScope;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
+export interface EndGateProof extends EndGateCheck {checkedAt:number;checks?:EndGateCheck[]}
 export interface GateProof {stage:Stage;laneId:string;count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof;continuation?:EndGateProof}
 interface SettledCohort {
   closed:number;profit:number;loss:number;netPnl:number

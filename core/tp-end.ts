@@ -3,6 +3,16 @@ import type { EngineSettings, StrategyConfig } from "./types"
 
 export type TpEndWindows = Record<string, {exec:number;live:number}>
 
+export const DEFAULT_EXEC_END_COUNTS = [5,10,20] as const
+export const EXEC_END_COUNT_OPTIONS = [5,10,20] as const
+
+export function checkExecEndCounts(value:unknown,maxSamples=250):number[] {
+  if(!Array.isArray(value)||!value.length||new Set(value).size!==value.length||
+      value.some(n=>!Number.isSafeInteger(n)||Number(n)<1||Number(n)>Math.min(maxSamples,250)))
+    throw Error("Exec End counts must be distinct positive retained Short windows")
+  return [...value].sort((a,b)=>a-b) as number[]
+}
+
 export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
   if (!value || typeof value!=="object" || Array.isArray(value) ||
       ![Object.prototype,null].includes(Object.getPrototypeOf(value))) throw Error("Expected a TP window map")
@@ -17,8 +27,16 @@ export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
   return result
 }
 
-/** Zero is the global off switch. Unlisted steps inherit the scalar setting. */
-export function endSamples(settings:Pick<EngineSettings,"execEndWindow"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
-  const count=settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
-  return count && config.tpStep ? settings.tpEndWindows?.[config.tpStep]?.[stage]??count : count
+/** Zero is the global off switch. TP overrides retain their existing single-count semantics. */
+export function endCounts(settings:Pick<EngineSettings,"execEndWindow"|"execEndCounts"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number[] {
+  const enabled=settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
+  if(!enabled)return []
+  const override=config.tpStep?settings.tpEndWindows?.[config.tpStep]?.[stage]:undefined
+  return override===undefined
+    ? checkExecEndCounts(settings.execEndCounts??DEFAULT_EXEC_END_COUNTS,250)
+    : [override]
+}
+
+export function endSamples(settings:Pick<EngineSettings,"execEndWindow"|"execEndCounts"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
+  return Math.max(0,...endCounts(settings,config,stage))
 }
