@@ -206,7 +206,20 @@ export interface EngineState {
   processedCandles: number; startedAt: number; updatedAt: number; equity: number; peakEquity: number; maxDrawdownPct: number
   equityHistory: { timestamp: number; equity: number; drawdownPct: number }[]
 }
-export interface StageMetrics { stage: Stage; lanes: number; open: number; closed: number; enoughSamples: number; enoughSamplesPct: number; qualified: number; profitFactor: number; pfState: ProfitFactorState; netPnl: number; wins:number; fees:number|null; longOpen:number; shortOpen:number; currentLanes:number; currentEnoughSamples:number; currentQualified:number; admissionReady:number; blockedByParent:number; currentProfitFactor:number|null; currentPfState:ProfitFactorState
+export interface TpPfSummary {
+  tpStep: number | null
+  sets: number
+  samples: number
+  historySets: number
+  defaultMean: number | null
+  effectiveMean: number | null
+  lossWeightedFloor: number | null
+  profitFactor: number
+  pfState: ProfitFactorState
+  later: ForwardMetrics
+  executed: ForwardMetrics
+}
+export interface StageMetrics { tpPf?: TpPfSummary[]; stage: Stage; lanes: number; open: number; closed: number; enoughSamples: number; enoughSamplesPct: number; qualified: number; profitFactor: number; pfState: ProfitFactorState; netPnl: number; wins:number; fees:number|null; longOpen:number; shortOpen:number; currentLanes:number; currentEnoughSamples:number; currentQualified:number; admissionReady:number; blockedByParent:number; currentProfitFactor:number|null; currentPfState:ProfitFactorState
   baseCandidates?:{observed:number;enoughSamples:number}
   autoPf?:{historySets:number;fallbackSets:number;minThreshold:number;maxThreshold:number}
   validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null;configWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null}}

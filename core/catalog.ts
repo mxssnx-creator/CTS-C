@@ -181,10 +181,16 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
   const createdAt = "1970-01-01T00:00:00.000Z"
   const configs = generateStrategyCatalog(settings.connectionId,catalog,createdAt)
   const steps = strategyGeometry(catalog) === "steps"
+  // Profile geometry stays isolated. Apply the saved Auto PF controls before
+  // hashing so an old policy cannot supply evidence to its replacement.
+  const autoSettings = Object.fromEntries(Object.keys(AUTO_PF_DEFAULTS)
+    .filter(key => catalog[key] !== undefined).map(key => [key, catalog[key]]))
+  // A shared fallback can tighten the dedicated profile's minimum.
+  autoSettings.autoPfFallback = Math.min(Number(autoSettings.autoPfMax ?? preset.autoPfMax), Math.max(preset.autoPfFallback, Number(autoSettings.autoPfFallback ?? 1)))
   for (const profile of EXEC_PROFILES) if (execProfileEnabled(settings,profile)) {
     for (const variant of steps ? profile.stepCatalogs : profile.catalogs) {
       const geometries = generateStrategyCatalog(settings.connectionId,{
-        ...(steps ? STEP_PROFILE_PRESET : preset),...variant,
+        ...(steps ? STEP_PROFILE_PRESET : preset),...variant,...autoSettings,
         ...(steps ? {stepUnitPct:catalog.stepUnitPct,stepAddsCosts:catalog.stepAddsCosts} : {}),
         strategyMaxSlTpRatio:catalog.strategyMaxSlTpRatio,
         makerFeePct:catalog.makerFeePct,takerFeePct:catalog.takerFeePct,slippagePctOfFees:catalog.slippagePctOfFees,
@@ -192,19 +198,7 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
       for (const geometry of geometries) configs.push({...geometry,id:`${geometry.id}.${profile.id}`,execProfile:profile.id})
     }
   }
-  return rangeAutoFallback(configs,settings.rangeMinPF)
-}
-
-/**
- * A range floor raises, but never replaces, the TP-step and progressive stage floors. Auto PF's fallback is another floor; lower
- * per-range fallbacks are aligned to the configured range floor so the range setting remains effective, while weak recent history
- * can still raise the burden further.
- */
-function rangeAutoFallback(configs: StrategyConfig[], floors: EngineSettings["rangeMinPF"]): StrategyConfig[] {
-  if (!floors) return configs
-  return configs.map(config => {
-    const floor = config.range ? floors[config.range] : undefined
-    const policy = config.autoPfPolicy
-    return floor !== undefined && policy && floor < policy.fallback ? {...config, autoPfPolicy: {...policy, fallback: floor}} : config
-  })
+  // The range floor is already applied in stageMinimum. It must never
+  // reduce a stricter Auto PF fallback.
+  return configs
 }

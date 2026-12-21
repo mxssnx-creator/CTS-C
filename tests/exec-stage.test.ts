@@ -804,3 +804,28 @@ test("inherited zero and omitted long share one direct lane even with both outco
     assert.equal(plan.restore(lanes[0],geometry,()=>true),lanes[0])
   }
 })
+
+test("TP summaries preserve independent floors, qualified sets, promotion and funding across restore",()=>{
+  const engine=new TradingEngine({...settings,catalog:{...settings.catalog,strategyTpSteps:[2,3,5],
+    autoPfEnabled:true,autoPfMode:"set-history",autoPfMinSamples:3,autoPfHistory:10,autoPfRecalcEvery:2}})
+  engine.processCandles(symbol,bars)
+  const snapshot=engine.snapshot({laneLimit:100000})
+  for(const s of snapshot.stages){
+    const rows=s.tpPf!
+    assert.deepEqual(rows.map(r=>r.tpStep),[2,3,5])
+    assert.equal(rows.reduce((a,r)=>a+r.sets,0),s.validatedWindow!.sets)
+    assert.equal(rows.reduce((a,r)=>a+r.later.closed,0),s.postStage?.closed??0)
+    assert.equal(rows.reduce((a,r)=>a+r.executed.closed,0),s.executed?.closed??s.fundedLive?.closed??0)
+    for(const r of rows){
+      const ids=new Set(Object.values(engine.exportState().lanes).filter(l=>l.config.tpStep===r.tpStep).map(l=>l.id))
+      const valid=snapshot.lanes.filter(l=>l.stage===s.stage&&l.validated&&ids.has(l.id))
+      assert.ok(valid.length)
+      assert.equal(r.sets,valid.length)
+      assert.ok(Math.abs(r.effectiveMean!-valid.reduce((sum,l)=>sum+l.minPF,0)/valid.length)<1e-10)
+      assert.ok(r.effectiveMean!>=r.defaultMean!-1e-10)
+      assert.equal(r.lossWeightedFloor,null)
+      assert.equal(r.pfState,"no-losses")
+    }
+  }
+  assert.deepEqual(TradingEngine.fromSerialized(engine.serializeState()).snapshot().stages,snapshot.stages)
+})
