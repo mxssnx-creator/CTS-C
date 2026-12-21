@@ -264,6 +264,15 @@ try{
    reference.strategySarDcaEnabled,reference.strategySar04DcaEnabled],['14400','false','true','true','false'])
  assert.deepEqual(JSON.parse(reference.strategyEnabledRanges),['Minimal'])
 
+ await page.getByRole('button',{name:'Prepare qualified Trend replay',exact:true}).click()
+ await page.getByText(/Paper replay defaults prepared for Trend/).waitFor()
+ await page.getByRole('button',{name:'Save configuration',exact:true}).click()
+ await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
+ const qualifiedTrend=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings
+ assert.deepEqual(JSON.parse(qualifiedTrend.execEndCounts),[5,10,20])
+ assert.deepEqual(JSON.parse(qualifiedTrend.tpEndWindows),Object.fromEntries([10,12,16,20].map(step=>[step,{exec:5,live:5}])))
+ assert.deepEqual(JSON.parse(qualifiedTrend.strategyExecWindows).main.short,[0,4])
+
  await page.getByRole('button',{name:'Integrations',exact:true}).click();await page.getByLabel('Search integrations').fill('unmatched');await page.getByText('No integration matches this search.').waitFor()
  await page.getByRole('button',{name:'Command center',exact:true}).click()
  await page.getByRole('heading',{name:'Execution comparison',exact:true}).waitFor()

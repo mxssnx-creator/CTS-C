@@ -1,0 +1,215 @@
+{
+  "stageGateMode": "exec-branches",
+  "strategyGeometry": "steps",
+  "strategySignalPeriods": [
+    20
+  ],
+  "strategyCoreSignalPeriods": [
+    0
+  ],
+  "strategySignalTimeframes": [
+    1
+  ],
+  "strategyNormalEnabled": true,
+  "strategyProcessingByRange": {},
+  "strategyStageCoordinations": {},
+  "strategyExecSingleEntry": false,
+  "strategyTpFactor": 1,
+  "strategySlFactor": 1,
+  "holdTimeFactor": 1,
+  "axisPrevEnabled": false,
+  "variantBlockEnabled": false,
+  "variantDcaEnabled": false,
+  "relateEnabled": false,
+  "stageWindowScope": "context",
+  "strategyMaxSlTpRatio": 2.5,
+  "strategyExecWindows": {
+    "base": {
+      "long": [
+        0
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    },
+    "main": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0,
+        4
+      ],
+      "last": [
+        0
+      ]
+    },
+    "real": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0,
+        4
+      ],
+      "last": [
+        0
+      ]
+    },
+    "exec": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0,
+        4
+      ],
+      "last": [
+        0
+      ]
+    }
+  },
+  "strategyEnabledRanges": [
+    "Micro",
+    "Minimal",
+    "Short",
+    "Normal",
+    "Long",
+    "Wide",
+    "Low-Range"
+  ],
+  "strategyRangeTpSteps": {
+    "Micro": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "Minimal": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "Short": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "Normal": [
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "Long": [
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30
+    ],
+    "Wide": [
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40
+    ],
+    "Low-Range": [
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
+  },
+  "strategyRangeSlSteps": {
+    "Micro": [
+      1
+    ],
+    "Minimal": [
+      3
+    ],
+    "Short": [
+      4
+    ],
+    "Normal": [
+      6
+    ],
+    "Long": [
+      10
+    ],
+    "Wide": [
+      15
+    ],
+    "Low-Range": [
+      2
+    ]
+  },
+  "strategyIndicationTypes": [
+    "Trend"
+  ],
+  "strategyExitModes": [
+    "fixed"
+  ],
+  "tpStepMinPfMultiplier": 2,
+  "stageMinPfGrowthFactor": 1,
+  "baseProfitFactor": 1,
+  "mainProfitFactor": 1,
+  "realProfitFactor": 1,
+  "execMinPF": 1,
+  "execEndMinPF": 1,
+  "execEndCounts": [
+    5
+  ],
+  "execEndWindow": 20,
+  "rangeMinPF": {},
+  "strategyTrendDcaEnabled": false,
+  "strategySarDcaEnabled": false,
+  "strategyRsiContinuationDcaEnabled": false,
+  "strategyBreakoutContinuationDcaEnabled": false,
+  "strategyTrendRecoveryDcaEnabled": false,
+  "strategyBreakoutRecoveryDcaEnabled": false,
+  "strategySar04DcaEnabled": false,
+  "strategyInverseRecoveryDcaEnabled": false,
+  "strategyActivityMomentumDcaEnabled": false,
+  "autoPfEnabled": true,
+  "autoPfMode": "set-history",
+  "autoPfFallback": 1,
+  "autoPfMinSamples": 16,
+  "autoPfHistory": 40,
+  "autoPfAdjustment": 0.75,
+  "autoPfRecalcEvery": 16,
+  "autoPfRatio": 0.2,
+  "autoPfMax": 2,
+  "tpEndWindows": {}
+}

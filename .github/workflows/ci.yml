@@ -20,7 +20,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run check
-      - run: npx playwright-core install --with-deps chromium
+      - name: Locate a browser for the terminal and report checks
+        run: |
+          if browser="$(command -v google-chrome || command -v chromium)" && "$browser" --version; then
+            echo "CTS_CHROMIUM_PATH=$browser" >> "$GITHUB_ENV"
+          else
+            npx playwright-core install --with-deps chromium
+          fi
       - run: npm run test:browser
         env:
           CTS_UI_OUTPUT: artifacts/ui
