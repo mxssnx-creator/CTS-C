@@ -20,7 +20,7 @@ export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
 export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
 export const DEFAULT_EXEC_MIN_PF = 1
-/** Before Live, Exec must also pass an independent Long-only window of 20 closes. 0 switches it off. */
+/** Exec End defaults to Long counts 5, 10 and 20. Zero disables the gate. */
 export const DEFAULT_EXEC_END_WINDOW = 20
 export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number }
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }

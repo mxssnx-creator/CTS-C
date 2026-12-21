@@ -23,6 +23,7 @@ export interface StrategyConfig {
   roundTripCostPct?: number; maxHoldMinutes?: number; trailDistancePct?:number
   indicationSourceId?:string
   autoPfFloor?:number
+  cashPfGates?:boolean
   adaptiveTiming?: boolean
   autoPfPolicy?: AutoPfPolicy
   execProfile?: ExecProfile["id"]
@@ -46,6 +47,7 @@ export interface EngineSettings {
   /** End gate before Live: all selected Long-only windows are independently checked (default 5, 10 and 20). */
   tpEndWindows?:import("./tp-end").TpEndWindows
   execEndWindow?:number
+  execEndShort?:number
   execEndCounts?:number[]
   execEndMinPF?:number
   /** Minimum PF per strategy range. A listed value can only raise the TP-step and progressive stage floors; Auto PF floors also apply. */
@@ -145,6 +147,7 @@ export interface ClosedTrade {
   parentPositionId?:string
 }
 export interface LaneState {
+  cashPfBudget?:number
   timing?: import("./set-timing").SetTiming
   /** One observation stream for Base policies that do not affect entries or exits. */
   baseObservation?:true

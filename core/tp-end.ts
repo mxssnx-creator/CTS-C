@@ -37,6 +37,7 @@ export function endCounts(settings:Pick<EngineSettings,"execEndWindow"|"execEndC
     : [override]
 }
 
-export function endSamples(settings:Pick<EngineSettings,"execEndWindow"|"execEndCounts"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
-  return Math.max(0,...endCounts(settings,config,stage))
+export function endSamples(settings:Pick<EngineSettings,"execEndShort"|"execEndWindow"|"execEndCounts"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
+  const longest=Math.max(0,...endCounts(settings,config,stage))
+  return longest && stage==="exec" ? longest+Math.abs(settings.execEndShort??0) : longest
 }
