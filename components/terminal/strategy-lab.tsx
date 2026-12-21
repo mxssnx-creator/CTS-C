@@ -8,6 +8,7 @@ import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES } from "@/shared/cts-indicat
 import { INVERSE_CONTINUATION_SOURCES } from "@/shared/cts-indications/inverse-sources"
 import { EXEC_PROFILES } from "@/core/exec-profile"
 import execDcaTrendPreset from "@/research-data/exec-dca-trend-preset.json"
+import qualifiedTrend from "@/research-data/qualified-trend.json"
 import trendSarReference from "@/research-data/exec-trend-sar-reference.json"
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, RSI_CONTINUATION_SOURCES, SAR_CONTINUATION_SOURCES, THIN_OSCILLATOR_SOURCE_IDS } from "@/shared/cts-indications/oscillator-sources"
 import {SIGNALS_CATALOG,DEFAULT_SIGNALS_SOURCES,SIGNAL_SOURCES} from '@/shared/cts-indications/signals-catalog'
@@ -254,6 +255,11 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
       <div className="terminal-panel flex flex-wrap items-center justify-between gap-4 p-5">
         <div><p className="terminal-muted text-[10px] uppercase tracking-[.2em]">{connectionName.toUpperCase()} / Configuration studio</p><h2 className="mt-1 text-xl font-semibold">Independent strategy combinations</h2><p className="terminal-muted mt-2 max-w-2xl text-xs leading-relaxed">Ranges, distances, exit modes, and indications generate separate core configurations. Axis, Block, and DCA coordinate their progression.</p></div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
+            dirtyRef.current=true; setDirty(true); setError(null)
+            setDraft(current=>({...current,...structuredClone(qualifiedTrend)}))
+            setMessage("Paper replay defaults prepared for Trend TP 10, 12, 16 and 20 with Long 5 on Exec End and Live. Other steps retain the global Long windows. Review before saving.")
+          }}>Prepare qualified Trend replay</button>
           <button type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
             dirtyRef.current=true; setDirty(true); setError(null)
             setDraft(current=>({...current,...structuredClone(execDcaTrendPreset)}))
