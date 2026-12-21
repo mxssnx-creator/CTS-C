@@ -65,7 +65,7 @@ test("the End gate independently evaluates 5, 10 and 20 closes by default in set
 test("the End gate holds Live back until the Exec lane has the closes, and 0 switches it off", () => {
   const off = liveOpened({ ...base, execEndWindow: 0 })
   assert.ok(off.live > 0, "without the gate the tape promotes lanes to Live")
-  const gated = liveOpened({ ...base, execEndWindow: 20 })
+  const gated = liveOpened({ ...base })
   const strict = liveOpened({ ...base, execEndWindow: 250 })
   assert.ok(gated.live <= off.live, "the gate only removes Live entries")
   const short = liveOpened({ ...base, execEndWindow: 3 })
@@ -232,7 +232,7 @@ test("TP overrides keep Exec and Live proof lengths independent through restart"
   assert.throws(()=>validateConfiguration({...DEFAULTS,tpEndWindows:bad}))
  }
  for(const stageWindowScope of ["context","config","both"] as const){
-  const first=new TradingEngine({...base,stageWindowScope,execEndWindow:20,tpEndWindows,
+  const first=new TradingEngine({...base,stageWindowScope,tpEndWindows,
    catalog:{...base.catalog,strategyTpSteps:[3,4],strategyExecWindows:Object.fromEntries(["base","main","real","exec"].map(stage=>[stage,{selected:[{long:stage==="base"?10:0,short:0,last:1}]}]))}})
   first.processCandles(symbol,bars.slice(0,125),{eventLimit:0})
   const engine=TradingEngine.fromOwnedCheckpoint(first.exportState())
@@ -260,7 +260,7 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
  const detached=validateEngineSettings({...base,tpEndWindows})
  assert.notEqual(detached.tpEndWindows?.[3],tpEndWindows[3])
  const control={symbolCount:1,historyCandles:57600}
- const {settings}=applyFlatSettings(validateEngineSettings({...base,execEndWindow:20}),{tpEndWindows},control)
+ const {settings}=applyFlatSettings(validateEngineSettings({...base}),{tpEndWindows},control)
  assert.deepEqual(flatEngineSettings(settings,control).tpEndWindows,tpEndWindows)
  for(const stage of ["exec","live"] as const){
   assert.deepEqual(endCounts(settings,{tpStep:3},stage),[tpEndWindows[3][stage]])
