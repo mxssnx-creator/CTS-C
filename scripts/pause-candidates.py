@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 
 
-def select(rows, minimum=30):
+def select(rows, minimum=30, by_mode=False):
     if minimum < 1:
         raise ValueError('Expected positive sample count')
     candidates = {}
@@ -37,10 +37,20 @@ def select(rows, minimum=30):
         gain, loss, floor = (float(row[k]) for k in ('gain', 'loss', 'minPF'))
         if not all(map(math.isfinite, (gain, loss, floor))) or floor < 1 or loss <= 0 or gain < floor * loss:
             continue
+        # Sized returns can disagree with the unit-return screen. Both must
+        # qualify for review, without using any information from fold one.
+        if 'cashGain' in row or 'cashLoss' in row:
+            cg, cl = float(row['cashGain']), float(row['cashLoss'])
+            if not math.isfinite(cg) or not math.isfinite(cl) or cl <= 0 or cg < floor * cl:
+                continue
+        else:
+            cg, cl = gain, loss
         # Prefer an edge supported by more closes. This is a ranking score,
         # not a confidence interval. Lane returns can be correlated.
-        score = (gain - floor * loss) / (gain + loss) * math.sqrt(count)
-        group = (stage, step)
+        score = min((gain - floor * loss) / (gain + loss),
+                    (cg - floor * cl) / (cg + cl)) * math.sqrt(count)
+        mode = "next" if n else "pause" if pause else "plain"
+        group = (stage, step, mode if by_mode else "any")
         rank = (score, count, -pause, -n, -long, -short, -last)
         if group not in candidates or rank > candidates[group][0]:
             candidates[group] = (rank, key)
@@ -69,7 +79,8 @@ if __name__ == '__main__':
     parser.add_argument('scores', type=Path)
     parser.add_argument('preset', type=Path)
     parser.add_argument('--minimum', type=int, default=30)
+    parser.add_argument('--by-mode', action='store_true', help='Keep one independent candidate per stage, step and mode')
     args = parser.parse_args()
     with args.scores.open(encoding='utf-8-sig', newline='') as stream:
-        chosen = select(csv.DictReader(stream), args.minimum)
+        chosen = select(csv.DictReader(stream), args.minimum, args.by_mode)
     print(json.dumps(replay_plan(json.loads(args.preset.read_text()), chosen), indent=2))

@@ -1,4 +1,4 @@
-import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, LAST_N_STAGES, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
@@ -68,6 +68,24 @@ export class ParentBranches {
   private readonly baseConfigs = new Map<string, StrategyConfig[]>()
   private readonly children = new Map<string, StrategyConfig[]>()
   private readonly policies = new Map<string, BlockPolicy>()
+
+  // Share only immutable rules across parents. Each child still gets its own
+  // ancestry, configuration and lane state. Exec can add a short-win rule.
+  private readonly selectedRules = new WeakMap<readonly SelectedWindow[], Map<string, readonly BlockPolicy[]>>()
+
+  private rulesFor(list: readonly SelectedWindow[], parent: StrategyConfig, stage: ChildStage) {
+    let rules = this.selectedRules.get(list)
+    if (!rules) this.selectedRules.set(list, rules = new Map())
+    const key = stage + "/" + (parent.stepUnitPct === .1 ? parent.tpStep ?? 0 : 0)
+    let policies = rules.get(key)
+    if (!policies) {
+      policies = list.filter(item => matchesStep(parent, item.tpStep)).map(item =>
+        this.policy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity,
+          stage === "exec" && item.short === 10 ? EXEC_SHORT_MIN_WINS : undefined, item.pause, item.next))
+      rules.set(key, policies)
+    }
+    return policies
+  }
 
   constructor(catalog: Record<string, unknown>, readonly exec = false) {
     this.grid = checkLastNGrid(catalog.strategyLastNGrid)
@@ -164,7 +182,8 @@ export class ParentBranches {
         const listed = windows.selected
         configs = []
         if (listed?.length) {
-          for (const item of listed) if (matchesStep(parent,item.tpStep)) configs.push(this.make(parent, coordination, stage, undefined, this.policy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, stage === "exec" && item.short === 10 ? EXEC_SHORT_MIN_WINS : undefined, item.pause, item.next)))
+          for (const policy of this.rulesFor(listed, parent, stage))
+            configs.push(this.make(parent, coordination, stage, undefined, policy))
         } else {
         const longs = new Set(windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long))
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {

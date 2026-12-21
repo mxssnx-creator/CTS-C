@@ -5,6 +5,8 @@ SCREEN is the compiled window-screen.cpp. Freeze parent entries, prices and
 position sizes, vary one stage at a time, and confirm candidates in the engine.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import io
 import csv
 import json
 from pathlib import Path
@@ -32,8 +34,10 @@ def distance_floor(data, config, stage):
     return floor
 
 
-def project(binary, directory, finish, by_step=False, extended=False, include_next=False):
-    groups = defaultdict(list)
+def project(binary, directory, finish, by_step=False, extended=False, include_next=False, all_modes=False, jobs=1):
+    if not 1 <= jobs <= 16:
+        raise ValueError("Expected 1–16 workers")
+    groups = defaultdict(io.StringIO)
     floors = defaultdict(set)
     seen = set()
     cohort = None
@@ -53,7 +57,7 @@ def project(binary, directory, finish, by_step=False, extended=False, include_ne
             raise ValueError(f'Duplicate or incompatible replay {path}')
         seen.add(identity)
         cohort = current
-        for stage in ('main', 'real', 'exec'):
+        for stage in ('base', 'main', 'real', 'exec'):
             if by_step:
                 for config in data['geometries']:
                     step = int(re.search(r'_tp(\d+)', config)[1])
@@ -68,23 +72,30 @@ def project(binary, directory, finish, by_step=False, extended=False, include_ne
             floor = distance_floor(data, config, stage)
             floors[coord,stage,step].add(floor)
             lines = groups[coord,stage,step] if by_step else groups[coord,stage]
-            lines.append(f'{len(trades)} {floor}')
-            lines.extend(' '.join(map(str,row)) for row in trades)
+            lines.write(f'{len(trades)} {floor}\n')
+            lines.writelines(' '.join(map(str,row))+'\n' for row in trades)
     if not seen:
         raise ValueError('No stage tapes')
     out = csv.writer(sys.stdout)
-    out.writerow(['coord','stage'] + (['tpStep','minPF'] if by_step else []) + ['long','short','last','pause'] + (['next'] if include_next else []) + 'fold lanes own skips post gain loss cashGain cashLoss'.split())
-    for key,lines in sorted(groups.items()):
+    out.writerow(['coord','stage'] + (['tpStep','minPF'] if by_step else []) + ['long','short','last','pause'] + (['next'] if include_next or all_modes else []) + 'fold lanes own skips post gain loss cashGain cashLoss'.split())
+    def run(key):
+        lines = groups[key]
         coord,stage = key[:2]
         prefix = list(key)
         if by_step:
             distinct = floors[key]
             prefix.append(round(next(iter(distinct)), 10) if len(distinct) == 1 else 'mixed')
         header = f'{cohort[0]} {cohort[1]} {finish}'
-        result = subprocess.run([binary,'--tapes',str(minimum),stage] + (['--next'] if include_next else ['--extended'] if extended else []), input='\n'.join([header,*lines])+'\n',
+        result = subprocess.run([binary,'--tapes',str(minimum),stage] + (['--all'] if all_modes else ['--next'] if include_next else ['--extended'] if extended else []), input=header+'\n'+lines.getvalue(),
                                 text=True,capture_output=True,check=True)
-        for row in csv.reader(result.stdout.splitlines()):
-            out.writerow([*prefix,*row])
+        lines.close()
+        return prefix, result.stdout
+
+    # Only the main thread writes rows. Preserve deterministic order across jobs.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for prefix, rows in pool.map(run, sorted(groups)):
+            for row in csv.reader(rows.splitlines()):
+                out.writerow([*prefix,*row])
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
@@ -92,7 +103,9 @@ if __name__ == '__main__':
     parser.add_argument('directory')
     parser.add_argument('finish', type=int)
     parser.add_argument('--by-step',action='store_true',help='Keep separate TP-step results and progressive floors')
+    parser.add_argument("--jobs",type=int,default=1)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--all',dest='all_modes',action='store_true',help='Direct, signed Last 1–5, Pause and Next on the same input')
     modes.add_argument('--next',dest='include_next',action='store_true',help='Test signed Last 1–5 with Next 1–5 instead of Pause')
     modes.add_argument('--extended',action='store_true',help='Include Base Long 60, child Long 30/40, Short -12 and Last -4/-5')
     project(**vars(parser.parse_args()))

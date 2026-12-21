@@ -11,12 +11,54 @@ const [index=0,workers=1,warmup=5,days=3,offset=0]=args.map(Number)
 assert([index,workers,warmup,days,offset].every(Number.isSafeInteger)&&index>=0&&workers>index&&days>0&&warmup>=0&&offset>=0)
 const files=readdirSync(input).filter(x=>/^[A-Z0-9]+-USDT\.json$/.test(x)).sort()
 assert(files.length)
+// Explicit independent oracle for full coordination fan-out studies.
+const auditFanout=process.env.CTS_FULL_FANOUT==='1'
+const identity=(stage,id,coord,side)=>JSON.stringify([stage,id,coord,side])
 const overrides=JSON.parse(readFileSync(preset,'utf8'))
 // Offline control only. Keep the production Auto PF, costs, and sample rules.
 class FixedFloorControl extends TradingEngine { stageMinimum(){return 1.10} }
 const control=process.env.CTS_STAGE_CONTROL??'progressive'
 assert(['progressive','fixed-1.10'].includes(control))
-const Engine=control==='progressive'?TradingEngine:FixedFloorControl
+// Optional offline comparison. Record the outcome of every originally
+// qualified entry, even when the added filter blocks promotion. The next
+// decision therefore has fresh evidence after losses instead of freezing.
+const widthGate=Number(process.env.CTS_LATER_SAMPLES??0)
+assert(Number.isSafeInteger(widthGate) && widthGate>=0 && widthGate<=250)
+const gateStages=widthGate?['base','main','real']:[]
+class ForwardControl extends TradingEngine {
+  signalTime=new WeakMap()
+  signalCloses=new WeakMap()
+  stageWindow(lane,stage,time,exact){
+    const gate=super.stageWindow(lane,stage,time,exact)
+    if(!lane||!gateStages.includes(stage)||lane.stage!==stage||!gate.qualified)return gate
+    if(Number.isFinite(time))this.signalTime.set(lane,time)
+    const tape=this.signalCloses.get(lane)??[]
+    let profit=0,loss=0,count=0
+    for(const [stamp,x]of tape){
+      if(stamp>=time)continue
+      profit+=Math.max(x,0);loss+=Math.max(-x,0)
+      if(++count===widthGate)break
+    }
+    return count===widthGate&&profit>0&&profit>=gate.minPF*loss?gate:{...gate,qualified:false}
+  }
+  settleStudy(lane,t){
+    if(this.signalTime.get(lane)!==t.openedAt)return
+    const tape=this.signalCloses.get(lane)??[]
+    tape.unshift([t.closedAt,t.netReturnPct])
+    tape.length=Math.min(widthGate+1,tape.length)
+    this.signalCloses.set(lane,tape)
+  }
+}
+if(widthGate){
+  assert(control==='progressive' && !process.env.CTS_STAGE_TAPES)
+  for(const stage of gateStages){
+    const w=overrides.strategyExecWindows?.[stage]
+    const direct=w?.selected?.length===1 && ['long','short','last'].every(k=>w.selected[0][k]===0)
+    const grid=w && !w.selected && JSON.stringify(w.long)==='[0]' && JSON.stringify(w.short)==='[0]' && JSON.stringify(w.last)==='[0]'
+    assert(direct||grid,'Continuation control requires a direct upstream book')
+  }
+}
+const Engine=widthGate?ForwardControl:control==='progressive'?TradingEngine:FixedFloorControl
 const width=1440*(warmup+2*days)
 mkdirSync(output,{recursive:true})
 const stages=['base','main','real','exec','live']
@@ -42,7 +84,9 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
   if(tapes)assert(!settings.coordinations.axis.enabled&&!settings.coordinations.dca.enabled&&!settings.coordinations.block.enabled&&!settings.coordinations.relate.enabled,'Use one Normal coordination per projected tape')
   let checked=0,peak=0,balance=0,drawdown=0
-  engine.observeStageDecisions(({stage,reason,timestamp})=>{
+  const promoted=new Set()
+  engine.observeStageDecisions(({stage,reason,timestamp,configId,coordination,direction})=>{
+    if(auditFanout&&reason==='qualified'&&stage!=='exec')promoted.add(identity(stage,configId,coordination,direction))
     if(timestamp>first)inc(decisions,[Number(timestamp>split),stage,reason].join('|'))
     assert(reason!=='capacity'&&reason!=='lineage')
   })
@@ -53,6 +97,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   }
   engine.observeStageCloses(t=>{
     const lane=engine.state.lanes[t.laneId],c=lane.config,stage=t.stage
+    if(widthGate)engine.settleStudy(lane,t)
     const gross=t.fills.reduce((sum,f)=>sum+(t.exitPrice-f.price)*f.quantity,0)*(t.direction==='long'?1:-1)
     assert(t.cost>=0 && t.notional>0 && lane.symbol===symbol && lane.stage===stage)
     near(gross-t.cost,t.netPnl);near(100*t.netPnl/t.notional,t.netReturnPct)
@@ -123,6 +168,25 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     v.sets++;v.g+=l.profit;v.l+=l.loss;v.samples+=l.pfSampleCount;v.min=Math.min(v.min,l.minPF);v.max=Math.max(v.max,l.minPF)
     if(stage==='base')baseSets.push({config:l.configId,coordination:l.coordination,side:l.direction,id:l.id,count:l.pfSampleCount,profit:l.profit,loss:l.loss,floor:l.minPF})
   }
+  if(auditFanout){
+    for(const l of snap.lanes){
+      const stage={base:'main',main:'real',real:'exec'}[l.stage]
+      if(!stage)continue
+      const eligible=promoted.delete(identity(l.stage,l.configId,l.coordination,l.direction))
+      const expected=new Set()
+      if(eligible){
+        const {tpStep}=engine.state.lanes[l.id].config
+        for(const row of overrides.strategyExecWindows[stage].selected){
+          if(row.tpStep!=null&&row.tpStep!==tpStep)continue
+          const window=label({...row,minimal:row.last})
+          for(const coord of ['normal','axis','block','dca','relate'])expected.add([stage,coord,window].join('|'))
+        }
+        assert(expected.size>0)
+      }
+      assert.deepEqual(parents.get(l.id)??new Set(),expected,l.id)
+    }
+    assert.equal(promoted.size,0)
+  }
   for(const [id,children] of parents)inc(funnel,engine.state.lanes[id].stage+'|'+children.size)
   for(const s of snap.stages){
     assert.equal(s.postStage?.closed??0,counts[s.stage]??0)
@@ -131,7 +195,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   }
   for(const f of [0,1])for(const field of ['post','g','l','cg','cl'])near(rows[f+'|exec|funded']?.[field]??0,rows[f+'|live|funded']?.[field]??0)
   const sources=Object.fromEntries(engine.configs.map(c=>[c.id,c.indicationSourceId??c.type]))
-  const data={symbol,control,offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
+  const data={symbol,control,...(widthGate?{widthGate,gateStages}:{}),offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
     catalogCount:snap.catalogCount,costPct:engine.configs[0].roundTripCostPct,elapsed:performance.now()-start,peakKb:process.resourceUsage().maxRSS}
   if(tapes)Object.assign(data,{tapes,coord:'normal',warmup:warmup*1440,split:(warmup+days)*1440,
     candleCount:width,firstClose:bars[0].timestamp,geometries:engine.configs.map(c=>c.id),lookbacks:settings.catalog.strategySignalPeriods,

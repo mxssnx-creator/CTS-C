@@ -73,6 +73,13 @@ class ExactLaneScreenTests(unittest.TestCase):
         self.assertEqual(rows['dca'][13:17], [0, None, None, 'review'])
         self.assertEqual(rows['normal'][13:17], [4, 4, 4, 'collect'])
 
+    def test_rejects_mixed_controls_and_periods(self):
+        for key, value in [('control','fixed-1.10'),('end',100),('firstClose',50),
+                           ('widthGate',12),('gateStages',['base'])]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError,'different replay'):
+                self.screen_runs([{'symbol':'BTC-USDT','baseSets':[],'rows':{}},
+                                  {'symbol':'ETH-USDT','baseSets':[],'rows':{},key:value}])
+
     def test_keeps_market_results_separate(self):
         config = 'v5_Trend_Micro_tp5_sl3_fx_hash.branch2.base10-0-1'
         first = {
