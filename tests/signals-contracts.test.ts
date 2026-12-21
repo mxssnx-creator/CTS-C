@@ -56,7 +56,7 @@ test('own chronological return-drawdown gates reject a positive-PF bad path with
 })
 test('Signals additional strategies keep own processed-stage evidence, parent links and restart continuity with Normal disabled',()=>{
  const rows=waveBars(800).map(b=>({...b,timestamp:b.timestamp+60000})),catalog={strategyIndicationTypes:['Signals'],strategySignalsSources:['sig-ema-cross-s'],strategyEnabledRanges:['Micro','Low-Range'],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyNormalEnabled:false,signalsMaxWindowDrawdownPct:0}
- const settings={symbols:['BTC-USDT'],catalog,stageGateMode:'processed-sets' as const,liveEntryMode:'real-mirror' as const,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0}}
+ const settings={symbols:['BTC-USDT'],catalog,stageGateMode:'processed-sets' as const,liveEntryMode:'real-mirror' as const,stageMinSamples:1,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0}}
  const full=new TradingEngine(settings),split=new TradingEngine(settings);full.processCandles('BTC-USDT',rows);split.processCandles('BTC-USDT',rows.slice(0,350));const restored=new TradingEngine({},split.exportState());restored.processCandles('BTC-USDT',rows.slice(350))
  const clean=(e:TradingEngine)=>{const s=e.exportState();return {lanes:s.lanes,trades:s.recentLiveTrades,signals:s.signals,last:s.lastTimestamp}}
  assert.deepEqual(clean(full),clean(restored));const state=full.exportState(),live=state.recentLiveTrades!

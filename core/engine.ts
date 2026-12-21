@@ -1,5 +1,5 @@
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
-import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples} from "./tp-end"
+import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
@@ -20,7 +20,7 @@ import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import { progressiveStagePfFloors } from "./stage-pf"
+import { checkTpStepPfMultipliers, progressiveStagePfFloors } from "./stage-pf"
 import type { Candle, ClosedTrade, Coordination, Direction, EndGateCheck, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
@@ -87,7 +87,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   stageGateMode:'continuous-ancestors',
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
-  stageMinPF: { base: 1, main: 1, real: 1 }, execEndCounts:[5,10,20], maxSamples: 250,
+  stageMinPF: { base: 1, main: 1, real: 1 }, stageMinSamples:12, stageEdgeEnabled:false, execEndCounts:[5,10,20], maxSamples: 250,
   catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
   coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "any",reference:'same-stage' },
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
@@ -128,6 +128,12 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   settings.symbols = [...new Set(settings.symbols)]
   finite(settings.initialEquity, "initialEquity", .01, 1e12); finite(settings.baseNotional, "baseNotional", .000001, 1e9)
   finite(settings.volumeFactor, "volumeFactor", .000001, 100); finite(settings.maxSamples, "maxSamples", 1, 1000, true)
+  if(typeof settings.stageEdgeEnabled!=="boolean")throw new Error("Invalid stage Edge setting")
+  finite(settings.stageMinSamples??12,"Minimum stage PF samples",1,250,true)
+  // Retention must never silently weaken an explicit validation minimum.
+  if((settings.stageMinSamples??12)>settings.maxSamples)throw Error("Minimum stage PF samples exceed retained samples")
+  if(settings.catalog.tpStepPfMultipliers!==undefined)
+    settings.catalog.tpStepPfMultipliers=checkTpStepPfMultipliers(settings.catalog.tpStepPfMultipliers)
   finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 1, 10)
   finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 1, 10)
   for (const [name,value] of [["TP-step PF multiplier",Number(settings.catalog.tpStepMinPfMultiplier??2)],["stage PF growth factor",Number(settings.catalog.stageMinPfGrowthFactor??1)]] as const) {
@@ -144,6 +150,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     const enabled = settings.catalog[profile.setting]
     if (enabled !== undefined && typeof enabled !== "boolean") throw new Error(`${profile.label} profile must be enabled or disabled`)
   }
+  if(settings.tpEndWindows!==undefined)settings.tpEndWindows=checkTpEndWindows(settings.tpEndWindows,settings.maxSamples)
   checkLastNGrid(settings.catalog.strategyLastNGrid, Math.min(250, settings.maxSamples))
   if (settings.stageGateMode === "exec-branches") {
     checkExecWindows(settings.catalog.strategyExecWindows, settings.maxSamples)
@@ -151,12 +158,12 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     finite(settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW, "Exec End window", 0, Math.min(250, settings.maxSamples), true)
     settings.execEndCounts=checkExecEndCounts(input.execEndCounts??(input.execEndWindow!==undefined&&input.execEndWindow>0&&input.execEndWindow!==DEFAULT_EXEC_END_WINDOW?[input.execEndWindow]:d.execEndCounts),Math.min(250,settings.maxSamples))
     finite(settings.execEndShort??0,"Exec End Short",-8,8,true)
-    if(settings.execEndWindow!==0 && settings.execEndShort && Math.max(...settings.execEndCounts,...Object.values(settings.tpEndWindows??{}).map(w=>w.exec))+Math.abs(settings.execEndShort)>settings.maxSamples)
+    if(settings.execEndWindow!==0 && (Math.max(...settings.execEndCounts)+Math.abs(settings.execEndShort??0)>settings.maxSamples ||
+      Object.values(settings.tpEndWindows??{}).some(w=>w.exec+Math.abs(w.short??settings.execEndShort??0)>settings.maxSamples)))
       throw Error("Exec End Long plus Short exceeds retained history")
     finite(settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec End PF", 1, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1, 999)
   }
-  if(settings.tpEndWindows!==undefined)settings.tpEndWindows=checkTpEndWindows(settings.tpEndWindows,settings.maxSamples)
   if (settings.rangeMinPF !== undefined) {
     const map = settings.rangeMinPF as unknown
     if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Range PF must map ranges to numbers")
@@ -213,7 +220,12 @@ function laneKey(connectionId: string, symbol: string, config: StrategyConfig, d
   // JSON identities cannot collide when a user changes delimiters in a label.
   return JSON.stringify([connectionId, symbol, config.id, direction, coordination, stage, identity])
 }
-type WindowResult={pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
+function edgePasses(edge:GateProof["edge"],minPF:number):boolean {
+  return !!edge && Number.isSafeInteger(edge.count) && edge.count>=12 &&
+    Number.isFinite(edge.profit) && Number.isFinite(edge.loss) && edge.loss>=0 &&
+    edge.profit>edge.loss && edge.profit>=minPF*edge.loss
+}
+type WindowResult={edge?:GateProof["edge"];pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string;endChecks?:EndGateCheck[]}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
 type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
@@ -247,7 +259,7 @@ function summarizeForward({open,closed,profit,loss,netPnl,cashClosed,cashProfit,
 const windowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;value:WindowResult}>()
 const blockWindowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];head:number|undefined;length:number;key:string;value:WindowResult}>()
 export type StageDecisionReason = "busy" | "lineage" | "axis" | "capacity" | "pause" | "opened" | "samples" | "pf-or-polarity" | "qualified" | "end-samples" | "end-pf" | "continuation-samples" | "continuation-pf" | "funded" | "disabled"
-type ExactWindow = { minPF:number; autoFloor:number; auto?:AutoPfPolicy; timed:number; phase:number; cap?:number; value:WindowResult }
+type ExactWindow = { minPF:number; autoFloor:number; auto?:AutoPfPolicy; timed:number; phase:number; cap?:number; sampleMinimum:number; value:WindowResult }
 const exactWindows = new WeakMap<BlockPolicy,WeakMap<number[],ExactWindow>>()
 const sharedBlockPrefixes = new WeakMap<number[], BlockPrefix>()
 const emptySamples = Object.freeze([]) as unknown as number[]
@@ -292,7 +304,7 @@ function knownWindow(samples:readonly unknown[],count:number):boolean {
 function laneAutoPf(lane: WindowEvidence | undefined, required: number) {
   return lane && autoPfEvidence(lane.config.autoPfPolicy,lane.samples,required,lane.timedSampleCount ?? lane.sampleTimes?.length ?? 0,lane)
 }
-export function windowMetrics(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, owner = lane):WindowResult {
+export function windowMetrics(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, owner = lane,minEvidenceSamples=0):WindowResult {
   if (blocks && lane && owner === lane && Object.isFrozen(lane.samples) && Object.isFrozen(blocks)) {
     // Exec siblings can hold the same immutable closes. Qualification is pure
     // for this exact history, policy, cutoff and economics.
@@ -301,36 +313,58 @@ export function windowMetrics(lane: WindowEvidence | undefined, required: number
     const {autoPfPolicy:auto,maxWindowDrawdownPct:cap}=lane.config
     const autoFloor=lane.config.autoPfFloor??0
     const timed=lane.timedSampleCount??lane.sampleTimes?.length??0
+    const minEvidence=Math.max(required,blockRequired(blocks),minEvidenceSamples)
     // Shared immutable histories can belong to Sets with different lifetime close counts.
     const phase=auto ? lane.closedCount % (auto.recalcEvery ?? 1) : 0
     const previous=windows.get(lane.samples)
-    if(previous&&previous.minPF===minPF&&previous.autoFloor===autoFloor&&previous.auto===auto&&previous.timed===timed&&previous.phase===phase&&previous.cap===cap)return previous.value
-    const autoPf=autoPfEvidence(auto,lane.samples,blockRequired(blocks),timed,lane)
+    if(previous&&previous.minPF===minPF&&previous.autoFloor===autoFloor&&previous.auto===auto&&previous.timed===timed&&previous.phase===phase&&previous.cap===cap&&previous.sampleMinimum===minEvidence)return previous.value
+    const autoPf=autoPfEvidence(auto,lane.samples,minEvidence,timed,lane)
     const floor=Math.max(minPF,autoFloor,autoPfMinimum(auto,autoPf))
-    const metrics=evaluateWindow(lane,required,floor,blocks,false)
+    const metrics=evaluateWithMinimum(lane,required,floor,blocks,false,minEvidence)
     const value=Object.freeze(autoPf?{...metrics,autoPf:Object.freeze(autoPf)}:metrics)
-    if(!auto||Object.isFrozen(auto))windows.set(lane.samples,{minPF,autoFloor,auto,timed,phase,cap,value})
+    if(!auto||Object.isFrozen(auto))windows.set(lane.samples,{minPF,autoFloor,auto,timed,phase,cap,sampleMinimum:minEvidence,value})
     return value
   }
-  const autoPf = laneAutoPf(owner, blocks ? blockRequired(blocks) : required)
+  const minEvidence=Math.max(required,blocks?blockRequired(blocks):required,minEvidenceSamples)
+  const autoPf = owner===lane ? laneAutoPf(owner,minEvidence) :
+    autoPfEvidence(owner?.config.autoPfPolicy??lane?.config.autoPfPolicy,lane?.samples??[],minEvidence,
+      lane?.timedSampleCount??lane?.sampleTimes?.length??0,lane)
   const floor = Math.max(minPF, lane?.config.autoPfFloor ?? owner?.config.autoPfFloor ?? 0, autoPfMinimum(owner?.config.autoPfPolicy,autoPf))
-  const metrics = evaluateWindow(lane,required,floor,blocks)
+  const metrics=evaluateWithMinimum(lane,required,floor,blocks,true,minEvidence)
   return autoPf ? { ...metrics, autoPf } : metrics
 }
-function evaluateWindow(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, cacheLane=true):WindowResult {
+function evaluateWithMinimum(lane:WindowEvidence|undefined,required:number,floor:number,blocks:BlockPolicy|undefined,cacheLane:boolean,minEvidence:number):WindowResult {
+  const pattern=evaluateWindow(lane,required,floor,blocks,cacheLane,minEvidence)
+  if(minEvidence <= (pattern.pfSampleCount??pattern.count))return pattern
+  const evidence=evaluateWindow(lane,minEvidence,floor,undefined,cacheLane)
+  // Keep the exact signed pattern's width and identity. The reported PF and
+  // risk must describe the wider Set window that actually supplied the PF.
+  return {...pattern,profit:evidence.profit,loss:evidence.loss,pfSampleCount:evidence.pfSampleCount??evidence.count,
+    profitFactor:evidence.profitFactor,pfState:evidence.pfState,
+    ...(evidence.drawdownPct!==undefined?{drawdownPct:evidence.drawdownPct}:{}),
+    enoughSamples:pattern.enoughSamples&&evidence.enoughSamples,qualified:pattern.qualified&&evidence.qualified}
+}
+function evaluateWindow(lane: WindowEvidence | undefined, required: number, minPF: number, blocks?:BlockPolicy, cacheLane=true, evidenceWidth=0):WindowResult {
   const cap=lane?.config.maxWindowDrawdownPct
   if(blocks){
+    // A pullback-only pattern cannot itself have positive PF. Its sign is
+    // tested here. windowMetrics must also pass the wider, own Set PF window.
+    const pullbackOnly = blocks.lastRequiresPF && evidenceWidth>blockRequired(blocks) && !blocks.long &&
+      (!blocks.short || blocks.shortPolarity==="negative") && (!blocks.minimal || blocks.minimalPolarity==="negative")
+    if(pullbackOnly)cacheLane=false
     const samples=lane?.samples??emptySamples,key=blockPolicyKey(blocks),cached=lane&&cacheLane?blockWindowCache.get(lane):undefined;
     if(cached&&cached.closed===lane!.closedCount&&cached.samples===samples&&cached.length===samples.length&&cached.head===samples[0]&&cached.key===key&&cached.value.minPF===minPF&&cached.value.maxDrawdownPct===cap)return cached.value;
     const prefix = gatePrefix(samples,blockRequired(blocks))
     const result=evaluateBlocks(prefix,blocks,minPF);
+    const patternPassed=result.state==="qualified" || !!pullbackOnly &&
+      result.short.state==="qualified" && result.minimal.state==="qualified" && result.long.state==="qualified"
     const unknown=result.state==='unknown';
     const profit = result.long.gp + (blocks.lastRequiresPF ? result.short.gp + result.minimal.gp : 0)
     const loss = result.long.gl + (blocks.lastRequiresPF ? result.short.gl + result.minimal.gl : 0)
     const pfSampleCount = blocks.lastRequiresPF ? result.count : result.long.count
     const pf=unknown?{profitFactor:null,pfState:'unknown' as const}:describeProfitFactor(profit,loss,pfSampleCount);
     const drawdown:{drawdownPct?:number;maxDrawdownPct:number}|undefined=cap===undefined?undefined:unknown?{maxDrawdownPct:cap}:windowRisk(samples,result.required,cap)
-    const value={profit:unknown?null:profit,loss:unknown?null:loss,pfSampleCount,count:result.count,required:result.required,minPF,enoughSamples:!unknown&&result.count===result.required,...pf,...drawdown,qualified:result.state==="qualified"&&(cap===undefined||drawdown?.drawdownPct!==undefined&&drawdown.drawdownPct<=cap),blockPolicyKey:result.key};
+    const value={profit:unknown?null:profit,loss:unknown?null:loss,pfSampleCount,count:result.count,required:result.required,minPF,enoughSamples:!unknown&&result.count===result.required,...pf,...drawdown,qualified:patternPassed&&(cap===undefined||drawdown?.drawdownPct!==undefined&&drawdown.drawdownPct<=cap),blockPolicyKey:result.key};
     if(lane&&cacheLane)blockWindowCache.set(lane,{closed:lane.closedCount,samples,head:samples[0],length:samples.length,key,value});
     return value;
   }
@@ -338,7 +372,7 @@ function evaluateWindow(lane: WindowEvidence | undefined, required: number, minP
   const cached=lane?windowCache.get(lane):undefined
   if(cached&&cached.closed===lane!.closedCount&&cached.samples===samples&&cached.length===samples.length&&cached.head===samples[0]&&cached.value.required===required&&cached.value.minPF===minPF&&cached.value.maxDrawdownPct===cap)return cached.value
   const unknown=()=>{
-    const value:WindowResult={count,required,minPF,profit:null,loss:null,enoughSamples:false,profitFactor:null,pfState:'unknown',qualified:false,...(cap===undefined?{}:{maxDrawdownPct:cap})}
+    const value:WindowResult={count,required,pfSampleCount:count,minPF,profit:null,loss:null,enoughSamples:false,profitFactor:null,pfState:'unknown',qualified:false,...(cap===undefined?{}:{maxDrawdownPct:cap})}
     if(lane)windowCache.set(lane,{closed:lane.closedCount,samples,length:samples.length,head:samples[0],value})
     return value
   }
@@ -348,7 +382,7 @@ function evaluateWindow(lane: WindowEvidence | undefined, required: number, minP
   if(!Number.isFinite(profit)||!Number.isFinite(loss))return unknown()
   const pf = describeProfitFactor(profit, loss, count)
   const drawdown=cap===undefined?undefined:windowRisk(samples,count,cap)
-  const value={count,required,minPF,profit,loss,enoughSamples:count>=required,...pf,...drawdown,qualified:count>=required&&pf.profitFactor>=minPF&&(cap===undefined||drawdown!.drawdownPct<=cap)}
+  const value={count,required,pfSampleCount:count,minPF,profit,loss,enoughSamples:count>=required,...pf,...drawdown,qualified:count>=required&&(minPF===0||profit>0)&&pf.profitFactor>=minPF&&(cap===undefined||drawdown!.drawdownPct<=cap)}
   if(lane)windowCache.set(lane,{closed:lane.closedCount,samples,length:samples.length,head:samples[0],value})
   return value
 }
@@ -368,7 +402,7 @@ export function validateObservedCandles(candles:readonly Candle[]):void{
 }
 export class TradingEngine {
   private stageCloseObserver?: (trade: Readonly<ClosedTrade>) => void
-  private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;timestamp:number;reason:StageDecisionReason}>) => void
+  private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;direction:Direction;parentLaneId?:string;timestamp:number;reason:StageDecisionReason}>) => void
   /** Optional offline diagnostics, never used to make a qualification decision. */
   observeStageDecisions(observer: NonNullable<TradingEngine["stageDecisionObserver"]>) { this.stageDecisionObserver = observer }
   observeStageCloses(observer: (trade: Readonly<ClosedTrade>) => void) { this.stageCloseObserver = observer }
@@ -480,6 +514,7 @@ export class TradingEngine {
     this.dirtyLaneIds.add(lane.id)
   }
   private immutableProof(proof:GateProof):GateProof{
+    if(proof.edge)Object.freeze(proof.edge)
     if(proof.configWindow?.autoPf)Object.freeze(proof.configWindow.autoPf)
     if(proof.configWindow)Object.freeze(proof.configWindow)
     if(proof.autoPf)Object.freeze(proof.autoPf)
@@ -692,31 +727,32 @@ export class TradingEngine {
   endGate(lane: LaneState, before: number): StageWindowResult | undefined {
     const settings=this.state.settings, counts=endCounts(settings,lane.config,lane.stage==="live"?"live":"exec")
     if(!counts.length)return undefined
-    const short=lane.stage==="exec" ? settings.execEndShort??0 : 0
+    const short=lane.stage==="exec" ? endShort(settings,lane.config) : 0
     const minPF=Math.max(this.stageMinimum(lane.config,"exec"),settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF)
+    const minSamples=this.minimumStageSamples()
     const scope=this.stageScope(lane.config)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
-    const exactEvidence=scope==="config"?undefined:this.contextEvidence(lane,before)
-    const pooledEvidence=scope==="context"?undefined:this.configWindows.evidence(lane,before,Math.max(...counts)+Math.abs(short)+autoHistory)
+    const exactEvidence=this.contextEvidence(lane,before)
+    const pooledEvidence=scope==="context"?undefined:this.configWindows.evidence(lane,before,Math.max(Math.max(...counts)+Math.abs(short),minSamples)+autoHistory)
     const checks:StageWindowResult[]=counts.map(count=>{
       const policy=endBlockPolicy(count,short),required=blockRequired(policy)
-      if(scope==="context")return {...windowMetrics(exactEvidence,required,minPF,policy),windowScope:scope}
-      const pooled=windowMetrics(pooledEvidence,required,minPF,policy)
-      if(scope==="config")return {...pooled,windowScope:scope,windowKey:this.configWindowKey(lane)}
-      const exact=windowMetrics(exactEvidence,required,minPF,policy)
-      return {...exact,windowScope:scope,enoughSamples:exact.enoughSamples&&pooled.enoughSamples,
+      if(scope==="context")return {...windowMetrics(exactEvidence,required,minPF,policy,lane,minSamples),windowScope:scope}
+      const pooled=windowMetrics(pooledEvidence,required,minPF,policy,lane,minSamples)
+      const exact=windowMetrics(exactEvidence,required,minPF,policy,lane,minSamples)
+      if(scope==="config"||scope==="both")return {...exact,windowScope:scope,configWindowKey:this.configWindowKey(lane),enoughSamples:exact.enoughSamples&&pooled.enoughSamples,
         qualified:exact.qualified&&pooled.qualified,configWindow:{count:pooled.count,pfSampleCount:pooled.pfSampleCount??pooled.count,
           profitFactor:pooled.profitFactor,pfState:pooled.pfState,qualified:pooled.qualified,minPF:pooled.minPF,
           profit:pooled.profit,loss:pooled.loss,...(pooled.autoPf?{autoPf:pooled.autoPf}:{}),
           ...(pooled.drawdownPct!==undefined?{drawdownPct:pooled.drawdownPct}:{}),
           ...(pooled.maxDrawdownPct!==undefined?{maxDrawdownPct:pooled.maxDrawdownPct}:{})}}
+      return {...exact,windowScope:scope}
     })
     // Keep a representative 20-close view for existing summaries while preserving
     // every independent window in the proof. Promotion requires every selected count.
     const representative=checks[checks.length-1]
     return {...representative,enoughSamples:checks.every(check=>check.enoughSamples),
       qualified:checks.every(check=>check.qualified),
-      endChecks:checks.map(check=>({count:check.count,required:check.required,minPF:check.minPF,
+      endChecks:checks.map(check=>({count:check.count,required:check.required,pfSampleCount:check.pfSampleCount,minPF:check.minPF,
         profitFactor:check.profitFactor,pfState:check.pfState,qualified:check.qualified,
         ...(check.blockPolicyKey?{blockPolicyKey:check.blockPolicyKey}:{}),
         ...(check.windowScope?{windowScope:check.windowScope}:{}),
@@ -729,7 +765,7 @@ export class TradingEngine {
     return this.endGate(lane,before)??this.stageWindow(lane,"exec",before)
   }
   private continuationEvidence(result:StageWindowResult,checkedAt:number):EndGateProof{
-    return {count:result.count,required:result.required,minPF:result.minPF,profitFactor:result.profitFactor,pfState:result.pfState,
+    return {count:result.count,required:result.required,pfSampleCount:result.pfSampleCount,minPF:result.minPF,profitFactor:result.profitFactor,pfState:result.pfState,
       qualified:result.qualified,checkedAt,...(result.blockPolicyKey?{blockPolicyKey:result.blockPolicyKey}:{}),
       ...(result.windowScope?{windowScope:result.windowScope}:{}),...(result.configWindow?{configWindow:{...result.configWindow}}:{}),
       ...(result.autoPf?{autoPf:result.autoPf}:{}),...(result.drawdownPct!==undefined?{drawdownPct:result.drawdownPct}:{}),
@@ -775,7 +811,7 @@ export class TradingEngine {
         parameters = manual
       }
       this.economicsIds[coordination] = hashId(JSON.stringify(budgetKey(coordination,parameters)))
-      const pfPolicy=[s.rangeMinPF,s.execMinPF,s.execEndWindow,s.execEndCounts,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??2,s.catalog.stageMinPfGrowthFactor??1]
+      const pfPolicy=[s.rangeMinPF,s.stageMinSamples??12,s.execMinPF,s.execEndWindow,s.execEndCounts,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??2,s.catalog.stageMinPfGrowthFactor??1]
       this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,pfPolicy,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
@@ -789,6 +825,7 @@ export class TradingEngine {
     return (config.range==="Micro"||config.range==="Low-Range")&&microStageWindowScope&&microStageWindowScope!=="inherit"
       ? microStageWindowScope : stageWindowScope??"context"
   }
+  private minimumStageSamples():number{return Math.max(1,this.state.settings.stageMinSamples??12)}
   private configWindowKey(lane:LaneState):string{
     const {config,coordination,stage,symbol,direction}=lane
     let key = this.groupKeys.get(lane)
@@ -803,7 +840,8 @@ export class TradingEngine {
   }
   private endIdentity(stage:Stage, config:StrategyConfig) {
     if(stage!=="exec"&&stage!=="live")return []
-    return [...(this.state.settings.execEndShort&&this.state.settings.execEndWindow!==0?["signed-end-v1",this.state.settings.execEndShort]:[]),...(stage==="live" && endSamples(this.state.settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(this.state.settings,config,"exec"),endCounts(this.state.settings,config,"live")]
+    const short=endShort(this.state.settings,config)
+    return [...(short?["signed-end-v1",short]:[]),...(stage==="live" && endSamples(this.state.settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(this.state.settings,config,"exec"),endCounts(this.state.settings,config,"live")]
   }
   private coordinationIdentity(coordination: Coordination,stage:Stage='base',config?:StrategyConfig,symbol?:string): string {
     if (this.branches && config?.branch && symbol) {
@@ -813,18 +851,21 @@ export class TradingEngine {
       // Keep those books available for exits, but never mix their evidence into new decisions.
       const strictParent = this.branches.exec && parts.some(([, ,policy],i)=>
         i<STAGE_INDEX[stage] && typeof policy==="object" && policy.direct)
-      const version = strictParent ? "verified-direct-parent-v1" : this.branches.exec ? "exec-branches-v3" : "parent-branches-v1"
-      return hashId(JSON.stringify([version,parts,this.endIdentity(stage,config),
-        this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,stage==="base"?null:this.stageScope(config),
+      const version = strictParent ? "verified-direct-parent-v2" : this.branches.exec ? "exec-branches-v4" : "parent-branches-v1"
+      return hashId(JSON.stringify([version,...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),parts,this.endIdentity(stage,config),
+        this.minimumStageSamples(),this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,stage==="base"?null:this.stageScope(config),
         this.calculationOnly(config,coordination,stage)]))
     }
     if (this.branches?.exec && config && symbol && stage === "base") {
-      return hashId(JSON.stringify(["base-observations-v2",this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
+      return hashId(JSON.stringify(["base-observations-v3",...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),this.minimumStageSamples(),this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
         this.stageWindowPolicy(config,"base").minPF,this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW,endCounts(this.state.settings,config,"exec"),
         this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF]))
     }
     let identity=this.processedSets&&stage!=='base'?this.processedCoordinationIds[coordination]:this.coordinationIds[coordination]
     if(stage==='live'&&!this.processedSets&&this.realMirror)identity+=':real-mirror-v1'
+    if(config?.stepUnitPct===.1 && config.tpStep && (this.state.settings.catalog.tpStepPfMultipliers as Record<string,number>|undefined)?.[config.tpStep]!==undefined)
+      identity+=`:tp-floor=${this.stageMinimum(config,"base")}`
+    identity+=`:min-stage-samples=${this.minimumStageSamples()}`
     if(config&&symbol){const factor=this.laneVolumeFactor(coordination,config,symbol);if(factor!==1)identity+=`:weight=${factor}`}
     if(config&&stage!=="base"){const scope=this.stageScope(config);if(scope!=="context")identity+=`:window-scope=${scope}`}
     return coordination==='normal'&&stage==='live'&&config&&!strategyProcessing(this.state.settings.catalog,config).normal?identity+':calculation-only':identity
@@ -840,7 +881,7 @@ export class TradingEngine {
     // its close-count boundary after a restart.
     const continuationWindow = this.branches?.exec && lane.stage === "live" && lane.config.branch?.windows
       ? endSamples(s,lane.config,"live") : 0
-    const gateWindow = Math.max(lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
+    const gateWindow = Math.max(this.minimumStageSamples(),lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
       : blocks ? blockRequired(blocks) : required
       , lane.stage === "exec" ? endSamples(s,lane.config,"exec") : 0, continuationWindow)
     const axisWindow = !lane.config.execProfile && lane.coordination === "normal" && s.coordinations.axis.enabled&&(s.coordinations.axis.reference!=='base'||lane.stage==='base')
@@ -923,8 +964,8 @@ export class TradingEngine {
     const settings = this.state.settings
     const ownBlocks = config?.branch?.windows?.[source]
     const minPF = this.stageMinimum(config, source)
-    // Zero disables signed filters only. The first closed result starts the
-    // independent PF evaluation, which grows to the last 20 closed results.
+    // Direct admission disables the pattern only. The PF check needs the
+    // configured own-sample minimum and grows to the last 20 closes.
     if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true}
     if (ownBlocks) return { required: blockRequired(ownBlocks), minPF, blocks: ownBlocks }
     if (source === "exec") return { required: 1, minPF, blocks: undefined }
@@ -932,18 +973,28 @@ export class TradingEngine {
     return { required: own ?? settings.stageLastN[source], minPF,
       blocks: own === undefined ? settings.stageBlocks?.[source] : undefined }
   }
+  private edgeEnabled() { return this.branches?.exec && this.state.settings.stageEdgeEnabled }
   private stageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
+    const window=this.localStageWindow(lane,source,before,exact)
+    if(!this.edgeEnabled() || !lane || lane.stage==="live")return window
+    const edge=lane.edge
+    const complete=edge?.count===lane.closedCount && (lane.sampleTimes?.[0]??0)<before
+    return {...window,edge,enoughSamples:window.enoughSamples&&complete&&edge.count>=12,
+      qualified:window.qualified&&complete&&edgePasses(edge,window.minPF)}
+  }
+  private localStageWindow(lane:LaneState | undefined,source:EvaluationStage,before:number,exact=false):StageWindowResult {
     const { required, minPF, blocks, direct } = this.stageWindowPolicy(lane?.config, source)
+    const minSamples=this.minimumStageSamples()
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
-    const context=lane&&scope!=="config"?this.contextEvidence(lane,before):undefined
-    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
+    const context=lane?this.contextEvidence(lane,before):undefined
+    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks,lane,minSamples)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
-    const configEvidence=this.configWindows.evidence(lane,before,(blocks?blockRequired(blocks):required)+autoHistory)
+    const configEvidence=this.configWindows.evidence(lane,before,Math.max(blocks?blockRequired(blocks):required,required,minSamples)+autoHistory)
     const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
-    const wide=windowMetrics(configEvidence,width,minPF,blocks)
-    if(scope==="config")return {...wide,windowScope:scope,windowKey:this.configWindowKey(lane)}
-    const own=windowMetrics(context,width,minPF,blocks)
-    return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,configWindowKey:this.configWindowKey(lane),
+    const wide=windowMetrics(configEvidence,width,minPF,blocks,lane,minSamples)
+    const own=windowMetrics(context,width,minPF,blocks,lane,minSamples)
+    return {...own,windowScope:scope,enoughSamples:own.enoughSamples&&wide.enoughSamples,qualified:own.qualified&&wide.qualified,
+      configWindowKey:this.configWindowKey(lane),
       configWindow:{count:wide.count,pfSampleCount:wide.pfSampleCount??wide.count,profitFactor:wide.profitFactor,pfState:wide.pfState,qualified:wide.qualified,minPF:wide.minPF,profit:wide.profit,loss:wide.loss,
         ...(wide.autoPf?{autoPf:wide.autoPf}:{}),...(wide.drawdownPct!==undefined?{drawdownPct:wide.drawdownPct}:{}),
         ...(wide.maxDrawdownPct!==undefined?{maxDrawdownPct:wide.maxDrawdownPct}:{})}}
@@ -970,10 +1021,13 @@ export class TradingEngine {
     const settings=this.state.settings,baseFloor=Math.max(this.stageMinimum(config,"exec"),
       settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,config.autoPfFloor??0)
     const cap=config.maxWindowDrawdownPct
-    const short=stage==="exec"?settings.execEndShort??0:0
+    const short=stage==="exec"?endShort(settings,config):0
     const validCheck=(check:EndGateCheck,long:number):boolean=>{
       const expected=long+Math.abs(short)
+      const pfTarget=Math.max(expected,this.minimumStageSamples())
       if(!Number.isInteger(check.count)||check.count<0||check.count>expected||check.required!==expected||
+          !Number.isInteger(check.pfSampleCount)||check.pfSampleCount!<0||check.pfSampleCount!>pfTarget||
+          (check.qualified&&check.pfSampleCount!==pfTarget)||
           (check.qualified&&check.count!==expected)||
           (check.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(long,short))||
           (check.windowScope!==undefined&&check.windowScope!==scope)||
@@ -987,8 +1041,9 @@ export class TradingEngine {
       if(!allowIncomplete&&!check.qualified)return false
       if(cap!==undefined&&(!Number.isFinite(check.drawdownPct)||check.drawdownPct!<0||check.drawdownPct!>cap))return false
       const wide=check.configWindow
-      if(scope==="both"){
-        if(!wide||!Number.isInteger(wide.count)||wide.count<0||wide.count>expected||
+      if(scope==="both"||scope==="config"){
+        if(!wide||!Number.isInteger(wide.count)||wide.count<0||wide.count>expected||!Number.isInteger(wide.pfSampleCount)||wide.pfSampleCount!<0||wide.pfSampleCount!>pfTarget||
+            (check.qualified&&wide.pfSampleCount!==pfTarget)||
             (check.qualified&&(!wide.qualified||wide.count!==expected||typeof wide.profitFactor!=="number"||!Number.isFinite(wide.profitFactor)||!passedRatio(wide)))||
             !validAutoPfEvidence(config.autoPfPolicy,wide.autoPf)||
             (wide.maxDrawdownPct??0)!==(cap??0))return false
@@ -1002,31 +1057,38 @@ export class TradingEngine {
     if(!counts.every((count,index)=>validCheck(checks[index],count)))return false
     const representative=checks[checks.length-1]
     const allQualified=checks.every(check=>check.qualified)
-    if(proof.count!==representative.count||proof.required!==representative.required||proof.minPF!==representative.minPF||
+    if(proof.count!==representative.count||proof.required!==representative.required||proof.pfSampleCount!==representative.pfSampleCount||proof.minPF!==representative.minPF||
         proof.profitFactor!==representative.profitFactor||proof.pfState!==representative.pfState||
         proof.qualified!==allQualified||(proof.blockPolicyKey??null)!==(representative.blockPolicyKey??null)||
         (proof.maxDrawdownPct??0)!==(cap??0))return false
     if(!allowIncomplete&&!allQualified)return false
     if(proof.autoPf!==undefined&&!validAutoPfEvidence(config.autoPfPolicy,proof.autoPf))return false
     if(cap!==undefined&&allQualified&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap))return false
-    if(scope==="both"&&!proof.configWindow)return false
-    if(scope!=="both"&&proof.configWindow)return false
+    if((scope==="both"||scope==="config")&&!proof.configWindow)return false
+    if(scope!=="both"&&scope!=="config"&&proof.configWindow)return false
     return true
   }
   private validGateProof(proof: GateProof, config: StrategyConfig, source: EvaluationStage, scope: StageWindowScope): boolean {
     const { required, blocks, minPF, direct } = this.stageWindowPolicy(config,source)
+    // Direct 0/0/0 policies intentionally grow from the closed entries that
+    // the parent admitted. Their effective width is recorded in the proof;
+    // comparing it with the configured 20-close ceiling would reject every
+    // valid direct lane that qualified after the minimum evidence count.
+    const expectedPfSamples=Math.max(direct?proof.required:Math.max(blocks?blockRequired(blocks):required,required),this.minimumStageSamples())
+    if (this.edgeEnabled() && !edgePasses(proof.edge,proof.minPF))return false
     if (proof.directAdmission!==undefined || !validAutoPfEvidence(config.autoPfPolicy,proof.autoPf)) return false
     const floor = Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,proof.autoPf))
     const cap = config.maxWindowDrawdownPct
     if (proof.stage!==source||!proof.qualified||!passedRatio(proof)||(proof.windowScope??"context")!==scope||
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
+        proof.pfSampleCount!==expectedPfSamples||
         proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<1||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
         !matchesBlockKey(proof.blockPolicyKey,blocks)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
-    if (scope==="both") {
-      if(!wide?.qualified||wide.pfState!==undefined&&!passedRatio(wide)||wide.count!==proof.required||typeof wide.profitFactor!=="number"||!Number.isFinite(wide.profitFactor))return false
+    if (scope==="both"||scope==="config") {
+      if(!wide?.qualified||wide.pfState!==undefined&&!passedRatio(wide)||wide.count!==proof.required||wide.pfSampleCount!==expectedPfSamples||typeof wide.profitFactor!=="number"||!Number.isFinite(wide.profitFactor))return false
       if(!validAutoPfEvidence(config.autoPfPolicy,wide.autoPf))return false
       const wideFloor=Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,wide.autoPf))
       if(wide.minPF!==undefined&&wide.minPF!==wideFloor||wide.profitFactor<wideFloor)return false
@@ -1106,23 +1168,45 @@ export class TradingEngine {
     return allowed
   }
   private gateProof(lane: LaneState | undefined, stage: EvaluationStage, checkedAt: number, proof = this.stageWindow(lane, stage, checkedAt), end?:StageWindowResult,continuation?:StageWindowResult): GateProof {
-    const endGate:EndGateProof|undefined=end?{count:end.count,required:end.required,minPF:end.minPF,profitFactor:end.profitFactor,pfState:end.pfState,qualified:end.qualified,checkedAt,...(end.blockPolicyKey?{blockPolicyKey:end.blockPolicyKey}:{}),...(end.windowScope?{windowScope:end.windowScope}:{}),...(end.configWindow?{configWindow:{...end.configWindow}}:{}),...(end.autoPf?{autoPf:end.autoPf}:{}),...(end.drawdownPct!==undefined?{drawdownPct:end.drawdownPct}:{}),...(end.maxDrawdownPct!==undefined?{maxDrawdownPct:end.maxDrawdownPct}:{}),...(end.endChecks?{checks:end.endChecks.map(check=>({...check,...(check.configWindow?{configWindow:{...check.configWindow}}:{})}))}:{})}:undefined
+    const endGate:EndGateProof|undefined=end?{count:end.count,required:end.required,pfSampleCount:end.pfSampleCount,minPF:end.minPF,profitFactor:end.profitFactor,pfState:end.pfState,qualified:end.qualified,checkedAt,...(end.blockPolicyKey?{blockPolicyKey:end.blockPolicyKey}:{}),...(end.windowScope?{windowScope:end.windowScope}:{}),...(end.configWindow?{configWindow:{...end.configWindow}}:{}),...(end.autoPf?{autoPf:end.autoPf}:{}),...(end.drawdownPct!==undefined?{drawdownPct:end.drawdownPct}:{}),...(end.maxDrawdownPct!==undefined?{maxDrawdownPct:end.maxDrawdownPct}:{}),...(end.endChecks?{checks:end.endChecks.map(check=>({...check,...(check.configWindow?{configWindow:{...check.configWindow}}:{})}))}:{})}:undefined
     const continuationProof=continuation?this.continuationEvidence(continuation,checkedAt):undefined
-    return {stage,laneId:lane?.id??"",count:proof.count,required:proof.required,minPF:proof.minPF,profitFactor:proof.profitFactor,pfState:proof.pfState,qualified:proof.qualified,checkedAt,...(proof.maxDrawdownPct!==undefined?{drawdownPct:proof.drawdownPct,maxDrawdownPct:proof.maxDrawdownPct}:{}),...(proof.blockPolicyKey?{blockPolicyKey:proof.blockPolicyKey}:{}),...(proof.windowScope?{windowScope:proof.windowScope}:{}),...(proof.configWindow?{configWindow:{...proof.configWindow}}:{}),...(proof.autoPf?{autoPf:proof.autoPf}:{}),...(endGate?{endGate}:{}),...(continuationProof?{continuation:continuationProof}:{})}
+    return {stage,laneId:lane?.id??"",...(proof.edge?{edge:proof.edge}:{}),count:proof.count,required:proof.required,pfSampleCount:proof.pfSampleCount,minPF:proof.minPF,profitFactor:proof.profitFactor,pfState:proof.pfState,qualified:proof.qualified,checkedAt,...(proof.maxDrawdownPct!==undefined?{drawdownPct:proof.drawdownPct,maxDrawdownPct:proof.maxDrawdownPct}:{}),...(proof.blockPolicyKey?{blockPolicyKey:proof.blockPolicyKey}:{}),...(proof.windowScope?{windowScope:proof.windowScope}:{}),...(proof.configWindow?{configWindow:{...proof.configWindow}}:{}),...(proof.autoPf?{autoPf:proof.autoPf}:{}),...(endGate?{endGate}:{}),...(continuationProof?{continuation:continuationProof}:{})}
+  }
+  private attachLineage(lane:LaneState,entryProof:GateProof[]) {
+    if (!lane.parentProof) {
+      const direct = entryProof.at(-1)!
+      const parent = this.state.lanes[direct.laneId]
+      lane.parentProof = [...(parent.parentProof ?? []), direct]
+    }
+    if (!this.validLineage(lane)) throw new Error("Exec Set lineage does not match its own parent")
   }
   private open(lane: LaneState, candle: Candle, mirror?:PaperPosition, entryProof?:GateProof[]): PaperPosition {
     this.stageSnapshot=undefined
     this.markDirty(lane)
-    const s = this.state.settings, block = s.coordinations.block
+    const s = this.state.settings
+    let block = s.coordinations.block
+    let dca = lane.config.execProfile ? PROFILE_DCA_SIZING : s.coordinations.dca
+    let relation = s.coordinations.relate
+    // Freeze the effective threshold at entry. Raises cannot inherit another
+    // TP's decision, or use a weaker threshold than the owning Set.
+    if(!mirror && ((lane.coordination==="block" && block.auto?.enabled) ||
+      (lane.coordination==="dca" && dca.auto?.enabled) ||
+      (lane.coordination==="relate" && lane.stage!=="base" && relation?.enabled))){
+      const source=lane.stage==="live" ? (this.branches?.exec?"exec":"real") : lane.stage
+      const floor=lane.config.autoPfPolicy ? this.localStageWindow(lane,source,candle.timestamp,true).minPF
+        : Math.max(this.stageMinimum(lane.config,source),lane.config.autoPfFloor??0)
+      if(lane.coordination==="block" && block.auto && floor>block.auto.minPF)
+        block={...block,auto:{...block.auto,minPF:floor}}
+      if(lane.coordination==="dca" && dca.auto && floor>dca.auto.minPF)
+        dca={...dca,auto:{...dca.auto,minPF:floor}}
+      if(lane.coordination==="relate" && relation)
+        relation={...relation,minPF:Math.max(floor,relation.minPF),
+          auto:relation.auto && {...relation.auto,minPF:Math.max(floor,relation.auto.minPF)}}
+    }
     const proof=(stage:EvaluationStage)=>this.gateProof(this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,stage),stage,candle.timestamp)
     let admission = entryProof
     if (entryProof) {
-      if (!lane.parentProof) {
-        const direct = entryProof.at(-1)!
-        const parent = this.state.lanes[direct.laneId]
-        lane.parentProof = [...(parent.parentProof ?? []), direct]
-      }
-      if (!this.validLineage(lane)) throw new Error("Exec Set lineage does not match its own parent")
+      this.attachLineage(lane,entryProof)
     } else if(lane.stage!=='base'){
       const depth = LEGACY_STAGES.indexOf(lane.stage as typeof LEGACY_STAGES[number])
       if(this.processedSets){
@@ -1141,16 +1225,15 @@ export class TradingEngine {
       ? this.contextEvidence(lane,candle.timestamp) : undefined
     const relateAuto = s.coordinations.relate?.auto
     const inherited = relateEvidence && relateAuto?.enabled && relateAuto.inherit ? this.relateInherited(lane,candle.timestamp,relateAuto.lastN) : undefined
-    const relate = relateEvidence ? relateAllocation(relateEvidence.samples,lane.config,s.coordinations.relate!,
+    const relate = relateEvidence ? relateAllocation(relateEvidence.samples,lane.config,relation!,
       relateEvidence.timedSampleCount ?? relateEvidence.sampleTimes?.length,inherited) : 1
     const notional = lane.coordination !== "block" ? total * relate : block.behavior==="rounds" ? total*blockRoundBudget(lane,block) : block.mode === "shared" ? total / (1 + block.steps * block.ratio) : total
     const quantity = notional / candle.close
-    const dca = lane.config.execProfile ? PROFILE_DCA_SIZING : s.coordinations.dca
     const exitMode = lane.config.exitMode ?? (lane.config.trailing ? "trailing" : "fixed")
     const position: PaperPosition = {
       id: `${lane.id}@${candle.timestamp}`, activationOrder:++this.state.nextActivationOrder!,openedAt: candle.timestamp, direction: lane.direction,...(admission?{admission}:{}),
       fills: [{ price: candle.close, quantity, timestamp: candle.timestamp, kind: "entry" }], quantity,
-      sizing: { baseBudget: total, block: s.coordinations.block, dca },
+      sizing: { baseBudget: total, block, dca },
       entryPrice: candle.close, peak: candle.close, lastAddPrice: candle.close, addedSteps: 0,
       costPct: lane.config.roundTripCostPct ?? POSITION_COST_PCT_DEFAULT,
       takeProfitPct: lane.config.takeprofit * 100, stopLossPct: lane.config.stoploss * 100,
@@ -1223,6 +1306,11 @@ export class TradingEngine {
     if (lane.config.adaptiveTiming && !lane.calculationOnly && !(lane.stage==="live" && (this.branches || this.realMirror))) {
       const base=lane.config.maxHoldMinutes ?? 240
       settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
+    }
+    if(this.edgeEnabled() && lane.stage!=="live"){
+      const previous=lane.edge
+      lane.edge=Object.freeze({count:(previous?.count??0)+1,profit:(previous?.profit??0)+Math.max(0,gateReturn),
+        loss:(previous?.loss??0)+Math.max(0,-gateReturn)})
     }
     this.recordSample(lane,gateReturn,candle.timestamp)
     lane.closedCount++; lane.wins += netPnl > 0 ? 1 : 0; lane.netPnl += netPnl
@@ -1408,22 +1496,38 @@ export class TradingEngine {
     const enabled = geometry.execProfile ? PROFILE_BASE_COORDINATIONS : coordinations
     const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult) => {
       const observe=this.stageDecisionObserver
-      const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,timestamp:candle.timestamp,reason})
+      const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,direction,parentLaneId:entryProof?.at(-1)?.laneId,timestamp:candle.timestamp,reason})
       let lane = this.cachedLane(symbol,config.id,direction,coordination,stage)
       if (lane?.open || lane && lane.lastTimestamp >= candle.timestamp) { decision("busy"); return }
       if (stage!=="live" && coolingDown(lane?.timing,candle.timestamp)) { decision("pause"); return }
       if(lane && !this.validLineage(lane)) { decision("lineage"); return }
-      if (coordination === "axis" && !(plan.exec && stage === "live") && !this.axisAllows(symbol,config,direction,stage,candle.timestamp)) { decision("axis"); return }
+      const waitingForAxis = coordination === "axis" && !(plan.exec && stage === "live") &&
+        !this.axisAllows(symbol,config,direction,stage,candle.timestamp)
+      if(waitingForAxis && (!plan.exec || !entryProof || lane)){ decision("axis"); return }
       const created = !lane
       if (created && stage !== "live" && this.spawnBlocked(symbol)) { decision("capacity"); return }
       lane ??= this.lane(symbol,config,direction,coordination,stage)
+      // Allocate every child of a qualified Exec-branch parent exactly once.
+      // An Axis child waiting for its own reference has a lineage but no trade.
+      if(waitingForAxis){
+        this.attachLineage(lane,entryProof!)
+        this.markDirty(lane)
+        decision("axis")
+        return
+      }
       if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
           consumeBlockPause(lane,s.coordinations.block)) {
         this.markDirty(lane)
         decision("pause");return
       }
-      // Opening does not change closed evidence. Reuse this same decision for Pause and progression.
-      const gate = stage === "live" ? undefined : baseGate && this.stageScope(config) === "context"
+      // 0/0/0 is direct parent admission: it creates/fills this stage's own
+      // Set from an eligible entry, even before that Set has enough closes to
+      // validate its own PF. The Set's independent window below still gates
+      // every promotion to the next stage.
+      // Opening cannot change the prior closed tape. Evaluate once for Pause
+      // and promotion. Warmup entries are always collected independently.
+      const warming=plan.exec && lane.closedCount<this.minimumStageSamples()
+      const gate = stage === "live" || warming ? undefined : baseGate && !this.edgeEnabled() && this.stageScope(config) === "context"
         ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
       const pausePolicy = stage !== "live" && config.branch?.windows?.[stage]
       if (pausePolicy && pausePolicy.pause && gate?.qualified && this.skipPausedOpen(lane, pausePolicy, candle.timestamp)) { decision("pause"); return }
@@ -1469,11 +1573,11 @@ export class TradingEngine {
         return
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
-      const scoped: StageWindowResult = gate!
+      if(warming){ decision("samples");return }
+      const scoped = gate!
       if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(scoped.enoughSamples?"pf-or-polarity":"samples"); return }
       if(scoped.qualified)decision("qualified")
-      // Config scope follows CTS-G: the direction-specific set tape is pooled
-      // across symbols. `both` explicitly adds the exact market lane check.
+      // A pooled check can only narrow the exact market decision.
       const qualified = scoped.qualified
       const final = stage === this.finalGate
       let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
@@ -1580,13 +1684,14 @@ export class TradingEngine {
           gatePrefix(evidence.samples,baseSampleCounts.at(-1)!)
           preparedPrefix = true
         }
-        const gate = windowMetrics(evidence,window.required,minPF,window.policy)
+        const gate = windowMetrics(evidence,window.required,minPF,window.policy,observation,this.minimumStageSamples())
         if (!gate.qualified) continue
         const config = base ?? plan.baseConfig(geometry,window,true)
         if (this.spawnBlocked(symbol)) continue
         const candidate = this.lane(symbol,config,direction,coordination,"base")
         const retention = this.sampleRetention(candidate)
         // Seeded samples keep their original scale. Descendants establish their own budget on first close.
+        if (observation.edge) candidate.edge=observation.edge
         if (observation.cashPfBudget!==undefined) candidate.cashPfBudget=observation.cashPfBudget
         candidate.samples = frozenRetained(observation.samples,retention)
         if (observation.sampleTimes) candidate.sampleTimes = frozenRetained(observation.sampleTimes,retention)
@@ -1889,7 +1994,7 @@ export class TradingEngine {
           const counts = this.branches.baseSampleCounts(lane.config)
           baseObserved += counts.length
           let count = 0
-          while (count < counts.length && Math.max(1,counts[count]) <= lane.samples.length) count++
+          while (count < counts.length && Math.max(this.minimumStageSamples(),counts[count]) <= lane.samples.length) count++
           baseEnough += count
         }
         continue

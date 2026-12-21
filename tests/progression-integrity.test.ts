@@ -28,7 +28,7 @@ test("research and engine produce identical independent long/short exits for all
 
 test("Live risk is refused when an ancestor dequalifies or its configuration is retired",()=>{
   const catalog={strategyTpSteps:[3],strategySlRatios:[.2],strategyExitModes:["fixed"],strategyIndicationTypes:["MA_Cross"]}
-  const engine=new TradingEngine({symbols:["BTC-USDT"],catalog,coordinations,stageLastN:{base:1,main:1,real:1}})
+  const engine=new TradingEngine({symbols:["BTC-USDT"],stageMinSamples:1,catalog,coordinations,stageLastN:{base:1,main:1,real:1}})
   let id:string|undefined
   for(const candle of bars){
     const events=engine.processCandles("BTC-USDT",[candle],{allowExecution:true})

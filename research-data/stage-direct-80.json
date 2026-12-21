@@ -1,0 +1,137 @@
+{
+  "stageGateMode": "exec-branches",
+  "strategyGeometry": "steps",
+  "strategySignalPeriods": [
+    20
+  ],
+  "strategyCoreSignalPeriods": [
+    0
+  ],
+  "strategySignalTimeframes": [
+    1
+  ],
+  "strategyNormalEnabled": true,
+  "strategyProcessingByRange": {},
+  "strategyStageCoordinations": {},
+  "strategyExecSingleEntry": false,
+  "strategyTpFactor": 1,
+  "strategySlFactor": 1,
+  "holdTimeFactor": 1,
+  "axisPrevEnabled": false,
+  "variantBlockEnabled": false,
+  "variantDcaEnabled": false,
+  "relateEnabled": false,
+  "stageWindowScope": "context",
+  "strategyMaxSlTpRatio": 2.5,
+  "strategyExecWindows": {
+    "base": {
+      "long": [
+        0
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    },
+    "main": {
+      "selected": [
+        {
+          "long": 0,
+          "short": 0,
+          "last": 0,
+          "minimalPolarity": "positive"
+        }
+      ]
+    },
+    "real": {
+      "selected": [
+        {
+          "long": 0,
+          "short": 0,
+          "last": 0,
+          "minimalPolarity": "positive"
+        }
+      ]
+    },
+    "exec": {
+      "selected": [
+        {
+          "long": 0,
+          "short": 0,
+          "last": 0,
+          "minimalPolarity": "positive"
+        }
+      ]
+    }
+  },
+  "strategyEnabledRanges": [
+    "Minimal"
+  ],
+  "strategyRangeTpSteps": {
+    "Minimal": [
+      6,
+      8,
+      10
+    ]
+  },
+  "strategyRangeSlSteps": {
+    "Minimal": [
+      6
+    ]
+  },
+  "strategyIndicationTypes": [
+    "Signals"
+  ],
+  "strategyExitModes": [
+    "fixed"
+  ],
+  "tpStepMinPfMultiplier": 2,
+  "stageMinPfGrowthFactor": 1,
+  "baseProfitFactor": 1,
+  "mainProfitFactor": 1,
+  "realProfitFactor": 1,
+  "execMinPF": 1,
+  "execEndMinPF": 1,
+  "execEndCounts": [
+    5
+  ],
+  "execEndWindow": 20,
+  "rangeMinPF": {},
+  "strategyTrendDcaEnabled": false,
+  "strategySarDcaEnabled": false,
+  "strategyRsiContinuationDcaEnabled": false,
+  "strategyBreakoutContinuationDcaEnabled": false,
+  "strategyTrendRecoveryDcaEnabled": false,
+  "strategyBreakoutRecoveryDcaEnabled": false,
+  "strategySar04DcaEnabled": false,
+  "strategyInverseRecoveryDcaEnabled": false,
+  "strategyActivityMomentumDcaEnabled": false,
+  "autoPfEnabled": true,
+  "autoPfMode": "set-history",
+  "autoPfFallback": 1,
+  "autoPfMinSamples": 16,
+  "autoPfHistory": 40,
+  "autoPfAdjustment": 0.75,
+  "autoPfRecalcEvery": 16,
+  "autoPfRatio": 0.2,
+  "autoPfMax": 2,
+  "tpEndWindows": {},
+  "strategySignalsSources": [
+    "sig-act-hf-m",
+    "sig-williams-r-m",
+    "sig-coord-v2-r75-n3-i1-b1z14xoo",
+    "sig-coord-v2-r75-n2-i1-b1z14xoo",
+    "sig-williams-r-s",
+    "sig-coord-v2-r80-n5-i3-b46xy0ow"
+  ],
+  "tpStepPfMultipliers": {
+    "6": 1.0,
+    "8": 2.5,
+    "10": 1.5
+  },
+  "stageMinSamples": 12,
+  "stageEdgeEnabled": false,
+  "execEndShort": 0
+}

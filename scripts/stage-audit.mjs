@@ -1,0 +1,141 @@
+// node --import tsx scripts/stage-audit.mjs INPUT_DIR PRESET OUTPUT_DIR [shard] [shards] [warmup days] [days per fold] [days before tape end]
+// Each shard handles disjoint markets. Cross-market signals require processMarketCandles and are refused here.
+import { readFileSync, writeFileSync, readdirSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG } from '../core/engine.ts'
+import { applyFlatSettings } from '../core/flat-settings.ts'
+import assert from 'node:assert/strict'
+
+const [input,preset,output,...args]=process.argv.slice(2)
+const [index=0,workers=1,warmup=5,days=3,offset=0]=args.map(Number)
+assert([index,workers,warmup,days,offset].every(Number.isSafeInteger)&&index>=0&&workers>index&&days>0&&warmup>=0&&offset>=0)
+const files=readdirSync(input).filter(x=>/^[A-Z0-9]+-USDT\.json$/.test(x)).sort()
+assert(files.length)
+const overrides=JSON.parse(readFileSync(preset,'utf8'))
+// Offline control only. Keep the production Auto PF, costs, and sample rules.
+class FixedFloorControl extends TradingEngine { stageMinimum(){return 1.10} }
+const control=process.env.CTS_STAGE_CONTROL??'progressive'
+assert(['progressive','fixed-1.10'].includes(control))
+const Engine=control==='progressive'?TradingEngine:FixedFloorControl
+const width=1440*(warmup+2*days)
+mkdirSync(output,{recursive:true})
+const stages=['base','main','real','exec','live']
+const label=p=>p?[p.long,p.short*(p.shortPolarity==='negative'?-1:1),p.minimal*(p.minimalPolarity==='negative'?-1:1),p.pause??0].join('/'):'mirror'
+const inc=(table,key,n=1)=>table[key]=(table[key]??0)+n
+const near=(x,y)=>assert(Math.abs(x-y)<=1e-8*Math.max(1,Math.abs(y)),x+' != '+y)
+function add(table,key,net,cash,cost=0){
+  const r=table[key]??={post:0,g:0,l:0,cg:0,cl:0,fees:0,wins:0}
+  r.post++; r.wins+=Number(net>0); r.g+=Math.max(0,net);r.l+=Math.max(0,-net)
+  r.cg+=Math.max(0,cash);r.cl+=Math.max(0,-cash);r.fees+=cost
+}
+let end
+for(const file of files.filter((_,i)=>i%workers===index)){
+  const start=performance.now(),symbol=file.slice(0,-5),bars=JSON.parse(readFileSync(join(input,file),'utf8')).slice(-width-offset*1440,offset?-offset*1440:undefined)
+  end??=bars.at(-1).timestamp
+  assert(bars.length===width&&bars.every((b,i)=>b.timestamp===end-(width-i-1)*60000))
+  const {settings}=applyFlatSettings({...DEFAULT_ENGINE_SETTINGS,symbols:[symbol],catalog:structuredClone(STEP_ENGINE_CATALOG)},overrides,{symbolCount:files.length,historyCandles:width})
+  assert(settings.stageWindowScope==='context' && ['inherit','context'].includes(settings.microStageWindowScope))
+  const engine=new Engine(settings)
+  assert(!engine.signalsBySymbol.get(symbol).catalog.minute.ported.some(g=>g.usesReferences),'Peer-dependent signal requires synchronised market replay')
+  const minStageSamples=settings.stageMinSamples, split=end-days*86400000, first=split-days*86400000
+  const rows={},laneRows={},baseSets=[],decisions={},validated={},counts={},funnel={},inventory={},symbolsByStep={},opened=new Set()
+  const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
+  if(tapes)assert(!settings.coordinations.axis.enabled&&!settings.coordinations.dca.enabled&&!settings.coordinations.block.enabled&&!settings.coordinations.relate.enabled,'Use one Normal coordination per projected tape')
+  let checked=0,peak=0,balance=0,drawdown=0
+  engine.observeStageDecisions(({stage,reason,timestamp})=>{
+    if(timestamp>first)inc(decisions,[Number(timestamp>split),stage,reason].join('|'))
+    assert(reason!=='capacity'&&reason!=='lineage')
+  })
+  const check=(p,t)=>{
+    assert(p.qualified && p.checkedAt===t && p.required===p.count && p.count>0 && p.pfSampleCount>=minStageSamples)
+    assert(Number.isFinite(p.profitFactor)&&p.profitFactor>=p.minPF&&p.minPF>=1)
+    if(settings.stageEdgeEnabled)assert(p.edge.count>=12&&p.edge.profit>=p.minPF*p.edge.loss&&p.edge.profit>0)
+  }
+  engine.observeStageCloses(t=>{
+    const lane=engine.state.lanes[t.laneId],c=lane.config,stage=t.stage
+    const gross=t.fills.reduce((sum,f)=>sum+(t.exitPrice-f.price)*f.quantity,0)*(t.direction==='long'?1:-1)
+    assert(t.cost>=0 && t.notional>0 && lane.symbol===symbol && lane.stage===stage)
+    near(gross-t.cost,t.netPnl);near(100*t.netPnl/t.notional,t.netReturnPct)
+    if(stage!=='base'){
+      assert(t.parentPositionId && t.admission.length===stages.indexOf(stage))
+      for(const [i,p] of t.admission.entries()){
+        const a=engine.state.lanes[p.laneId]
+        check(p,t.openedAt)
+        assert(a.stage===stages[i]&&a.direction===lane.direction&&a.symbol===symbol&&a.config.branch.geometryId===c.branch.geometryId)
+        const ancestor=c.branch.ancestors[i]
+        assert(ancestor?ancestor.configId===a.configId&&ancestor.coordination===a.coordination:stage==='live'&&a.configId===lane.configId&&a.coordination===lane.coordination)
+      }
+    }
+    if(tapes && stage!=='live' && !lane.calculationOnly){
+      const tape=tapes[JSON.stringify([stage,t.configId,t.direction])]??=[]
+      tape.push([(t.openedAt-bars[0].timestamp)/60000,(t.closedAt-bars[0].timestamp)/60000,t.netReturnPct,t.notional])
+    }
+    checked++
+    if(t.progressionProof){
+      check(t.progressionProof,t.openedAt)
+      assert(t.progressionProof.laneId===lane.id)
+      inc(counts,stage)
+    }
+    if(t.openedAt<=first||t.openedAt<=split&&t.closedAt>split)return
+    const fold=Number(t.openedAt>split),prefix=fold+'|'+stage+'|'
+    const record=key=>add(rows,prefix+key,t.netReturnPct,t.netPnl,t.cost)
+    record('all')
+    if(t.progressionProof||stage==='live'){
+      record('later')
+      record('tp/'+c.tpStep)
+      record('coord/'+t.coordination)
+      record('source/'+(c.indicationSourceId??c.type))
+      record('window/'+label(c.branch.windows[stage]))
+      record('tp-window/'+c.tpStep+'/'+label(c.branch.windows[stage]))
+      record('range/'+c.range)
+      if(stage==='base')add(laneRows,[fold,stage,c.id,t.direction,t.coordination].join('|'),t.netReturnPct,t.netPnl,t.cost)
+    }
+    if(t.executed){
+      record('funded')
+      record('funded-tp/'+c.tpStep)
+      record('funded-source/'+(c.indicationSourceId??c.type))
+      record('funded-path/'+c.tpStep+'/'+stages.slice(0,4).map(s=>label(c.branch.windows[s])).join(':'))
+      if(stage==='exec'){
+        const id=[t.direction,t.openedAt,t.closedAt].join('/')
+        if(!opened.has(id)){record('distinct');opened.add(id)}
+        inc(symbolsByStep,c.tpStep)
+        if(fold){balance+=t.netPnl;peak=Math.max(balance,peak);drawdown=Math.max(drawdown,peak-balance)}
+      }
+    }
+  })
+  engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
+  const snap=engine.snapshot({positionLimit:0,sharedReadOnly:true})
+  const parents=new Map()
+  for(const l of snap.lanes){
+    const lane=engine.state.lanes[l.id],stage=l.stage
+    const key=[stage,l.coordination,label(lane.config.branch?.windows?.[stage])].join('|')
+    const entry=inventory[key]??={sets:0,closed:0,validated:0}
+    entry.sets++;entry.closed+=lane.closedCount
+    if(stage!=='base'){
+      const id=lane.parentProof.at(-1).laneId
+      const children=parents.get(id)??new Set()
+      assert(!children.has(key));children.add(key);parents.set(id,children)
+    }
+    if(!l.validated)continue
+    entry.validated++
+    assert(l.profit>0&&l.loss>=0&&l.profit+1e-10>=l.loss*l.minPF&&l.pfSampleCount>=minStageSamples)
+    const v=validated[stage]??={sets:0,g:0,l:0,min:Infinity,max:0,samples:0}
+    v.sets++;v.g+=l.profit;v.l+=l.loss;v.samples+=l.pfSampleCount;v.min=Math.min(v.min,l.minPF);v.max=Math.max(v.max,l.minPF)
+    if(stage==='base')baseSets.push({config:l.configId,coordination:l.coordination,side:l.direction,id:l.id,count:l.pfSampleCount,profit:l.profit,loss:l.loss,floor:l.minPF})
+  }
+  for(const [id,children] of parents)inc(funnel,engine.state.lanes[id].stage+'|'+children.size)
+  for(const s of snap.stages){
+    assert.equal(s.postStage?.closed??0,counts[s.stage]??0)
+    assert.equal(s.validatedWindow.sets,validated[s.stage]?.sets??0)
+    near(s.validatedWindow.profit,validated[s.stage]?.g??0);near(s.validatedWindow.loss,validated[s.stage]?.l??0)
+  }
+  for(const f of [0,1])for(const field of ['post','g','l','cg','cl'])near(rows[f+'|exec|funded']?.[field]??0,rows[f+'|live|funded']?.[field]??0)
+  const sources=Object.fromEntries(engine.configs.map(c=>[c.id,c.indicationSourceId??c.type]))
+  const data={symbol,control,offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
+    catalogCount:snap.catalogCount,costPct:engine.configs[0].roundTripCostPct,elapsed:performance.now()-start,peakKb:process.resourceUsage().maxRSS}
+  if(tapes)Object.assign(data,{tapes,coord:'normal',warmup:warmup*1440,split:(warmup+days)*1440,
+    candleCount:width,firstClose:bars[0].timestamp,geometries:engine.configs.map(c=>c.id),lookbacks:settings.catalog.strategySignalPeriods,
+    endWindow:settings.execEndWindow,autoPf:settings.catalog.autoPfEnabled})
+  writeFileSync(join(output,file),JSON.stringify(data))
+  console.log(symbol,checked,Math.round(data.elapsed),snap.catalogCount)
+}

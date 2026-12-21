@@ -29,7 +29,7 @@ test("all exact protection distances and both trailing types have their own cata
 test("Base, Main, Real and restored Live retain the owning exact geometry and Last-N proof", () => {
   const symbol = "BTC-USDT"
   const settings = {
-    symbols: [symbol], stageGateMode: "processed-sets" as const, stageWindowScope: "both" as const,
+    symbols: [symbol], stageGateMode: "processed-sets" as const, stageWindowScope: "both" as const, stageMinSamples:1,
     stageLastN: { base: 5, main: 5, real: 5 }, stageMinPF: { base: 1.01, main: 1.01, real: 1.01 },
     catalog: { strategyEnabledRanges: ["Short"], strategyTpSteps: [12], strategyIndicationTypes: ["Trend"],
       strategyExitModes: ["fixed", "trailing", "trailing-fixed"], strategyPriceDistancesEnabled: true,

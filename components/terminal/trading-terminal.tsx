@@ -164,10 +164,10 @@ export function TradingTerminal() {
   const rules = [
     ["Selected connection configured", ready ? "Ready" : "Missing credentials", ready],
     ["Execution environment", `${selectedConnection.name} / ${selectedConnection.environment}`, true],
-    ["Base PF threshold", settings.baseProfitFactor || "1.1 default", null],
+    ["Base PF floor", (settings.baseProfitFactor || "1") + " · TP and Auto PF apply", null],
     ...(running && snapshot?.readiness.currentMinuteSymbols!==undefined && snapshot.engine?.symbolCount!==undefined
       ? [["Current minute coverage", `${snapshot.readiness.currentMinuteSymbols} / ${snapshot.engine.symbolCount}`, null] as const] : []),
-    ...(directMirror ? [["Exec PF threshold", settings.execMinPF || "1.1", null] as const]
+    ...(directMirror ? [["Exec PF floor", (settings.execMinPF || "1") + " · TP and Auto PF apply", null] as const]
       : [["Main validation samples", settings.mainEvalPosCount || "8 default", null] as const,
         ["Real validation samples", settings.realEvalPosCount || "8 default", null] as const]),
     ["Live entries", liveEnabled ? "Enabled" : "Paused", liveEnabled],

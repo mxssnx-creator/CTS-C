@@ -18,7 +18,7 @@ const makeBar = (index: number): Candle => {
 }
 const bars = Array.from({ length: 202 }, (_, i) => makeBar(i))
 const settings: Partial<EngineSettings> = {
-  symbols: [symbol], stageGateMode: "exec-branches", execEndWindow: 0, baseNotional: 100, volumeFactor: 1,
+  symbols: [symbol], stageGateMode: "exec-branches", stageMinSamples:1, execEndWindow: 0, baseNotional: 100, volumeFactor: 1,
   coordinations: {
     axis: { ...DEFAULT_ENGINE_SETTINGS.coordinations.axis, enabled: false },
     block: { ...DEFAULT_ENGINE_SETTINGS.coordinations.block, enabled: false },
@@ -842,7 +842,8 @@ test("direct siblings accept immediately and measured siblings reuse each parent
     assert.ok(Object.values(engine.exportState().lanes).every(l=>!l.baseObservation))
     engine.processCandles(symbol,bars.slice(100))
     const book=engine.exportState().lanes
-    assert.deepEqual(Object.keys(book).sort(),ids)
+    assert.ok(ids.every(id=>book[id]),"every initially materialized Set remains present")
+    assert.equal(new Set(Object.keys(book)).size,Object.keys(book).length,"each new stage Set has one stable lane identity")
     const byId=new Map(closed.map(t=>[t.id,t]))
     const counts=new Map<string,number[]>()
     for(const t of closed){
@@ -904,7 +905,7 @@ test("direct receivers collect the first eligible entry but cannot relay an unqu
     assert.equal(parent.stage,"base")
     assert.equal(parent.open!.openedAt,main.open.openedAt)
     assert.equal(main.open.admission![0].qualified,true)
-    assert.equal(main.open.admission![0].count,1)
+    assert.equal(main.open.admission![0].count,1,"this mechanics fixture explicitly sets the evidence minimum to one")
     assert.ok(!lanes.some(l=>l.stage==="real"))
     break
   }
@@ -918,4 +919,23 @@ test("direct receivers collect the first eligible entry but cannot relay an unqu
   assert.ok(!restored.exportState().lanes[main.id].open,"the former entry still settles")
   engine.processCandles(symbol,bars.slice(firstMain+1))
   assert.ok(engine.snapshot().stages.find(s=>s.stage==="live")!.closed>0)
+})
+
+test("TP-specific Base windows are isolated through plan counts, children and restoration",()=>{
+  const direct={long:0,short:0,last:0}
+  const tagged={long:30,short:12,last:4,pause:2,tpStep:6}
+  const child={selected:[direct]}
+  const windows=checkExecWindows({base:{selected:[direct,tagged]},main:child,real:child,exec:child})
+  const plan=new ParentBranches({strategyExecWindows:windows},true)
+  const base=generateStrategyCatalog("trial",settings.catalog!)[0]
+  const matched={...base,id:"six",tpStep:6,stepUnitPct:.1}
+  const other={...base,id:"eight",tpStep:8,stepUnitPct:.1}
+  assert.deepEqual(plan.baseSampleCounts(matched),[0,46])
+  assert.deepEqual(plan.baseSampleCounts(other),[0])
+  assert.deepEqual([execPathCount(windows,6),execPathCount(windows,8)],[2,1])
+  const roots=plan.variants(matched,undefined,"base")
+  assert.equal(roots.length,2)
+  assert.equal(plan.variants(other,undefined,"base").length,1)
+  assert.equal(plan.restore(roots[1],matched,()=>true)?.id,roots[1].id)
+  assert.equal(plan.restore(roots[1],{...matched,tpStep:8},()=>true),undefined)
 })

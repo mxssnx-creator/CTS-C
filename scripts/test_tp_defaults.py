@@ -62,6 +62,17 @@ class ExactLaneScreenTests(unittest.TestCase):
         self.assertEqual(selected[(long_20, 'long', 'first')][13:16], [2, 0.25, 0.125])
         self.assertEqual(selected[(short_10, 'short', 'first')][13:16], [4, 2.5, 1 / 3])
 
+    def test_new_validation_is_retained_and_cannot_approve_a_sibling_coordination(self):
+        config = 'v5_Trend_Micro_tp5_sl3_fx_hash.branch2.base10-0-1'
+        run = {
+            'symbol': 'BTC-USDT',
+            'baseSets': [dict(item(config, 'long', 'a'), coordination='dca')],
+            'laneRows': {f'0|base|{config}|long|normal': totals(4, 4, 8, 2, 8, 2)},
+        }
+        rows = {r[17]: r for r in self.screen_run(run)}
+        self.assertEqual(rows['dca'][13:17], [0, None, None, 'review'])
+        self.assertEqual(rows['normal'][13:17], [4, 4, 4, 'collect'])
+
     def test_keeps_market_results_separate(self):
         config = 'v5_Trend_Micro_tp5_sl3_fx_hash.branch2.base10-0-1'
         first = {

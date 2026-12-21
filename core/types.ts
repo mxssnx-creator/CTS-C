@@ -50,6 +50,9 @@ export interface EngineSettings {
   execEndShort?:number
   execEndCounts?:number[]
   execEndMinPF?:number
+  /** Minimum own closed outcomes required for each stage and Exec End PF check. */
+  stageMinSamples?:number
+  stageEdgeEnabled?:boolean
   /** Minimum PF per strategy range. A listed value can only raise the TP-step and progressive stage floors; Auto PF floors also apply. */
   rangeMinPF?: Partial<Record<StrategyRange, number>>
   stageWindowScope?: StageWindowScope
@@ -98,9 +101,10 @@ export interface StepVerdict {
   step: number; samples: number; required: number; profitFactor: number | null; state: "warming" | "unknown" | "held" | "qualified"
 }
 export interface EntryFill { price: number; quantity: number; timestamp: number; kind: "entry" | "block" | "dca" }
-export interface EndGateCheck {count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;blockPolicyKey?:string;windowScope?:StageWindowScope;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
+export interface EndGateCheck {count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;blockPolicyKey?:string;windowScope?:StageWindowScope;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
 export interface EndGateProof extends EndGateCheck {checkedAt:number;checks?:EndGateCheck[]}
-export interface GateProof {directAdmission?:true;stage:Stage;laneId:string;count:number;required:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof;continuation?:EndGateProof}
+export type EdgeEvidence = Readonly<{count:number; profit:number; loss:number}>
+export interface GateProof {edge?:EdgeEvidence;directAdmission?:true;stage:Stage;laneId:string;count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof;continuation?:EndGateProof}
 interface SettledCohort {
   closed:number;profit:number;loss:number;netPnl:number
   /** Optional because earlier checkpoints only kept net cash, not gross cash gains and losses. */
@@ -171,6 +175,7 @@ export interface LaneState {
   admittedClosed?:number;admittedProfit?:number;admittedLoss?:number;admittedNetPnl?:number
   executed?: SettledCohort
   postStage?: SettledCohort
+  edge?:EdgeEvidence
   parentProof?:GateProof[]
 }
 export interface SignalState {

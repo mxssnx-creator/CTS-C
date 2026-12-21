@@ -28,7 +28,7 @@ try{
  for(let i=0;i<200;i++){if(child.exitCode!==null)throw Error(logs);try{if((await fetch(origin+'/api/health')).ok)break}catch{}if(i===199)throw Error('Browser server startup timeout');await new Promise(r=>setTimeout(r,100))}
  const executablePath=process.env.CTS_CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined)
  browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox']})
- const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[]
+ const page=await browser.newPage({locale:'en-US',viewport:{width:1440,height:1000}}),errors=[]
  page.on('pageerror',error=>errors.push(error.message))
  page.on('console',message=>{if(/Encountered two children with the same key|unique ["']key["'] prop/.test(message.text()))errors.push(message.text())})
  await page.goto(origin)
@@ -85,9 +85,16 @@ try{
  assert.equal(await page.getByLabel('Max SL ÷ TP ratio',{exact:true}).inputValue(),'2.5')
  await page.getByLabel('Max SL ÷ TP ratio',{exact:true}).fill('1.8')
  await page.getByLabel('Micro minimum PF',{exact:true}).fill('1.05')
+ await page.getByText('Individual TP minimum PF settings',{exact:true}).click()
+ await page.getByLabel('Target step',{exact:true}).fill('8')
+ await page.getByRole('button',{name:'Customize minimum',exact:true}).click()
+ await page.getByRole('combobox',{name:/TP 8 multiplier/}).selectOption('1.5')
+ assert.ok(await page.getByText('Distance floor 1.120',{exact:true}).isVisible())
  await page.getByRole('button',{name:'Save configuration',exact:true}).click();await page.getByText('Strategy configuration saved to x01.',{exact:true}).waitFor()
  const x01=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x01')).json()).settings
  assert.equal(x01.execMinPF,'1.2')
+ assert.deepEqual(JSON.parse(x01.tpStepPfMultipliers),{'8':1.5})
+ assert.deepEqual(JSON.parse((await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings.tpStepPfMultipliers),{})
  assert.deepEqual([x01.strategyGeometry,x01.stepUnitPct,x01.strategyMaxSlTpRatio],['steps','0.1','1.8'])
  assert.equal(JSON.parse(x01.rangeMinPF).Micro,1.05)
  assert.equal(x01.strategyExecSingleEntry,'false')
@@ -138,6 +145,9 @@ try{
  const trendDca=page.getByRole('checkbox',{name:'Trend + DCA execution profile',exact:true})
  assert.ok(await trendDca.isChecked())
  assert.ok(await page.getByRole('checkbox',{name:'Parabolic SAR + DCA execution profile',exact:true}).isChecked())
+ const edgeGate=page.getByRole('checkbox',{name:/^Edge · also require 12 lifetime closes/})
+ assert.equal(await edgeGate.isChecked(),false)
+ await edgeGate.check()
  await page.getByLabel('Exec → Live minimum PF',{exact:true}).fill('1.15')
  await page.getByText('Independent Last-N Sets',{exact:true}).click()
  // The buttons of a group toggle and the last selected one cannot be removed. A test that needs an exact selection therefore adds what it
@@ -160,12 +170,16 @@ try{
  await pause.selectOption('5')
  await page.getByRole('button',{name:'Save configuration',exact:true}).click()
  await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
+ const edgeSaved=(await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings
+ assert.equal(edgeSaved.stageEdgeEnabled,'true')
  const edited=structuredClone(baseline)
  edited.main.selected[2].pause=5
  assert.deepEqual(await readWindows(),edited,'only the edited independent Pause row should change')
  await page.reload()
  await page.getByRole('button',{name:'Strategy lab',exact:true}).click()
  await page.getByText('Independent Last-N Sets',{exact:true}).click()
+ assert.equal(await edgeGate.isChecked(),true)
+ await edgeGate.uncheck()
  await page.getByRole('button',{name:'Replace Main exact windows with Stable-05 grid',exact:true}).waitFor()
  await mainSection.getByText('5 exact windows · edit Pause',{exact:true}).click()
  assert.equal(await page.getByLabel('Main Pause 3',{exact:true}).inputValue(),'5','the exact Pause survives a browser reload')

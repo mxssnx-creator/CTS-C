@@ -25,7 +25,7 @@ test("global and independent range switches survive settings validation, hydrati
   for(const value of [{Micro:{normal:'false'}},{Unknown:{normal:false}},[]])assert.throws(()=>validateConfiguration({strategyProcessingByRange:value},{partial:true}))
 })
 test("Normal off still calculates parents and progresses all enabled additional strategies through Live",()=>{
-  const cfg=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],stageLastN:{base:2,main:2,real:2},stageMinPF:{base:0,main:0,real:0},catalog:{...catalog,strategyNormalEnabled:false,strategyTrailingEnabled:false}})
+  const cfg=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],stageMinSamples:1,stageLastN:{base:2,main:2,real:2},stageMinPF:{base:0,main:0,real:0},catalog:{...catalog,strategyNormalEnabled:false,strategyTrailingEnabled:false}})
   const e=new TradingEngine(cfg);e.processCandles('BTC-USDT',bars,{allowExecution:true})
   const state=e.exportState(),lanes=Object.values(state.lanes)
   assert.ok(lanes.some(l=>l.coordination==='normal'&&l.stage==='real'&&l.closedCount>0),'Normal reference is still calculated')
@@ -39,7 +39,7 @@ test("Normal off still calculates parents and progresses all enabled additional 
   assert.deepEqual(restored.settings.catalog,cfg.catalog)
 })
 test("a range disable leaves another range's exact calculated closes unchanged",()=>{
-  const cfg=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],stageLastN:{base:2,main:2,real:2},stageMinPF:{base:0,main:0,real:0},catalog})
+  const cfg=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],stageMinSamples:1,stageLastN:{base:2,main:2,real:2},stageMinPF:{base:0,main:0,real:0},catalog})
   const a=new TradingEngine(cfg),b=new TradingEngine({...cfg,catalog:{...catalog,strategyProcessingByRange:{Micro:{normal:false,trailing:false}}}})
   a.processCandles('BTC-USDT',bars);b.processCandles('BTC-USDT',bars)
   const own=(e:TradingEngine)=>Object.values(e.exportState().lanes).filter(l=>l.config.range==='Short')
@@ -47,7 +47,7 @@ test("a range disable leaves another range's exact calculated closes unchanged",
 })
 
 test('hidden Normal references resume after restart and cannot create execution intents or counted Live trades',()=>{
- const cfg=validateEngineSettings({symbols:['BTC-USDT'],stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0},catalog:{...catalog,strategyNormalEnabled:false},coordinations:{axis:{enabled:true,previous:1,last:1,outcome:'any'},block:{enabled:true,steps:2,ratio:.2,mode:'shared'},dca:{enabled:true,steps:2,distancePct:.1,multiplier:.2}}})
+ const cfg=validateEngineSettings({symbols:['BTC-USDT'],stageMinSamples:1,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0},catalog:{...catalog,strategyNormalEnabled:false},coordinations:{axis:{enabled:true,previous:1,last:1,outcome:'any'},block:{enabled:true,steps:2,ratio:.2,mode:'shared'},dca:{enabled:true,steps:2,distancePct:.1,multiplier:.2}}})
  const a=new TradingEngine(cfg);let at=0
  for(;at<bars.length;at++){a.processCandles('BTC-USDT',[bars[at]],{allowExecution:true});if(Object.values(a.exportState().lanes).some(l=>l.calculationOnly&&l.open))break}
  assert.ok(at<bars.length)

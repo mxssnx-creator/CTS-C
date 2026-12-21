@@ -4,7 +4,7 @@ import {TradingEngine} from '../core/engine'
 import type {Candle,EngineState} from '../core/types'
 
 const bars:Candle[]=Array.from({length:700},(_,i)=>{const close=100+10*Math.sin(i/5)+2*Math.sin(i/13);return {timestamp:1790000040000+i*60000,open:close,high:close,low:close,close,volume:100}})
-const settings={symbols:['BTC-USDT'],liveEntryMode:'real-mirror' as const,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed','trailing','trailing-only'],strategyIndicationTypes:['Trend']},coordinations:{axis:{enabled:true,previous:1,last:1,outcome:'any' as const},block:{enabled:true,steps:2,ratio:.2,mode:'shared' as const},dca:{enabled:true,steps:2,distancePct:.1,multiplier:.2}}}
+const settings={symbols:['BTC-USDT'],liveEntryMode:'real-mirror' as const,stageMinSamples:1,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed','trailing','trailing-only'],strategyIndicationTypes:['Trend']},coordinations:{axis:{enabled:true,previous:1,last:1,outcome:'any' as const},block:{enabled:true,steps:2,ratio:.2,mode:'shared' as const},dca:{enabled:true,steps:2,distancePct:.1,multiplier:.2}}}
 const normalized=(s:EngineState)=>{const {startedAt,...rest}=s;return JSON.parse(JSON.stringify(rest))}
 
 test('continuous mirroring links every Live entry to the same fresh Real fills and retains every paired loss',()=>{

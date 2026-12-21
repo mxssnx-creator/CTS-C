@@ -204,13 +204,15 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         }
         const minimalPolarity = last === 0 ? "positive" : requestedMinimal
         const tpStep = item.tpStep
-        if (tpStep !== undefined && (stage === "base" || typeof tpStep !== "number" || !Number.isSafeInteger(tpStep) || tpStep < 1))
-          throw new Error("TP step selection requires a positive integer on a child stage")
+        if (tpStep !== undefined && (typeof tpStep !== "number" || !Number.isSafeInteger(tpStep) || tpStep < 1))
+          throw new Error("TP step selection requires a positive integer")
         const key = `${tpStep ?? "*"}/${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
         if (seen.has(key)) continue
         seen.add(key)
         selected.push({ ...(tpStep !== undefined ? {tpStep} : {}), long, short, last, shortPolarity, minimalPolarity, ...(pause ? { pause } : {}) })
       }
+      if(stage==="base" && !selected.some(item=>item.tpStep===undefined))
+        throw new Error("Keep a shared Base window for every TP step")
       // A shared row already covers the same policy for every tagged step.
       selected = selected.filter(w => w.tpStep === undefined || !seen.has(
         `*/${w.long}/${w.short}/${w.last}/${w.shortPolarity}/${w.minimalPolarity}/${w.pause ?? 0}`))

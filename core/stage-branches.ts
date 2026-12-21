@@ -26,13 +26,14 @@ type BaseWindow = { policy: BlockPolicy; required: number; suffix: string }
 function policySuffix(policy: BlockPolicy): string {
   return `${policy.long}-${policy.short}-${policy.minimal}${policy.shortPolarity==="negative"?"-sn":""}${policy.minimalPolarity==="negative"?"-ln":""}${policy.shortMinWins?`-w${policy.shortMinWins}`:""}${policy.pause?`-p${policy.pause}`:""}`
 }
-function basePlan(windows: ExecWindows | undefined) {
+function basePlan(windows: ExecWindows | undefined, step?: number) {
   const variants: BaseWindow[] = []
   const base = windows?.base
   if (base) {
     const listed = base.selected
     if (listed?.length) {
       for (const item of listed) {
+        if(item.tpStep!==undefined && item.tpStep!==step)continue
         const policy = Object.freeze(execBlockPolicy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, undefined, item.pause))
         variants.push({policy, required: blockRequired(policy), suffix: policySuffix(policy)})
       }
@@ -59,6 +60,7 @@ export class ParentBranches {
   private readonly grid: LastNGrid
   private readonly windows?: ExecWindows
   readonly evaluationStages: readonly EvaluationStage[]
+  private readonly baseByStep = new Map<number,ReturnType<typeof basePlan>>()
   private readonly commonBase: ReturnType<typeof basePlan>
   readonly coordinations: StageCoordinations
   private readonly profileWindows: boolean
@@ -73,19 +75,26 @@ export class ParentBranches {
     this.profileWindows = Boolean(exec && (catalog.strategyExecWindows === undefined ||
       JSON.stringify(this.windows) === JSON.stringify(checkExecWindows(DEFAULT_EXEC_WINDOWS))))
     this.commonBase = basePlan(this.windows)
+    for(const row of this.windows?.base.selected??[]){
+      if(row.tpStep!==undefined && !this.baseByStep.has(row.tpStep))
+        this.baseByStep.set(row.tpStep,basePlan(this.windows,row.tpStep))
+    }
     this.evaluationStages = exec ? EXEC_EVALUATION_STAGES : LAST_N_STAGES
     this.coordinations = checkStageCoordinations(catalog.strategyStageCoordinations)
   }
 
+  private baseFor(config:StrategyConfig){
+    return config.stepUnitPct===.1 && config.tpStep ? this.baseByStep.get(config.tpStep)??this.commonBase : this.commonBase
+  }
   baseSampleCounts(config: StrategyConfig): readonly number[] {
     // Every profile uses the same configured Base qualification grid. A profile
     // may keep its researched Main/Real/Exec child plan, but that must not
     // silently narrow the Base evidence or skip the user's signed windows.
-    return this.commonBase.required
+    return this.baseFor(config).required
   }
 
   baseWindows(config: StrategyConfig): readonly BaseWindow[] {
-    return this.commonBase.variants
+    return this.baseFor(config).variants
   }
 
   private windowPlan(config: StrategyConfig) {

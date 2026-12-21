@@ -60,3 +60,18 @@ test("older engine catalogs that stored stage growth as a percentage keep their 
     catalog: { stepUnitPct: .1, tpStepMinPfMultiplier: 2, stageMinPfGrowthPct: 20 } }
   assert.equal(progressiveStagePfFloors(config, legacySettings).main, 1.072)
 })
+
+test("TP slopes round-trip, isolate sibling steps and preserve stronger range floors",()=>{
+  const base={...DEFAULT_ENGINE_SETTINGS,symbols:["BTC-USDT"]}
+  const overrides={"3":3.5,"8":1.5}
+  const control={symbolCount:1,historyCandles:3000}
+  const changed=applyFlatSettings(base,{tpStepPfMultipliers:overrides},control).settings
+  assert.deepEqual(flatEngineSettings(changed,control).tpStepPfMultipliers,overrides)
+  assert.deepEqual(hydrate({tpStepPfMultipliers:JSON.stringify(overrides)}).tpStepPfMultipliers,overrides)
+  assert.equal(progressiveStagePfFloors(config,changed).base,1.105)
+  assert.equal(progressiveStagePfFloors({...config,tpStep:4},changed).base,1.08)
+  assert.equal(progressiveStagePfFloors({...config,tpStep:8},changed).base,1.12)
+  assert.equal(progressiveStagePfFloors(config,{...changed,rangeMinPF:{Micro:1.25}}).base,1.25)
+  for(const bad of [{0:1},{3:2.25},{41:2},{3:"2"},[]])
+    assert.throws(()=>applyFlatSettings(base,{tpStepPfMultipliers:bad},control))
+})

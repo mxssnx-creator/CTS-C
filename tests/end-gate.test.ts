@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
 import { DEFAULT_EXEC_END_WINDOW, checkExecWindows } from "../core/last-n-grid"
-import { DEFAULT_EXEC_END_COUNTS, endCounts } from "../core/tp-end"
+import { DEFAULT_EXEC_END_COUNTS, endCounts, endSamples } from "../core/tp-end"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
 import { progressiveStagePfFloors } from "../core/stage-pf"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
@@ -84,7 +84,7 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.ok(proof, "the Exec proof records the additional End evaluation")
     assert.equal(proof.count,20)
     assert.equal(proof.required,20)
-    assert.equal(proof.windowScope,"context","the final gate uses this exact Exec lane’s closed entries")
+    assert.equal(proof.windowScope,"context","the final gate uses this exact Exec lane's closed entries")
     assert.ok(proof.minPF>1, "the TP-step progressive Exec floor is strictly profitable")
     assert.equal(proof.blockPolicyKey,blockPolicyKey({long:20,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
@@ -128,7 +128,7 @@ test("each End sample count is evaluated independently and a failing window bloc
 })
 
 test("a failed realized continuation window pauses mirrored Exec and Live scale-ins", () => {
-  const settings:Partial<EngineSettings>={...base,stageWindowScope:"context",execEndWindow:3,
+  const settings:Partial<EngineSettings>={...base,stageMinSamples:3,stageWindowScope:"context",execEndWindow:3,
     coordinations:{axis:{...DEFAULT_ENGINE_SETTINGS.coordinations.axis,enabled:false},
       block:{...DEFAULT_ENGINE_SETTINGS.coordinations.block,enabled:false},
       dca:{...DEFAULT_ENGINE_SETTINGS.coordinations.dca,enabled:true}}}
@@ -382,4 +382,23 @@ test("signed End proof survives restart with TP overrides and retains separate L
  const more=bars.map(b=>({...b,timestamp:b.timestamp+bars.length*60000}))
  for(const e of [engine,restored])e.processCandles(symbol,more,{eventLimit:0})
  assert.deepEqual(restored.retainedLiveCloses(),engine.retainedLiveCloses())
+})
+
+test("TP-specific signed Exec End Short overrides isolate zero, negative and inherited values",()=>{
+ const tpEndWindows={3:{exec:5,live:10,short:2},4:{exec:10,live:5,short:0},8:{exec:20,live:5,short:-4}}
+ const settings=validateEngineSettings({...base,stageWindowScope:"context",execEndShort:3,tpEndWindows})
+ assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
+ for(const [tpStep,exec,live] of [[3,7,10],[4,10,5],[8,24,5],[12,23,20]]){
+   assert.equal(endSamples(settings,{tpStep},"exec"),exec)
+   assert.equal(endSamples(settings,{tpStep},"live"),live)
+   assert.equal(endSamples({...settings,execEndWindow:0},{tpStep},"exec"),0)
+ }
+ for(const short of [-9,9,1.5,NaN,"3",null])assert.throws(()=>validateConfiguration({...DEFAULTS,tpEndWindows:{3:{exec:5,live:5,short}}}))
+ assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:250,live:1,short:-1}}}),/retained history/)
+ const {engine}=liveOpened(settings)
+ const trades=engine.retainedLiveCloses().filter(t=>t.executed)
+ assert(trades.length)
+ assert(trades.every(t=>t.executionProof?.endGate?.required===7))
+ const restored=TradingEngine.fromSerialized(engine.serializeState())
+ assert.deepEqual(restored.snapshot(),engine.snapshot())
 })

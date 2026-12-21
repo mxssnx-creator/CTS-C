@@ -9,12 +9,12 @@ import {THIN_COORDINATIONS,thinWindows,SQUEEZE_RESEARCH} from '../core/thin-sett
 const [file,coord,plan,periods='10']=process.argv.slice(2)
 const lookbacks=periods.split(',').map(Number)
 const endWindow=Number(process.env.CTS_REPLAY_END??20)
-const minStageSamples=Number(process.env.CTS_REPLAY_MIN_STAGE_SAMPLES??0)
+const minStageSamples=Number(process.env.CTS_REPLAY_MIN_STAGE_SAMPLES??12)
 const tpEndWindows=JSON.parse(process.env.CTS_TP_END_WINDOWS??'{}')
 const warmup=Number(process.env.CTS_REPLAY_WARMUP??7200)
 const split=Number(process.env.CTS_REPLAY_SPLIT??28800)
 const autoPf=process.env.CTS_REPLAY_AUTO_PF===undefined?plan!=='squeeze':process.env.CTS_REPLAY_AUTO_PF==='1'
-if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(minStageSamples)||minStageSamples<0||minStageSamples>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
+if(!Number.isInteger(endWindow)||endWindow<0||endWindow>250||!Number.isInteger(minStageSamples)||minStageSamples<1||minStageSamples>250||!Number.isInteger(warmup)||warmup<0||!Number.isInteger(split)||split<=warmup)throw Error('Invalid replay options')
 const symbol=file.split('/').pop().split('.')[0],bars=JSON.parse(readFileSync(file))
 if(!['thin','default','squeeze','recovery','trail','unfiltered','all-tp'].includes(plan)||!['normal','dca','block','relate','axis'].includes(coord)||bars.length<=warmup||bars.some((b,i)=>b.timestamp!==bars[0].timestamp+i*60000))throw Error(file)
 const {dca:d,block:b,relate:r}=THIN_COORDINATIONS
@@ -34,21 +34,13 @@ const trail=plan==='trail'?{
  strategyExitModes:['fixed','bracket-trail-fixed','bracket-trail-dynamic'],
  strategyTrailStartSteps:[3,5],strategyTrailBaseSteps:[1],strategyTrailRatios:[.5],
 }: {}
-const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',execEndWindow:endWindow,tpEndWindows,
+const engine=new TradingEngine({...defaults,symbols:[symbol],coordinations,stageGateMode:'exec-branches',stageWindowScope:'context',stageMinSamples:minStageSamples,execEndCounts:endWindow?[endWindow]:[5,10,20],execEndWindow:endWindow,tpEndWindows,
  catalog:{...defaults.catalog,strategyGeometry:'steps',stepAddsCosts:true,stepUnitPct:.1,autoPfEnabled:autoPf,
  strategyExecWindows:plan==='thin'?thinWindows():DEFAULT_EXEC_WINDOWS,
  strategyStageCoordinations:Object.fromEntries(stages.slice(0,4).map(s=>[s,[coord]])),
  strategyIndicationTypes:['Trend','VWAP_Reclaim','CMF_Reversal','Keltner_Impulse'].map(type=>plan==='unfiltered'?type:'Active_'+type),
  strategyEnabledRanges:['Micro','Minimal','Short'],
  strategyRangeTpSteps:{Micro:[1,6],Minimal:[10],Short:[14]},strategyRangeSlSteps:{Micro:[2],Minimal:[6],Short:[8]},strategyExitModes:['fixed'],...(plan==='squeeze'?SQUEEZE_RESEARCH:{}),...(plan==='recovery'?{strategyIndicationTypes:['Break','Trend_Efficiency','Bollinger_Bounce'],strategyEnabledRanges:['Short'],strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[9]}}:{}),...trail,...(plan==='all-tp'?allTpBrackets():{}),autoPfEnabled:autoPf,strategySignalPeriods:lookbacks,...(windowBook?{strategyExecWindows:windowBook}:{})}})
-if(minStageSamples){
- const stageWindow=engine.stageWindow.bind(engine)
- engine.stageWindow=(lane,stage,before,...rest)=>{
-  const result=stageWindow(lane,stage,before,...rest)
-  if(!['base','main','real'].includes(stage)||(lane?.closedCount??0)>=minStageSamples)return result
-  return {...result,enoughSamples:false,qualified:false}
- }
-}
 // Optional per-entry audit keeps the historical events format unchanged.
 const fundingAudit=process.env.CTS_FUNDING_AUDIT==="1"?[]:undefined
 const rows={},laneRows={},events=[],decisions={},byStep={}
@@ -130,7 +122,7 @@ for(const [k,v] of Object.entries(laneRows))if(k.includes('|exec|')){
 // Snapshot each independent Base decision once, even when several children used it.
 const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination===coord).map(l=>{
  if(!l.qualified||l.count!==l.required||!(l.profitFactor>=l.minPF)||!(l.profit>0)||!(l.loss>=0))throw Error('Invalid Base decision')
- return {id:l.id,config:l.configId,side:l.direction,count:l.count,profit:l.profit,loss:l.loss,floor:l.minPF}
+ return {id:l.id,config:l.configId,side:l.direction,count:l.pfSampleCount??l.count,profit:l.profit,loss:l.loss,floor:l.minPF}
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")

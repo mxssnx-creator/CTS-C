@@ -1,7 +1,7 @@
 import { DEFAULT_EXEC_END_WINDOW } from "./last-n-grid"
 import type { EngineSettings, StrategyConfig } from "./types"
 
-export type TpEndWindows = Record<string, {exec:number;live:number}>
+export type TpEndWindows = Record<string, {exec:number;live:number;short?:number}>
 
 export const DEFAULT_EXEC_END_COUNTS = [5,10,20] as const
 export const EXEC_END_COUNT_OPTIONS = [5,10,20] as const
@@ -19,10 +19,11 @@ export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
   const result:TpEndWindows={}
   for(const [step,pair] of Object.entries(value)){
     if(!/^[1-9]\d*$/.test(step)||!Number.isSafeInteger(Number(step))||
-       !pair||typeof pair!=="object"||Array.isArray(pair)||Object.keys(pair).sort().join()!=="exec,live"||
+       !pair||typeof pair!=="object"||Array.isArray(pair)||!["exec,live","exec,live,short"].includes(Object.keys(pair).sort().join())||
+       ("short" in pair && !(typeof pair.short==="number"&&Number.isInteger(pair.short)&&Math.abs(pair.short)<=8))||
        ![pair.exec,pair.live].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=Math.min(maxSamples,250)))
       throw Error("Each TP step needs positive Exec and Live counts within retained history")
-    result[step]={exec:pair.exec,live:pair.live}
+    result[step]={exec:pair.exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short})}
   }
   return result
 }
@@ -37,7 +38,13 @@ export function endCounts(settings:Pick<EngineSettings,"execEndWindow"|"execEndC
     : [override]
 }
 
+/** An explicit zero disables Short on just this TP. Live always uses Long only. */
+export function endShort(settings:Pick<EngineSettings,"execEndShort"|"execEndWindow"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">):number {
+  if(settings.execEndWindow===0)return 0
+  return (config.tpStep ? settings.tpEndWindows?.[config.tpStep]?.short : undefined) ?? settings.execEndShort ?? 0
+}
+
 export function endSamples(settings:Pick<EngineSettings,"execEndShort"|"execEndWindow"|"execEndCounts"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
   const longest=Math.max(0,...endCounts(settings,config,stage))
-  return longest && stage==="exec" ? longest+Math.abs(settings.execEndShort??0) : longest
+  return longest && stage==="exec" ? longest+Math.abs(endShort(settings,config)) : longest
 }

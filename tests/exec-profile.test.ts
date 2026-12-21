@@ -157,7 +157,12 @@ test("default Trend + DCA reproduces the isolated profile across sides, fees and
   const actual=new TradingEngine({...configured,catalog:{...configured.catalog,strategyExecWindows:preset.strategyExecWindows,strategyTrendDcaEnabled:true}})
   const db=new StateStore(":memory:")
   const isolated=new TerminalRuntime("bingx-x02",db)
-  isolated.saveFlatSettings(preset)
+  // The archived preset stored a flat 1.10. Compare the same policy on both paths.
+  isolated.saveFlatSettings({...preset,autoPfFallback:DEFAULT_ENGINE_SETTINGS.catalog.autoPfFallback,
+    baseProfitFactor:configured.stageMinPF.base,mainProfitFactor:configured.stageMinPF.main,
+    realProfitFactor:configured.stageMinPF.real,execMinPF:configured.execMinPF??1})
+  const profile=generateEngineCatalog(actual.settings).find(c=>c.execProfile===trend.id)!
+  assert.equal(profile.autoPfPolicy?.fallback,1)
   isolated.engine.updateSettings({symbols,symbolFees:configured.symbolFees})
   const expected:ClosedTrade[]=[], received:ClosedTrade[]=[]
   isolated.engine.observeStageCloses(trade=>expected.push(trade))
@@ -177,7 +182,8 @@ test("default Trend + DCA reproduces the isolated profile across sides, fees and
   }
   const result=(t:ClosedTrade)=>[t.configId.replace(`.${trend.id}`,""),t.symbol,t.stage,t.coordination,t.direction,
     t.openedAt,t.closedAt,t.entryPrice,t.exitPrice,t.quantity,t.cost,t.netReturnPct,t.fills,t.executed,Boolean(t.progressionProof)]
-  assert.deepEqual(received.map(result),expected.map(result))
+  assert.equal(received.length,expected.length)
+  for(const [i,t] of received.entries())assert.deepEqual(result(t),result(expected[i]),"trade "+i)
   const accepted=received.filter(t=>t.stage==="live"&&t.executed)
   assert.ok(accepted.some(t=>t.direction==="long")&&accepted.some(t=>t.direction==="short"))
   assert.ok(accepted.some(t=>t.fills.some(fill=>fill.kind==="dca")))

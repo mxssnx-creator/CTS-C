@@ -348,15 +348,16 @@ export class TerminalRuntime {
     const now=Date.now()
     const plan=planExecutionIntents(pending,{activePositionIds:this.engine.activeLivePositionIds(),submittedIntentIds,retryAt:this.executionRetryAt,now,limit:DEFAULT_INTENT_BATCH_LIMIT,perPositionLimit:1})
     const events:EngineEvent[]=[]
+    const byId=new Map(pending.map(intent=>[intent.id,intent]))
     for(const rejection of plan.rejected){
       this.executionRetryAt.delete(rejection.id)
       this.engine.markExecution(rejection.id,{status:'rejected',error:rejection.error})
-      const intent=pending.find(row=>row.id===rejection.id)!
+      const intent=byId.get(rejection.id)!
       events.push({type:'execution',laneId:intent.laneId,stage:'live',timestamp:now,status:'rejected',reason:rejection.error})
     }
     if(events.length)this.persist(events)
     const next=plan.ready[0]
-    const maintenance=reconcile||Boolean(next&&submittedIntentIds.has(next.id))
+    const maintenance=reconcile||plan.ready.some(intent=>submittedIntentIds.has(intent.id))
     if(!maintenance&&!next)return
     if(maintenance)this.reconciledAt=now
     this.executionTask=this.executor.process(plan.ready,maintenance).then(updates=>this.serial(async()=>{
@@ -366,7 +367,7 @@ export class TerminalRuntime {
         if(!intent)continue
         if(update.status==='unknown'){
           // Periodic reconciliation must not postpone a waiting retry indefinitely.
-          if(update.id===next?.id)this.executionRetryAt.set(update.id,Date.now()+RECONCILIATION_INTERVAL_MS)
+          if(plan.ready.some(intent=>intent.id===update.id))this.executionRetryAt.set(update.id,Date.now()+RECONCILIATION_INTERVAL_MS)
           continue
         }
         this.executionRetryAt.delete(update.id)
