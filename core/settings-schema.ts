@@ -187,6 +187,21 @@ export const STEP_FIELDS = [
 ]
 export const ALL_NUMERIC_FIELDS = [...AUTO_PF_FIELDS, ...NUMERIC_FIELDS, EXEC_PF_FIELD, ...EXEC_END_FIELDS, ...PF_POLICY_FIELDS, ...COST_FIELDS, ...EXECUTION_FIELDS, ...COORDINATION_FIELDS, ...FACTOR_FIELDS, ...STEP_FIELDS]
 
+/**
+ * Numeric settings can be much larger than their step (for example a wallet
+ * balance is retained as the live base-notional hint). Checking the quotient
+ * against a fixed tolerance loses low bits at that scale and rejects values
+ * that are on the grid. Compare in value space with a small ULP-aware
+ * tolerance, bounded well below half a step so genuinely off-grid input still
+ * fails validation.
+ */
+function isOnNumericStep(value: number, field: { min: number; step: number }): boolean {
+  const nearest = field.min + Math.round((value - field.min) / field.step) * field.step
+  const floatingTolerance = Number.EPSILON * Math.max(1, Math.abs(value), Math.abs(nearest)) * 2
+  const tolerance = Math.min(field.step * 0.25, floatingTolerance)
+  return Math.abs(value - nearest) <= tolerance
+}
+
 const sourceKinds=new Map([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES].map(s=>[s.id,s.kind]))
 export function configurationCount(values: Record<string, unknown>) {
   const ranges = values.strategyEnabledRanges as string[]
@@ -324,9 +339,9 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = value
     } else if (field) {
       const number = formNumbers && typeof value === "string" && value.trim() !== "" ? Number(value) : value
-      const stepPosition = typeof number === "number" ? (number - field.min) / field.step : NaN
+      const onStep = typeof number === "number" && isOnNumericStep(number, field)
       if (typeof number !== "number" || !Number.isFinite(number) || number < field.min || number > field.max ||
-          Math.abs(stepPosition - Math.round(stepPosition)) > 1e-8) throw new Error(`Enter a valid ${field.label.toLowerCase()}.`)
+          !onStep) throw new Error(`Enter a valid ${field.label.toLowerCase()}.`)
       if (key === "strategyMaxSlTpRatio") checkMaxSlTpRatio(number)
       output[key] = number
     } else {
