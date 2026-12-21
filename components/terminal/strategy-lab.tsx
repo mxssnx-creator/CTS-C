@@ -80,16 +80,26 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const budget = Number(draft.baseNotional) * Number(draft.volumeFactor) / SYSTEM_VOLUME_DIVISOR
   const updateExecBlock = (stage: keyof ExecWindows, block: "long" | "short" | "last" | "shortOutcomes" | "lastOutcomes", value: (string | number)[]) => {
     const current=execWindows[stage]
-    const { selected: _measured, ...currentGrid } = current
-    const shortOutcomesByCount=block==="short"&&currentGrid.shortOutcomesByCount
-      ? Object.fromEntries(Object.entries(currentGrid.shortOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : currentGrid.shortOutcomesByCount
-    change("strategyExecWindows", { ...execWindows, [stage]: { ...currentGrid, [block]: value, ...(shortOutcomesByCount?{shortOutcomesByCount}:{}) } })
+    // Exact rows carry Pause, fixed child Long and TP-step identities. Never
+    // flatten them into a Cartesian grid as a side effect of another edit.
+    if (current.selected) return
+    const shortOutcomesByCount=block==="short"&&current.shortOutcomesByCount
+      ? Object.fromEntries(Object.entries(current.shortOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : current.shortOutcomesByCount
+    const lastOutcomesByCount=block==="last"&&current.lastOutcomesByCount
+      ? Object.fromEntries(Object.entries(current.lastOutcomesByCount).filter(([count])=>value.includes(Number(count)))) : current.lastOutcomesByCount
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...current, [block]: value, ...(shortOutcomesByCount?{shortOutcomesByCount}:{}), ...(lastOutcomesByCount?{lastOutcomesByCount}:{}) } })
   }
   const updateExecShortOutcomes = (stage: keyof ExecWindows, count: number, value: (string | number)[]) => {
     const current = execWindows[stage]
-    const { selected: _measured, ...currentGrid } = current
-    change("strategyExecWindows", { ...execWindows, [stage]: { ...currentGrid,
-      shortOutcomesByCount: { ...(currentGrid.shortOutcomesByCount ?? {}), [count]: value } } })
+    if (current.selected) return
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...current,
+      shortOutcomesByCount: { ...(current.shortOutcomesByCount ?? {}), [count]: value } } })
+  }
+  const updateExecLastOutcomes = (stage: keyof ExecWindows, count: number, value: (string | number)[]) => {
+    const current = execWindows[stage]
+    if (current.selected) return
+    change("strategyExecWindows", { ...execWindows, [stage]: { ...current,
+      lastOutcomesByCount: { ...(current.lastOutcomesByCount ?? {}), [count]: value } } })
   }
   const sourceChoices=useMemo(()=>{const q=sourceFilter.trim().toLowerCase(),selected=new Set(draft.strategyIndicationSources as string[]);return STRATEGY_SOURCES.filter(s=>selected.has(s.id)||!q||`${s.id} ${s.label}`.toLowerCase().includes(q))},[sourceFilter,draft.strategyIndicationSources])
   const updateSourceFamily = (family: readonly {id:string}[], sources: string[]) => {
@@ -358,9 +368,11 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 const windows = execWindows[stage]
                 return <section key={stage} className="grid gap-4 border-t border-[var(--terminal-border)] pt-4 sm:grid-cols-2">
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
-                  {windows.selected && <details className="text-xs sm:col-span-2">
+                  {windows.selected ? <div className="text-xs sm:col-span-2">
+                    <p className="terminal-muted mb-2">Exact windows are active. Each row is an independent Set; the row's Long, Short, Last, sign and TP step are authoritative.</p>
+                    <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Direct 0/0/0 starts immediately and checks PF on 1–20 prior closes. Pause skips eligible opens once per matching streak. Editing the grid below replaces this exact list and removes Pause and TP-step settings.</p>
+                    <p className="my-2">Direct 0/0/0 starts immediately and checks PF on 1–20 prior closes. Pause skips eligible opens once per matching streak.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
@@ -372,12 +384,17 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                         {[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n?"Pause "+n:"Off"}</option>)}
                       </select>
                     </label>)}
-                  </details>}
+                    </details>
+                    <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause and TP-step selections. It does not change other stages.</p>
+                    <button type="button" className="underline mt-2" onClick={()=>change("strategyExecWindows",{...execWindows,[stage]:structuredClone(SPEC_EXEC_WINDOWS[stage])})}>Replace {label} exact windows with Stable-05 grid</button>
+                  </div> : <>
                   <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>
                   {windows.short.filter(short=>short>0).map(short=><MultiChoice key={`${stage}-short-${short}-outcome`} title={`${label} Short ${short} outcomes`} description="Each size and outcome is an independent Set. Negative Short requires a negative block; the complete Long + Short + Last window must still pass its PF floor." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomesByCount?.[short]??windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecShortOutcomes(stage,short,value)}/>)}
-                  <MultiChoice title={label+" Last outcomes"} description="Each outcome has its own Set. Short and Last can both be negative when Long supplies enough profit for the full window to pass." values={EXEC_OUTCOMES} selected={[...(windows.lastOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecBlock(stage,"lastOutcomes",value)}/>
+                  <MultiChoice title={label+" Last outcomes"} description="Default outcomes for Last counts without an override. Short and Last can both be negative when Long supplies enough profit for the full window to pass." values={EXEC_OUTCOMES} selected={[...(windows.lastOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecBlock(stage,"lastOutcomes",value)}/>
+                  {windows.last.filter(last=>last>0).map(last=><MultiChoice key={`${stage}-last-${last}-outcome`} title={`${label} Last ${last} outcomes`} description="Each selected outcome has its own Set for this Last count." values={EXEC_OUTCOMES} selected={[...(windows.lastOutcomesByCount?.[last]??windows.lastOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecLastOutcomes(stage,last,value)}/>)}
+                  </>}
                 </section>
               }) : LAST_N_STAGES.map(stage => {
                 const grid = (draft.strategyLastNGrid ?? {}) as LastNGrid

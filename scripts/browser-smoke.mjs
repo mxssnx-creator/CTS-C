@@ -10,6 +10,7 @@ import {randomBytes} from 'node:crypto'
 import {chromium} from 'playwright-core'
 import {TradingEngine} from '../core/engine.ts'
 import {StateStore} from '../core/store.ts'
+import {checkExecWindows, DEFAULT_EXEC_WINDOWS} from '../core/last-n-grid.ts'
 import {DEFAULT_LOW_RANGE_SOURCES} from '../shared/cts-indications/low-range-catalog.ts'
 
 const directory=await mkdtemp(join(tmpdir(),'ctsc-browser-')),password=randomBytes(24).toString('hex')
@@ -136,14 +137,51 @@ try{
  // needs first and removes the rest afterwards, so it holds whatever window grid a connection starts with.
  const pressed=group=>group.getByRole('button').evaluateAll(buttons=>buttons.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.textContent.trim()))
  const choose=async(group,names,on=true)=>{for(const name of names){const button=group.getByRole('button',{name,exact:true});if(((await button.getAttribute('aria-pressed'))==='true')!==on)await button.click()}}
+ // The current default is an exact stage-specific shortlist, NOT Stable-05.
+ // Check the persisted policy, the visible signed TP row and an actual Pause edit,
+ // rather than comparing projected grid buttons to a different preset.
+ const baseline=checkExecWindows(DEFAULT_EXEC_WINDOWS)
+ const readWindows=async()=>JSON.parse((await (await page.request.get(origin+'/api/terminal?connection=bingx-x02')).json()).settings.strategyExecWindows)
+ assert.deepEqual(await readWindows(),baseline)
+ assert.equal(await page.getByRole('group',{name:/^Main Short(?:\s+Select all)?$/}).count(),0,'exact rows must not expose destructive grid toggles')
+ assert.deepEqual(baseline.main.short,[0,4,8,12])
+ const mainSection=page.locator('section').filter({has:page.getByRole('button',{name:'Replace Main exact windows with Stable-05 grid',exact:true})}).last()
+ await mainSection.getByText('5 exact windows · edit Pause',{exact:true}).click()
+ assert.ok(await mainSection.getByText('TP 1 (0.1% steps) · Long 20 · Short 4 negative · Last 2 positive',{exact:false}).isVisible())
+ const pause=page.getByLabel('Main Pause 3',{exact:true})
+ assert.equal(await pause.inputValue(),'3')
+ await pause.selectOption('5')
+ await page.getByRole('button',{name:'Save configuration',exact:true}).click()
+ await page.getByText('Strategy configuration saved to x02.',{exact:true}).waitFor()
+ const edited=structuredClone(baseline)
+ edited.main.selected[2].pause=5
+ assert.deepEqual(await readWindows(),edited,'only the edited independent Pause row should change')
+ await page.reload()
+ await page.getByRole('button',{name:'Strategy lab',exact:true}).click()
+ await page.getByText('Independent Last-N Sets',{exact:true}).click()
+ await page.getByRole('button',{name:'Replace Main exact windows with Stable-05 grid',exact:true}).waitFor()
+ await mainSection.getByText('5 exact windows · edit Pause',{exact:true}).click()
+ assert.equal(await page.getByLabel('Main Pause 3',{exact:true}).inputValue(),'5','the exact Pause survives a browser reload')
+ await page.getByRole('button',{name:'Replace Main exact windows with Stable-05 grid',exact:true}).click()
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Main Short(?:\s+Select all)?$/})),['5','10','20'])
+ assert.equal(await page.getByRole('button',{name:'Replace Exec exact windows with Stable-05 grid',exact:true}).count(),1,'one stage switch must not flatten siblings')
+ // The legacy grid remains available by explicit choice. Test its controls
+ // and save behavior against its own contract.
+ await page.getByRole('button',{name:'Stable-05 grid',exact:true}).click()
  const thirty=page.getByRole('button',{name:'30',exact:true})
  const execLong=page.getByRole('group',{name:/^Exec Long/})
- // A new connection starts on the lean requested grid: no Long block after Base, Short 5/10/20, Last 1, and a negative last close.
  assert.deepEqual(await pressed(execLong),['No Long'])
  assert.deepEqual(await pressed(page.getByRole('group',{name:/^Main Short/}).first()),['5','10','20'])
  for(const stage of ['Real','Exec']) assert.deepEqual(await pressed(page.getByRole('group',{name:new RegExp(`^${stage} Short`)}).filter({has:thirty})),['5','10','20'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last/}).first()),['1'])
- assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes/})),['negative'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last(?:\s+Select all)?$/})),['1'])
+ assert.deepEqual(await pressed(page.getByRole('group',{name:/^Exec Last outcomes(?:\s+Select all)?$/})),['negative'])
+ // Per-count outcomes must coexist with the stage fallback, and removed
+ // counts must remove only their own override before the next save.
+ const execLast=page.getByRole('group',{name:/^Exec Last(?:\s+Select all)?$/})
+ await choose(execLast,['2','3'])
+ await choose(page.getByRole('group',{name:/^Exec Last 2 outcomes(?:\s+Select all)?$/}),['positive'])
+ await choose(page.getByRole('group',{name:/^Exec Last 3 outcomes(?:\s+Select all)?$/}),['positive'])
+ await choose(execLast,['3'],false)
  await choose(execLong,['Base Long'])
  await choose(execLong,['No Long'],false)
  for(const stage of ['Real','Exec']){
@@ -163,6 +201,8 @@ try{
  assert.equal(signals.signalsMaxWindowDrawdownPct,'2.5');assert.equal(signals.stageGateMode,'exec-branches');assert.equal(signals.execMinPF,'1.15')
  const savedWindows=JSON.parse(signals.strategyExecWindows)
  assert.deepEqual(savedWindows.exec.long,['inherit'])
+ assert.deepEqual(savedWindows.exec.last,[1,2])
+ assert.deepEqual(savedWindows.exec.lastOutcomesByCount,{'2':['positive','negative']})
  assert.deepEqual(savedWindows.base.long,[10,20,30,40,50,60])
  assert.deepEqual(savedWindows.base.shortOutcomesByCount,{'4':['negative'],'8':['negative'],'12':['positive','negative']})
  for(const stage of ['real','exec']){
@@ -229,7 +269,7 @@ try{
  await page.reload();await page.getByRole('heading',{name:'Stage diagnostics'}).waitFor()
  await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByLabel('Workspace password').waitFor()
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({browserPassed:true,views:6,settingsSave:true,connectionIsolation:true,factorsRoundTrip:true,relationalVolumeSliders:true,microPresetRoundTrip:true,signalsPresetRoundTrip:true,matchedComparisonUi:true,maximumLeveragePolicyUi:true,unsavedDraft:true,importExport:true,replayUiApiData:true,mobileWidth:390,errors,syntheticFixture:true,exchangeWrites:0}))
+ console.log(JSON.stringify({browserPassed:true,views:6,settingsSave:true,connectionIsolation:true,factorsRoundTrip:true,relationalVolumeSliders:true,microPresetRoundTrip:true,signalsPresetRoundTrip:true,exactWindowsRoundTrip:true,stageGridIsolation:true,signedLastOverrides:true,matchedComparisonUi:true,maximumLeveragePolicyUi:true,unsavedDraft:true,importExport:true,replayUiApiData:true,mobileWidth:390,errors,syntheticFixture:true,exchangeWrites:0}))
 }finally{
  await browser?.close()
  if(child&&child.exitCode===null){const exit=once(child,'exit');child.kill('SIGTERM');await exit}
