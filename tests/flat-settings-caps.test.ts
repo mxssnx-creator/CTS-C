@@ -13,3 +13,12 @@ test('legacy notional caps are ignored when saved flat settings are loaded',()=>
   assert.equal('maxOrderNotional' in input,false)
   assert.equal('maxOpenNotional' in input,false)
 })
+
+test('wallet-derived base notionals survive flat settings validation despite floating-point step precision',()=>{
+  const current={...structuredClone(DEFAULT_ENGINE_SETTINGS),baseNotional:470_889.7664}
+  const {settings}=applyFlatSettings(current,{symbolCount:50,historyCandles:17_280,volumeFactor:.01},
+    {symbolCount:50,historyCandles:17_280})
+  assert.equal(settings.baseNotional,470_889.7664)
+  assert.throws(()=>applyFlatSettings({...current,baseNotional:470_889.7664005},{symbolCount:50},
+    {symbolCount:50,historyCandles:17_280}),/valid offline base notional/)
+})
