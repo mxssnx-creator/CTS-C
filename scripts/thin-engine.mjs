@@ -116,4 +116,10 @@ const baseSets=snapshot.lanes.filter(l=>l.current&&l.validated&&l.coordination==
 })
 const geometries=generateEngineCatalog(engine.settings).map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
+const decisionsMatch=(groups)=>{
+ const total={}
+ for(const counts of Object.values(groups))for(const [key,value]of Object.entries(counts))total[key]=(total[key]??0)+value
+ return Object.keys(decisions).length===Object.keys(total).length&&Object.entries(decisions).every(([key,value])=>total[key]===value)
+}
+if(!decisionsMatch(byStep)||!decisionsMatch(byRangeStep))throw Error('Decision totals do not reconcile across TP, range and stage')
 console.log(JSON.stringify({fundingAudit,tapes,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,warmup,split,autoPf,decisions,byStep,byRangeStep,proofs,rows,events,policies:snapshot.lastNPolicies}))

@@ -251,6 +251,7 @@ export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, 
 export function allTpBrackets() {
   return {
     strategyGeometry: "steps",
+    strategyPriceDistancesEnabled: false,
     strategyEnabledRanges: [...STEP_RANGES],
     strategyRangeTpSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DOMAIN[range].tp]])),
     strategyRangeSlSteps: Object.fromEntries(STEP_RANGES.map(range => [range, [STEP_DOMAIN[range].sl[0]]])),

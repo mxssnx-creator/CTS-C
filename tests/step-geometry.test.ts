@@ -4,7 +4,7 @@ import {generateStrategyCatalog, strategyGeometry} from '../core/catalog'
 import {observedExit} from '../core/exits'
 import {replayStrategy} from '../core/replay'
 import {resolveTradingCostPct} from '../core/metrics'
-import {STEP_DOMAIN, STEP_RANGES, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, checkMaxSlTpRatio, checkStepSettings, slWithinCap, stepDistances, stepGeometries, trailCanAct} from '../core/step-geometry'
+import {allTpBrackets, STEP_DOMAIN, STEP_RANGES, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, checkMaxSlTpRatio, checkStepSettings, slWithinCap, stepDistances, stepGeometries, trailCanAct} from '../core/step-geometry'
 
 const COST = resolveTradingCostPct()
 const full = {
@@ -19,10 +19,37 @@ test('the range grids are the static step ranges of the operator, one step = 0.1
   assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(1, 6), sl: range(1, 12)})
   assert.deepEqual(STEP_DOMAIN.Minimal, {tp: range(5, 10), sl: range(3, 16)})
   assert.deepEqual(STEP_DOMAIN.Short, {tp: range(8, 14), sl: range(4, 20)})
+  assert.deepEqual(STEP_DOMAIN.Normal.tp, range(12, 20))
+  assert.deepEqual(STEP_DOMAIN.Long.tp, range(20, 30))
+  assert.deepEqual(STEP_DOMAIN.Wide.tp, range(30, 40))
+  assert.deepEqual(STEP_DOMAIN['Low-Range'].tp, range(2, 6))
   assert.deepEqual(TRAIL_BASE_DOMAIN, [1, 2, 3, 4, 5, 6, 8, 10, 12])
   assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 3, 4, 5, 6, 8])
   assert.deepEqual(TRAIL_RATIO_DOMAIN, [0.2, 0.3, 0.4, 0.5, 0.6])
   assert.equal(checkStepSettings({}).unitPct, 0.1)
+})
+
+test('all TP preset retains every range step as its own cost-valid fixed bracket',()=>{
+  const preset=allTpBrackets()
+  const settings=checkStepSettings(preset)
+  assert.deepEqual(preset.strategyEnabledRanges,STEP_RANGES)
+  assert.equal(preset.strategyPriceDistancesEnabled,false)
+  assert.deepEqual(preset.strategyExitModes,['fixed'])
+  for(const name of STEP_RANGES){
+    const geometries=stepGeometries(name,settings,['fixed'],COST)
+    assert.deepEqual(geometries.map(g=>g.tpStep),STEP_DOMAIN[name].tp)
+    assert.deepEqual(geometries.map(g=>g.slStep),STEP_DOMAIN[name].tp.map(()=>STEP_DOMAIN[name].sl[0]))
+    assert.ok(geometries.every(g=>{
+      const distances=stepDistances(g,settings,COST)
+      return slWithinCap(distances.takeProfitPct,distances.stopLossPct,settings.maxSlTpRatio)
+    }))
+  }
+  const catalog=generateStrategyCatalog('all-tp',{
+    ...preset,strategyIndicationTypes:['MA_Cross'],strategySignalPeriods:[20],strategySignalTimeframes:[1],
+  })
+  assert.equal(catalog.length,55)
+  assert.equal(new Set(catalog.map(config=>config.id)).size,55)
+  assert.deepEqual(new Set(catalog.map(config=>`${config.range}:${config.tpStep}`)),new Set(STEP_RANGES.flatMap(name=>STEP_DOMAIN[name].tp.map(step=>`${name}:${step}`))))
 })
 
 /** Independent count of the full grid: every TP x SL pair under the SL / TP limit plus the trailing variants that can act. */
