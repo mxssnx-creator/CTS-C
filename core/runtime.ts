@@ -346,7 +346,7 @@ export class TerminalRuntime {
     const submittedIntentIds=new Set(intents.filter(intent=>this.store.hasExecutionIntent(intent.connectionId,intent.id)).map(intent=>intent.id))
     const pending=intents.filter(intent=>this.control.exchangeExecution||intent.kind==='close'||submittedIntentIds.has(intent.id))
     const now=Date.now()
-    const plan=planExecutionIntents(pending,{activePositionIds:this.engine.activeLivePositionIds(),submittedIntentIds,retryAt:this.executionRetryAt,now,limit:DEFAULT_INTENT_BATCH_LIMIT})
+    const plan=planExecutionIntents(pending,{activePositionIds:this.engine.activeLivePositionIds(),submittedIntentIds,retryAt:this.executionRetryAt,now,limit:DEFAULT_INTENT_BATCH_LIMIT,perPositionLimit:1})
     const events:EngineEvent[]=[]
     for(const rejection of plan.rejected){
       this.executionRetryAt.delete(rejection.id)
