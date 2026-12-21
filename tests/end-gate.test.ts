@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
 import { DEFAULT_EXEC_END_WINDOW, checkExecWindows } from "../core/last-n-grid"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
+import { progressiveStagePfFloors } from "../core/stage-pf"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
 import type { Candle, EngineSettings, EngineState, LaneState } from "../core/types"
 
@@ -257,7 +258,9 @@ test("direct lanes start immediately but each TP must earn its own stage and End
         const proofs=lane.parentProof!
         assert.equal(proofs.length,4)
         for(const proof of proofs){
+          const floors=progressiveStagePfFloors(lane.config,engine.settings)
           assert.ok(proof.qualified && proof.count>=1 && proof.count<=20 && proof.count===proof.required)
+          assert.ok(proof.minPF>=floors[proof.stage])
           assert.ok(proof.profitFactor!>=proof.minPF)
         }
         assert.equal(proofs.at(-1)!.endGate!.count,20)
