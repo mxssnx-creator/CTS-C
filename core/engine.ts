@@ -1586,6 +1586,8 @@ export class TradingEngine {
         if (this.spawnBlocked(symbol)) continue
         const candidate = this.lane(symbol,config,direction,coordination,"base")
         const retention = this.sampleRetention(candidate)
+        // Seeded samples keep their original scale. Descendants establish their own budget on first close.
+        if (observation.cashPfBudget!==undefined) candidate.cashPfBudget=observation.cashPfBudget
         candidate.samples = frozenRetained(observation.samples,retention)
         if (observation.sampleTimes) candidate.sampleTimes = frozenRetained(observation.sampleTimes,retention)
         if (observation.untimedSamplesThrough !== undefined) candidate.untimedSamplesThrough = observation.untimedSamplesThrough
@@ -1860,6 +1862,8 @@ export class TradingEngine {
       weighted:0,historySets:0,later:forwardTotals(),executed:forwardTotals()})
     const byTp = STAGES.map(()=>new Map<number,ReturnType<typeof tpTotals>>())
     const forwarded = STAGES.map(forwardTotals)
+    const currentForwarded = STAGES.map(forwardTotals)
+    const currentPairs = STAGES.map(()=>new Map<string,{range:string;tpStep:number|null;book:ReturnType<typeof forwardTotals>}>())
     const fundedExec=forwardTotals(), fundedLive=forwardTotals()
     let fundedWins:number|null=0, fundedFees:number|null=0, longOpen=0, shortOpen=0
     const profileTotals = new Map<NonNullable<StrategyConfig["execProfile"]>,typeof forwarded[number]>()
@@ -1916,6 +1920,17 @@ export class TradingEngine {
       if (postOpen || lane.postStage) addForward(tp.later,postOpen,lane.postStage)
       if (lane.open?.executed || lane.executed) addForward(tp.executed,!!lane.open?.executed,lane.executed)
       if (postOpen || lane.postStage) addForward(forwarded[STAGE_INDEX[lane.stage]],postOpen,lane.postStage)
+      // Compare current settings to lifetime without conditioning on a later
+      // win, loss or requalification. Each promoted parent contributes once.
+      if(current && lane.stage!=="live" && (postOpen || lane.postStage)){
+        const index=STAGE_INDEX[lane.stage]
+        const range=lane.config.range??"Legacy", key=range+"/"+step
+        const pairs=currentPairs[index]
+        let pair=pairs.get(key)
+        if(!pair)pairs.set(key,pair={range,tpStep:step||null,book:forwardTotals()})
+        addForward(pair.book,postOpen,lane.postStage)
+        addForward(currentForwarded[index],postOpen,lane.postStage)
+      }
       const acceptedOpen=Boolean(lane.open?.executed)
       const liveOpen=Boolean(lane.open && (!lane.config.branch?.windows || acceptedOpen))
       if (lane.stage==="live") {
@@ -2074,7 +2089,12 @@ export class TradingEngine {
       }))
       return { ...stats, tpPf, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
-        ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {postStage:post}),
+        ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {
+          postStage:post,currentPostStage:summarizeForward(currentForwarded[STAGE_INDEX[stage]]),
+          currentLaterByRange:[...currentPairs[STAGE_INDEX[stage]].values()]
+            .sort((a,b)=>a.range.localeCompare(b.range)||(a.tpStep??0)-(b.tpStep??0))
+            .map(({range,tpStep,book})=>({range,tpStep,later:summarizeForward(book)}))
+        }),
         ...(stage === "exec" && {executed:summarizeForward(fundedExec)}),
         ...(stage === "live" && {fundedLive:{...summarizeForward(fundedLive),longOpen,shortOpen,wins:fundedWins,fees:fundedFees}}),
         ...(stage === "exec" && profileTotals.size && {execProfiles:Object.fromEntries([...profileTotals].map(([id,totals])=>

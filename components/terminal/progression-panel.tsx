@@ -3,7 +3,7 @@
 import { formatProfitFactor, type ProfitFactorState } from "./profit-factor"
 import type { StageMetrics } from "@/core/types"
 import { EXEC_PROFILES } from "@/core/exec-profile"
-export interface StageTelemetry {tpPf?:StageMetrics["tpPf"];fundedLive?:StageMetrics["fundedLive"];autoPf?:StageMetrics["autoPf"];validatedWindow?:StageMetrics["validatedWindow"];admittedForward?:StageMetrics["admittedForward"];postStage?:StageMetrics["postStage"];executed?:StageMetrics["executed"];execProfiles?:StageMetrics["execProfiles"];directMirror?:boolean;sampleSetCount?:number;sets:number;allSets?:number;retiredSets?:number;eligible:number;enoughSamples:number|null;samplesPercent:number|null;pf:number|null;pfState?:ProfitFactorState;windowPF?:number|null;windowPfState?:ProfitFactorState;open?:number;closed?:number;blockedByParent?:number;admissionReady?:number;required?:number }
+export interface StageTelemetry {currentPostStage?:StageMetrics["currentPostStage"];currentLaterByRange?:StageMetrics["currentLaterByRange"];tpPf?:StageMetrics["tpPf"];fundedLive?:StageMetrics["fundedLive"];autoPf?:StageMetrics["autoPf"];validatedWindow?:StageMetrics["validatedWindow"];admittedForward?:StageMetrics["admittedForward"];postStage?:StageMetrics["postStage"];executed?:StageMetrics["executed"];execProfiles?:StageMetrics["execProfiles"];directMirror?:boolean;sampleSetCount?:number;sets:number;allSets?:number;retiredSets?:number;eligible:number;enoughSamples:number|null;samplesPercent:number|null;pf:number|null;pfState?:ProfitFactorState;windowPF?:number|null;windowPfState?:ProfitFactorState;open?:number;closed?:number;blockedByParent?:number;admissionReady?:number;required?:number }
 export const STAGE_NAMES = ["base","main","real","exec","live"] as const
 
 export function formatForwardCashPF(row: StageMetrics["postStage"]): string {
@@ -28,7 +28,8 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
           <td>{s.directMirror ? "Direct mirror" : `${(s.enoughSamples??0).toLocaleString()} / ${(s.sampleSetCount??s.sets).toLocaleString()}`}{s.samplesPercent!=null&&<small>{s.samplesPercent.toFixed(1)}%{s.required!=null&&` · N=${s.required}`}</small>}</td>
           <td>{s.autoPf ? <>{s.autoPf.minThreshold.toFixed(2)}–{s.autoPf.maxThreshold.toFixed(2)}<small>{s.autoPf.historySets.toLocaleString()} history · {s.autoPf.fallbackSets.toLocaleString()} fallback</small></> : "—"}</td>
           <td>{formatProfitFactor(s.validatedWindow?.profitFactor,s.validatedWindow?.pfState)}{s.validatedWindow&&<><small>{s.validatedWindow.sets.toLocaleString()} Sets · {s.validatedWindow.samples.toLocaleString()} samples · pooled PF</small><small>Set PF {s.validatedWindow.minSetPF===null?(s.validatedWindow.pfState==="no-losses"?"∞":"—"):`${s.validatedWindow.minSetPF.toFixed(3)}–${s.validatedWindow.maxSetPF===null?"∞":s.validatedWindow.maxSetPF?.toFixed(3)??"—"}`} · floors {s.validatedWindow.minPF===null?"—":`${s.validatedWindow.minPF.toFixed(3)}–${s.validatedWindow.maxPF?.toFixed(3)}`} · {s.validatedWindow.meetsMinPF===null?"not evaluated":s.validatedWindow.meetsMinPF?"PASS":"FAIL"}</small>{s.validatedWindow.configWindow&&<small>Both-scope config PF {formatProfitFactor(s.validatedWindow.configWindow.profitFactor,s.validatedWindow.configWindow.pfState)} · set PF {s.validatedWindow.configWindow.minSetPF===null?(s.validatedWindow.configWindow.pfState==="no-losses"?"∞":"—"):`${s.validatedWindow.configWindow.minSetPF.toFixed(3)}–${s.validatedWindow.configWindow.maxSetPF===null?"∞":s.validatedWindow.configWindow.maxSetPF?.toFixed(3)??"—"}`} · floor {s.validatedWindow.configWindow.minPF?.toFixed(3)}–{s.validatedWindow.configWindow.maxPF?.toFixed(3)} · {s.validatedWindow.configWindow.meetsMinPF?"PASS":"FAIL"}</small>}</>}</td>
-          <td>{formatProfitFactor(s.postStage?.profitFactor,s.postStage?.pfState)}{s.postStage&&<><small>Cash PF {formatForwardCashPF(s.postStage)}</small><small>{s.postStage.closed.toLocaleString()} settled · {s.postStage.open.toLocaleString()} active</small></>}</td>
+          <td>{s.currentPostStage && <><b>Current cash PF {formatForwardCashPF(s.currentPostStage)}</b><small>{s.currentPostStage.closed.toLocaleString()} settled · {s.currentPostStage.open.toLocaleString()} active</small></>}
+            {s.postStage ? <><small>Lifetime PF {formatProfitFactor(s.postStage.profitFactor,s.postStage.pfState)} · Cash PF {formatForwardCashPF(s.postStage)}</small><small>{s.postStage.closed.toLocaleString()} settled · {s.postStage.open.toLocaleString()} active</small></> : "—"}</td>
           <td>{formatProfitFactor(s.executed?.profitFactor,s.executed?.pfState)}{s.executed&&<><small>Cash PF {formatForwardCashPF(s.executed)}</small><small>{s.executed.open.toLocaleString()} active · {s.executed.closed.toLocaleString()} settled</small></>}
             {EXEC_PROFILES.map(profile=>{const row=s.execProfiles?.[profile.id];return row&&<small key={profile.id}>{profile.label} {formatProfitFactor(row.profitFactor,row.pfState)} · Cash PF {formatForwardCashPF(row)} · {row.closed.toLocaleString()} settled</small>})}</td>
           <td>{s.directMirror?"—":(s.blockedByParent??0).toLocaleString()}</td>
@@ -49,6 +50,17 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
             <td>{formatProfitFactor(row.profitFactor,row.pfState)}</td>
             {[row.later,row.executed].map((book,i)=><td key={i}>{formatProfitFactor(book.profitFactor,book.pfState)} · {book.closed.toLocaleString()}</td>)}
           </tr>))}</tbody>
+      </table></div>
+    </details>
+    <details>
+      <summary>Later PF by current range and TP step</summary>
+      <p className="terminal-ledger-note">Current includes all promoted trades from the selected lanes, even when a set subsequently fails validation. Lifetime also includes retired lanes. A parent trade counts once across its children.</p>
+      <div className="terminal-table-wrap"><table className="terminal-table">
+        <thead><tr>{["Stage","Range","TP step","Active","Settled","Return PF","Cash PF","Net P&L"].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{STAGE_NAMES.map(name=>stages[name]?.currentLaterByRange?.map(({range,tpStep,later})=>
+          <tr key={name+"-"+range+"-"+tpStep}><th scope="row">{name}</th><td>{range}</td><td>{tpStep??"Legacy"}</td>
+            <td>{later.open}</td><td>{later.closed}</td><td>{formatProfitFactor(later.profitFactor,later.pfState)}</td>
+            <td>{formatForwardCashPF(later)}</td><td>{later.netPnl.toFixed(6)}</td></tr>))}</tbody>
       </table></div>
     </details>
     <p className="terminal-ledger-note">Each validated set contributes once to the mean floors. The effective floor includes Auto PF. Compare pooled PF with the floor weighted by each window’s losses. Later PF retains every settled promoted position, including losses after qualification expires. Executed paper PF includes funded simulations only. Exchange fills appear in the execution ledger.</p>
