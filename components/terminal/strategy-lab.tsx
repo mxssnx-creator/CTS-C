@@ -330,7 +330,8 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
-              {execEnabled&&<MultiChoice title="Exec End Long windows" description="Every selected closed-position count is evaluated independently per Set. All selected windows must clear the effective Exec End PF before the Set can continue to Live." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
+              {execEnabled&&<label className="text-xs"><input type="checkbox" checked={draft.cashPfGates===true} onChange={e=>change("cashPfGates",e.target.checked)}/> Cash PF gates · weight closes against each set’s first budget</label>}
+              {execEnabled&&<MultiChoice title="Exec End Long windows" description="Every selected closed-position count is evaluated independently per Set. Short uses the newest closes, Long the preceding closes. Each Long and the combined PF must pass. Live retains its own Long window." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
             </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">

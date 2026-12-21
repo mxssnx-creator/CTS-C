@@ -342,3 +342,44 @@ test("every fixed TP 1–40 reaches funded Live independently, including shared 
   const restored=TradingEngine.fromOwnedCheckpoint(state)
   assert.deepEqual(Object.keys(restored.exportState().lanes).sort(),Object.keys(state.lanes).sort())
 })
+
+test("signed End Short is disjoint from Long and cannot bypass combined PF or use a same-tick close",()=>{
+ const lane=Object.values(liveOpened({...base,stageWindowScope:"context"}).engine.exportState().lanes).find(l=>l.stage==="exec")!
+ for(let short=-8;short<=8;short++){
+  const engine=new TradingEngine({...base,stageWindowScope:"context",execEndShort:short})
+  const n=Math.abs(short)
+  lane.samples=[...Array(n).fill(short<0?-.1:1),...Array(20).fill(1)]
+  lane.closedCount=lane.samples.length
+  lane.sampleTimes=lane.samples.map((_,i)=>100-i)
+  const result=engine.endGate(lane,101)!
+  assert.deepEqual(result.endChecks?.map(c=>c.required),[5+n,10+n,20+n])
+  assert.equal(result.qualified,true)
+  assert.equal(engine.endGate(lane,100)?.enoughSamples,false)
+  assert.deepEqual(engine.endGate({...lane,stage:"live"},101)?.endChecks?.map(c=>c.required),[5,10,20])
+  if(short){
+   lane.samples=[...Array(n).fill(short<0?1:-.1),...Array(20).fill(1)]
+   assert.equal(engine.endGate(lane,101)?.qualified,false)
+  }
+  if(short<0){
+   lane.samples=[...Array(n).fill(-100),...Array(20).fill(1)]
+   assert.equal(engine.endGate(lane,101)?.qualified,false)
+  }
+ }
+ for(const v of [-9,9,1.5,NaN])assert.throws(()=>validateEngineSettings({...base,execEndShort:v}))
+ assert.throws(()=>validateEngineSettings({...base,execEndWindow:250,execEndShort:1}),/retained history/)
+})
+
+test("signed End proof survives restart with TP overrides and retains separate Live evidence",()=>{
+ const settings={...base,stageWindowScope:"context" as const,execEndShort:3,tpEndWindows:{3:{exec:5,live:10}}}
+ const {engine}=liveOpened(settings)
+ const trades=engine.retainedLiveCloses().filter(t=>t.executed)
+ assert.ok(trades.length)
+ for(const t of trades){
+  assert.equal(t.executionProof?.endGate?.required,8)
+  assert.equal(t.executionProof?.continuation?.required,10)
+ }
+ const restored=new TradingEngine(settings,engine.exportState())
+ const more=bars.map(b=>({...b,timestamp:b.timestamp+bars.length*60000}))
+ for(const e of [engine,restored])e.processCandles(symbol,more,{eventLimit:0})
+ assert.deepEqual(restored.retainedLiveCloses(),engine.retainedLiveCloses())
+})

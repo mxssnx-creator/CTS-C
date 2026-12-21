@@ -152,8 +152,9 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       const lookback = (reversalId && REVERSAL_BY_ID.get(reversalId)?.period) || period
       const maxHoldMinutes = (range==="Low-Range"?15:holdMinutes[STRATEGY_RANGES.indexOf(range)])*holdFactor
       const autoPfFloor=distancePf?Math.max(1.01,Math.min(autoPfMax,1+Math.floor(takeprofit*1000+1e-9)/10*autoPfRatio)):undefined
+      const cash = settings.cashPfGates === true
       const timed = stepMode && settings.adaptiveSetTiming === true
-      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(timed?["set-timing-v1"]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
+      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
       const distanceId = stepGeometry ? `sl${stepGeometry.slStep}` : stopPct === undefined ? `sl${Math.round(ratio * 10)}` : `sp${distanceKey(stopPct)}_gp${distanceKey(trailPct!)}`
       const id = stepGeometry ? `v5_${type}_${range}_tp${step}_${distanceId}_${stepModeCode(stepGeometry)}_${economics}` : `v4_${type}_${range}_tp${step}_${distanceId}_${exitMode}_${economics}`
       if (expanded && configs.length + windowVariants.length > EXPANDED_CATALOG_MAX) {
@@ -162,7 +163,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       for (const stageLastN of windowVariants) configs.push({
         id: stageLastN ? `${id}_n${stageLastN.base ?? 0}-${stageLastN.main ?? 0}-${stageLastN.real ?? 0}` : id,
         ...(stageLastN ? { stageLastN } : {}), connectionId, createdAt: now, enabled: true, catalogVersion: stepGeometry ? 5 : 4,
-        type, ...(timed?{adaptiveTiming:true}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(type==='Signals'&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
+        type, ...(cash?{cashPfGates:true}:{}), ...(timed?{adaptiveTiming:true}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(type==='Signals'&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
         ...(stepGeometry ? { slStep: stepGeometry.slStep, stepUnitPct: stepSettings!.unitPct, ...(distances!.trailStartPct !== undefined ? { trailStartPct: distances!.trailStartPct } : {}), ...(distances!.trailRatio !== undefined ? { trailRatio: distances!.trailRatio } : {}) } : {}),
         // Indicator lookback is separate from the cost-distance step.
         position_cost_step: lookback,
@@ -193,6 +194,7 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
       const geometries = generateStrategyCatalog(settings.connectionId,{
         ...(steps ? STEP_PROFILE_PRESET : preset),...variant,...autoSettings,
         ...(steps ? {stepUnitPct:catalog.stepUnitPct,stepAddsCosts:catalog.stepAddsCosts} : {}),
+        cashPfGates:catalog.cashPfGates, adaptiveSetTiming:catalog.adaptiveSetTiming,
         strategyMaxSlTpRatio:catalog.strategyMaxSlTpRatio,
         makerFeePct:catalog.makerFeePct,takerFeePct:catalog.takerFeePct,slippagePctOfFees:catalog.slippagePctOfFees,
       },createdAt)

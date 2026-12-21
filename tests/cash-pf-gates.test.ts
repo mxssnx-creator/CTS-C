@@ -1,0 +1,47 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
+import { applyFlatSettings } from "../core/flat-settings"
+import { flatEngineSettings } from "../core/settings-schema"
+import { generateStrategyCatalog } from "../core/catalog"
+import type { ClosedTrade } from "../core/types"
+
+test("cash gates preserve DCA exposure through size changes and restart without rewriting trade returns",()=>{
+ const symbol="BTC-USDT"
+ const control={symbolCount:1,historyCandles:3000}
+ const {settings}=applyFlatSettings({...DEFAULT_ENGINE_SETTINGS,symbols:[symbol]},{
+  stageGateMode:"processed-sets",cashPfGates:true,execEndShort:-4,variantDcaEnabled:true,dcaDistancePct:.05,
+  strategyGeometry:"steps",strategyIndicationTypes:["Trend"],strategySignalPeriods:[10],strategyEnabledRanges:["Short"],
+  strategyRangeTpSteps:{Short:[12]},strategyRangeSlSteps:{Short:[8]},strategyExitModes:["fixed"],
+  axisPrevEnabled:false,variantBlockEnabled:false,relateEnabled:false
+ },control)
+ assert.equal(flatEngineSettings(settings,control).cashPfGates,true)
+ assert.equal(flatEngineSettings(settings,control).execEndShort,-4)
+ const [config]=generateStrategyCatalog("test",settings.catalog)
+ assert.notEqual(config.id,generateStrategyCatalog("test",{...settings.catalog,cashPfGates:false})[0].id)
+ const bars=Array.from({length:1400},(_,i)=>{
+  const price=100+1.6*Math.sin(i/9)
+  return {timestamp:1790000000000+i*60000,open:price,close:price,high:price,low:price,volume:10}
+ })
+ let engine=new TradingEngine(settings)
+ const closed:Readonly<ClosedTrade>[]=[]
+ engine.observeStageCloses(t=>closed.push(t))
+ engine.processCandles(symbol,bars.slice(0,700))
+ const state=engine.exportState()
+ const lane=Object.values(state.lanes).find(l=>l.coordination==="dca"&&l.stage==="base"&&l.cashPfBudget)
+ assert.ok(lane?.cashPfBudget)
+ engine=new TradingEngine(settings,state)
+ engine.updateSettings({baseNotional:settings.baseNotional*2})
+ engine.observeStageCloses(t=>closed.push(t))
+ engine.processCandles(symbol,bars.slice(700))
+ const restored=engine.exportState().lanes[lane.id]
+ assert.equal(restored.cashPfBudget,lane.cashPfBudget)
+ const own=closed.filter(t=>t.laneId===lane.id).reverse()
+ assert.ok(own.some(t=>t.fills.length>1))
+ assert.ok(own[0].openedAt>=bars[700].timestamp)
+ for(const [i,sample] of restored.samples.entries()){
+  const t=own[i]
+  assert.ok(Math.abs(sample-t.netPnl*100/lane.cashPfBudget)<1e-8)
+  assert.ok(Math.abs(t.netReturnPct-t.netPnl*100/t.notional)<1e-8)
+ }
+})

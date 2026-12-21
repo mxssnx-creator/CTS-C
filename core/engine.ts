@@ -150,6 +150,9 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     finite(settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec PF", 1, 999)
     finite(settings.execEndWindow ?? DEFAULT_EXEC_END_WINDOW, "Exec End window", 0, Math.min(250, settings.maxSamples), true)
     settings.execEndCounts=checkExecEndCounts(input.execEndCounts??(input.execEndWindow!==undefined&&input.execEndWindow>0&&input.execEndWindow!==DEFAULT_EXEC_END_WINDOW?[input.execEndWindow]:d.execEndCounts),Math.min(250,settings.maxSamples))
+    finite(settings.execEndShort??0,"Exec End Short",-8,8,true)
+    if(settings.execEndWindow!==0 && settings.execEndShort && Math.max(...settings.execEndCounts,...Object.values(settings.tpEndWindows??{}).map(w=>w.exec))+Math.abs(settings.execEndShort)>settings.maxSamples)
+      throw Error("Exec End Long plus Short exceeds retained history")
     finite(settings.execEndMinPF ?? settings.execMinPF ?? DEFAULT_EXEC_MIN_PF, "Exec End PF", 1, 999)
     for (const stage of LAST_N_STAGES) finite(settings.stageMinPF[stage], `${stage} PF for Exec progression`, 1, 999)
   }
@@ -249,11 +252,12 @@ const exactWindows = new WeakMap<BlockPolicy,WeakMap<number[],ExactWindow>>()
 const sharedBlockPrefixes = new WeakMap<number[], BlockPrefix>()
 const emptySamples = Object.freeze([]) as unknown as number[]
 const endBlockPolicies = new Map<number, BlockPolicy>()
-function endBlockPolicy(count: number): BlockPolicy {
-  let policy = endBlockPolicies.get(count)
+function endBlockPolicy(count: number, short=0): BlockPolicy {
+  const key=count*17+short
+  let policy = endBlockPolicies.get(key)
   if (!policy) {
-    policy = Object.freeze(execBlockPolicy(count, 0, 0))
-    endBlockPolicies.set(count, policy)
+    policy = Object.freeze(execBlockPolicy(count, Math.abs(short), 0, short<0?"negative":"positive"))
+    endBlockPolicies.set(key, policy)
   }
   return policy
 }
@@ -684,17 +688,18 @@ export class TradingEngine {
     if(this.realMirror){const real=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,'real');if(!lane.open.parentPositionId||real?.open?.id!==lane.open.parentPositionId)return false}
     return this.hasParentEvidence(lane.symbol,lane.config,lane.direction,lane.coordination,"live",false,before,true)&&(lane.coordination!=="axis"||this.axisAllows(lane.symbol,lane.config,lane.direction,"live",before))
   }
-  /** Exec End is an additional Long-only evaluation immediately before promotion/execution. */
+  /** Exec End adds a disjoint signed Short suffix. Live keeps its own Long-only continuation. */
   endGate(lane: LaneState, before: number): StageWindowResult | undefined {
     const settings=this.state.settings, counts=endCounts(settings,lane.config,lane.stage==="live"?"live":"exec")
     if(!counts.length)return undefined
+    const short=lane.stage==="exec" ? settings.execEndShort??0 : 0
     const minPF=Math.max(this.stageMinimum(lane.config,"exec"),settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF)
     const scope=this.stageScope(lane.config)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const exactEvidence=scope==="config"?undefined:this.contextEvidence(lane,before)
-    const pooledEvidence=scope==="context"?undefined:this.configWindows.evidence(lane,before,Math.max(...counts)+autoHistory)
+    const pooledEvidence=scope==="context"?undefined:this.configWindows.evidence(lane,before,Math.max(...counts)+Math.abs(short)+autoHistory)
     const checks:StageWindowResult[]=counts.map(count=>{
-      const policy=endBlockPolicy(count),required=blockRequired(policy)
+      const policy=endBlockPolicy(count,short),required=blockRequired(policy)
       if(scope==="context")return {...windowMetrics(exactEvidence,required,minPF,policy),windowScope:scope}
       const pooled=windowMetrics(pooledEvidence,required,minPF,policy)
       if(scope==="config")return {...pooled,windowScope:scope,windowKey:this.configWindowKey(lane)}
@@ -798,7 +803,7 @@ export class TradingEngine {
   }
   private endIdentity(stage:Stage, config:StrategyConfig) {
     if(stage!=="exec"&&stage!=="live")return []
-    return [...(stage==="live" && endSamples(this.state.settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(this.state.settings,config,"exec"),endCounts(this.state.settings,config,"live")]
+    return [...(this.state.settings.execEndShort&&this.state.settings.execEndWindow!==0?["signed-end-v1",this.state.settings.execEndShort]:[]),...(stage==="live" && endSamples(this.state.settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(this.state.settings,config,"exec"),endCounts(this.state.settings,config,"live")]
   }
   private coordinationIdentity(coordination: Coordination,stage:Stage='base',config?:StrategyConfig,symbol?:string): string {
     if (this.branches && config?.branch && symbol) {
@@ -829,7 +834,7 @@ export class TradingEngine {
     const s = this.state.settings
     const source=lane.stage === "live" ? lane.config.branch?.windows&&this.branches?.exec ? "exec" : "real" : lane.stage
     const { required, blocks } = this.stageWindowPolicy(lane.config, source)
-    // Live branch lanes reuse the Exec End Long-only window to decide whether
+    // Live branch lanes use their own Long-only window to decide whether
     // the next position is funded. Retain the full continuation window here as
     // well as the stage block window, or Auto PF cannot be reconstructed at
     // its close-count boundary after a restart.
@@ -956,7 +961,8 @@ export class TradingEngine {
     this.cacheLane(this.state.lanes[id])
     return this.state.lanes[id]
   }
-  private validEndGateProof(proof:EndGateProof|undefined,config:StrategyConfig,counts:readonly number[],scope:StageWindowScope,checkedAt:number,allowIncomplete=false):boolean{
+  private validEndGateProof(proof:EndGateProof|undefined,config:StrategyConfig,counts:readonly number[],scope:StageWindowScope,checkedAt:number,stage:"exec"|"live"):boolean{
+    const allowIncomplete=stage==="live"
     if(!counts.length)return proof===undefined
     if(!proof||proof.checkedAt!==checkedAt||(proof.windowScope??"context")!==scope)return false
     const checks=proof.checks??(counts.length===1?[proof]:undefined)
@@ -964,10 +970,12 @@ export class TradingEngine {
     const settings=this.state.settings,baseFloor=Math.max(this.stageMinimum(config,"exec"),
       settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,config.autoPfFloor??0)
     const cap=config.maxWindowDrawdownPct
-    const validCheck=(check:EndGateCheck,expected:number):boolean=>{
+    const short=stage==="exec"?settings.execEndShort??0:0
+    const validCheck=(check:EndGateCheck,long:number):boolean=>{
+      const expected=long+Math.abs(short)
       if(!Number.isInteger(check.count)||check.count<0||check.count>expected||check.required!==expected||
           (check.qualified&&check.count!==expected)||
-          (check.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(expected))||
+          (check.blockPolicyKey??null)!==blockPolicyKey(endBlockPolicy(long,short))||
           (check.windowScope!==undefined&&check.windowScope!==scope)||
           !(check.profitFactor===null||typeof check.profitFactor==="number"&&Number.isFinite(check.profitFactor))||
           !["finite","no-losses","unknown","empty","flat"].includes(check.pfState)||
@@ -1027,9 +1035,9 @@ export class TradingEngine {
     }
     const execCounts=endCounts(this.state.settings,config,"exec")
     if(source!=="exec"||!execCounts.length)return proof.endGate===undefined&&proof.continuation===undefined
-    if(!this.validEndGateProof(proof.endGate,config,execCounts,scope,proof.checkedAt,false))return false
+    if(!this.validEndGateProof(proof.endGate,config,execCounts,scope,proof.checkedAt,"exec"))return false
     const liveCounts=endCounts(this.state.settings,config,"live")
-    if(proof.continuation&&!this.validEndGateProof(proof.continuation,config,liveCounts,scope,proof.checkedAt,true))return false
+    if(proof.continuation&&!this.validEndGateProof(proof.continuation,config,liveCounts,scope,proof.checkedAt,"live"))return false
     return true
   }
   private validLineage(lane:LaneState|undefined):boolean{
@@ -1208,11 +1216,15 @@ export class TradingEngine {
         delete lane.pauseLeft
       }
     }
+    // A constant set budget preserves the full impact of larger losses.
+    // Keep netReturnPct and both settlement ledgers in their original units.
+    const gateReturn=lane.config.cashPfGates && open.sizing?.baseBudget
+      ? 100*netPnl/(lane.cashPfBudget??=open.sizing.baseBudget) : netReturnPct
     if (lane.config.adaptiveTiming && !lane.calculationOnly && !(lane.stage==="live" && (this.branches || this.realMirror))) {
       const base=lane.config.maxHoldMinutes ?? 240
-      settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,netReturnPct)
+      settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
     }
-    this.recordSample(lane,netReturnPct,candle.timestamp)
+    this.recordSample(lane,gateReturn,candle.timestamp)
     lane.closedCount++; lane.wins += netPnl > 0 ? 1 : 0; lane.netPnl += netPnl
     this.configWindows.settled(lane,candle.timestamp)
     if(lane.costTotal!==undefined)lane.costTotal+=cost
