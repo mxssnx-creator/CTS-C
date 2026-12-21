@@ -260,7 +260,7 @@ test("direct lanes start immediately but each TP must earn its own stage and End
         for(const proof of proofs){
           const floors=progressiveStagePfFloors(lane.config,engine.settings)
           assert.ok(proof.qualified && proof.count>=1 && proof.count<=20 && proof.count===proof.required)
-          assert.ok(proof.minPF>=floors[proof.stage])
+          assert.ok(proof.minPF>=floors[proof.stage as keyof typeof floors])
           assert.ok(proof.profitFactor!>=proof.minPF)
         }
         assert.equal(proofs.at(-1)!.endGate!.count,20)
