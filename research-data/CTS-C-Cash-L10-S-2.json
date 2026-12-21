@@ -1,0 +1,241 @@
+{
+  "stageGateMode": "exec-branches",
+  "strategyGeometry": "steps",
+  "strategySignalPeriods": [
+    20
+  ],
+  "strategyCoreSignalPeriods": [
+    0
+  ],
+  "strategySignalTimeframes": [
+    1
+  ],
+  "strategyNormalEnabled": true,
+  "strategyProcessingByRange": {},
+  "strategyStageCoordinations": {
+    "base": [
+      "dca"
+    ],
+    "main": [
+      "dca"
+    ],
+    "real": [
+      "dca"
+    ],
+    "exec": [
+      "dca"
+    ]
+  },
+  "strategyExecSingleEntry": false,
+  "strategyTpFactor": 1,
+  "strategySlFactor": 1,
+  "holdTimeFactor": 1,
+  "axisPrevEnabled": false,
+  "variantBlockEnabled": false,
+  "variantDcaEnabled": true,
+  "relateEnabled": false,
+  "stageWindowScope": "context",
+  "strategyMaxSlTpRatio": 2.5,
+  "strategyExecWindows": {
+    "base": {
+      "long": [
+        0
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    },
+    "main": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    },
+    "real": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    },
+    "exec": {
+      "long": [
+        "none"
+      ],
+      "short": [
+        0
+      ],
+      "last": [
+        0
+      ]
+    }
+  },
+  "strategyEnabledRanges": [
+    "Micro",
+    "Minimal",
+    "Short"
+  ],
+  "strategyRangeTpSteps": {
+    "Micro": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "Minimal": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "Short": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ]
+  },
+  "strategyRangeSlSteps": {
+    "Micro": [
+      2
+    ],
+    "Minimal": [
+      3
+    ],
+    "Short": [
+      4
+    ]
+  },
+  "strategyIndicationTypes": [
+    "Trend",
+    "Signals",
+    "Active_VWAP_Reclaim"
+  ],
+  "strategyExitModes": [
+    "fixed"
+  ],
+  "tpStepMinPfMultiplier": 2,
+  "stageMinPfGrowthFactor": 1,
+  "baseProfitFactor": 1,
+  "mainProfitFactor": 1,
+  "realProfitFactor": 1,
+  "execMinPF": 1,
+  "execEndMinPF": 1,
+  "execEndCounts": [
+    5,
+    10,
+    20
+  ],
+  "execEndWindow": 20,
+  "rangeMinPF": {},
+  "strategyTrendDcaEnabled": false,
+  "strategySarDcaEnabled": false,
+  "strategyRsiContinuationDcaEnabled": false,
+  "strategyBreakoutContinuationDcaEnabled": false,
+  "strategyTrendRecoveryDcaEnabled": false,
+  "strategyBreakoutRecoveryDcaEnabled": false,
+  "strategySar04DcaEnabled": false,
+  "strategyInverseRecoveryDcaEnabled": false,
+  "strategyActivityMomentumDcaEnabled": false,
+  "autoPfEnabled": true,
+  "autoPfMode": "set-history",
+  "autoPfFallback": 1,
+  "autoPfMinSamples": 16,
+  "autoPfHistory": 40,
+  "autoPfAdjustment": 0.75,
+  "autoPfRecalcEvery": 32,
+  "autoPfRatio": 0.2,
+  "autoPfMax": 2,
+  "tpEndWindows": {
+    "1": {
+      "exec": 10,
+      "live": 5
+    },
+    "2": {
+      "exec": 10,
+      "live": 5
+    },
+    "3": {
+      "exec": 10,
+      "live": 5
+    },
+    "4": {
+      "exec": 10,
+      "live": 5
+    },
+    "5": {
+      "exec": 10,
+      "live": 5
+    },
+    "6": {
+      "exec": 10,
+      "live": 5
+    },
+    "7": {
+      "exec": 10,
+      "live": 5
+    },
+    "8": {
+      "exec": 10,
+      "live": 5
+    },
+    "9": {
+      "exec": 10,
+      "live": 5
+    },
+    "10": {
+      "exec": 10,
+      "live": 5
+    },
+    "11": {
+      "exec": 10,
+      "live": 5
+    },
+    "12": {
+      "exec": 10,
+      "live": 5
+    },
+    "13": {
+      "exec": 10,
+      "live": 5
+    },
+    "14": {
+      "exec": 10,
+      "live": 5
+    }
+  },
+  "cashPfGates": true,
+  "execEndShort": -2,
+  "adaptiveSetTiming": true,
+  "stepAddsCosts": true,
+  "stepUnitPct": 0.1,
+  "dcaSteps": 2,
+  "dcaDistancePct": 0.15,
+  "dcaMultiplier": 2,
+  "dcaAutoEnabled": false,
+  "strategySignalsSources": [
+    "sig-rsi-reversal-s"
+  ],
+  "signalsMaxWindowDrawdownPct": 3,
+  "microStageWindowScope": "inherit",
+  "microTradeStream": false
+}

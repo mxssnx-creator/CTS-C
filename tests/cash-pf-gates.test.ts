@@ -45,3 +45,29 @@ test("cash gates preserve DCA exposure through size changes and restart without 
   assert.ok(Math.abs(t.netReturnPct-t.netPnl*100/t.notional)<1e-8)
  }
 })
+
+import cash5 from "../research-data/CTS-C-Cash-L5-S-1.json"
+import cash10 from "../research-data/CTS-C-Cash-L10-S-2.json"
+import { DEFAULTS, validateConfiguration } from "../core/settings-schema"
+import { endSamples } from "../core/tp-end"
+
+test("cash research drafts keep independent TP overrides, DCA size and Live Long 5",()=>{
+ for(const [preset,long,short] of [[cash5,5,-1],[cash10,10,-2]] as const){
+  const imported=validateConfiguration(preset,{partial:true})
+  const draft=validateConfiguration({...DEFAULTS,...imported},{formNumbers:true})
+  const {settings}=applyFlatSettings(DEFAULT_ENGINE_SETTINGS,draft,{symbolCount:50,historyCandles:28800})
+  const configs=generateStrategyCatalog("test",settings.catalog)
+  assert.equal(configs.length,57)
+  assert.equal(settings.execEndShort,short)
+  assert.equal(settings.coordinations.dca.enabled,true)
+  assert.equal(settings.coordinations.dca.steps,2)
+  assert.equal(settings.coordinations.dca.multiplier,2)
+  assert.equal(settings.coordinations.dca.distancePct,.15)
+  for(const config of configs){
+   assert.equal(config.cashPfGates,true)
+   assert.equal(endSamples(settings,config,"exec"),long+Math.abs(short))
+   assert.equal(endSamples(settings,config,"live"),5)
+  }
+  assert.equal(DEFAULT_ENGINE_SETTINGS.execEndShort,undefined)
+ }
+})

@@ -8,6 +8,8 @@ import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES } from "@/shared/cts-indicat
 import { INVERSE_CONTINUATION_SOURCES } from "@/shared/cts-indications/inverse-sources"
 import { EXEC_PROFILES } from "@/core/exec-profile"
 import execDcaTrendPreset from "@/research-data/exec-dca-trend-preset.json"
+import cash10 from "@/research-data/CTS-C-Cash-L10-S-2.json"
+import cash5 from "@/research-data/CTS-C-Cash-L5-S-1.json"
 import allTight from "@/research-data/all-tight-steps.json"
 import qualifiedTrend from "@/research-data/qualified-trend.json"
 import trendSarReference from "@/research-data/exec-trend-sar-reference.json"
@@ -266,6 +268,14 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             setDraft(current=>({...current,...structuredClone(allTight)}))
             setMessage("Research selection prepared for all 19 tight range and TP pairs. This also sets adaptive timing and Long 5 on Exec End and Live. Review before saving.")
           }}>Prepare all tight TP steps</button>
+          {[cash10,cash5].map(preset=>{
+            const end = "Long " + preset.tpEndWindows["1"].exec + " / Short " + preset.execEndShort
+            return <button key={end} type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
+              dirtyRef.current=true; setDirty(true); setError(null)
+              setDraft(current=>({...current,...structuredClone(preset)}))
+              setMessage("Prepared a research draft for DCA with cash PF gates, Exec End " + end + " and Live Long 5. All 19 tight pairs use two possible additions of twice the initial amount each. Review sizing and fees before saving.")
+            }}>Prepare cash DCA · {end}</button>
+          })}
           <button type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
             dirtyRef.current=true; setDirty(true); setError(null)
             setDraft(current=>({...current,...structuredClone(execDcaTrendPreset)}))
