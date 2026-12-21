@@ -829,3 +829,66 @@ test("TP summaries preserve independent floors, qualified sets, promotion and fu
   }
   assert.deepEqual(TradingEngine.fromSerialized(engine.serializeState()).snapshot().stages,snapshot.stages)
 })
+
+test("direct siblings accept immediately and measured siblings reuse each parent Set with earlier closes",()=>{
+  const child={long:["none"],short:[0,4],last:[0]}
+  const strategyExecWindows={base:{long:[0],short:[0],last:[0]},main:child,real:child,exec:child}
+  for(const scope of ["context","config","both"] as const){
+    const engine=new TradingEngine({...settings,stageWindowScope:scope,catalog:{...settings.catalog,strategyExecWindows}})
+    const closed:ClosedTrade[]=[]
+    engine.observeStageCloses(t=>closed.push(t))
+    engine.processCandles(symbol,bars.slice(0,100))
+    const ids=Object.keys(engine.exportState().lanes).sort()
+    assert.ok(Object.values(engine.exportState().lanes).every(l=>!l.baseObservation))
+    engine.processCandles(symbol,bars.slice(100))
+    const book=engine.exportState().lanes
+    assert.deepEqual(Object.keys(book).sort(),ids)
+    const byId=new Map(closed.map(t=>[t.id,t]))
+    const counts=new Map<string,number[]>()
+    for(const t of closed){
+      const tape=counts.get(t.laneId)??[]
+      tape.push(t.closedAt)
+      counts.set(t.laneId,tape)
+    }
+    for(const stage of ["base","main","real","exec","live"] as const){
+      const lanes=Object.values(book).filter(l=>l.stage===stage&&!l.baseObservation)
+      assert.equal(lanes.length,({base:1,main:2,real:4,exec:8,live:8})[stage])
+      for(const lane of lanes){
+        assert.ok(lane.closedCount>10)
+        assert.equal(lane.closedCount,counts.get(lane.id)?.length)
+      }
+    }
+    for(const stage of ["main","real","exec"] as const){
+      const first=new Map<string,number>()
+      for(const t of closed)for(const proof of t.admission??[]){
+        if(proof.stage===stage&&!first.has(proof.laneId))first.set(proof.laneId,proof.count)
+      }
+      assert.deepEqual([...new Set(first.values())].sort(),stage==="exec"?[1,4]:[0,4])
+    }
+    for(const t of closed){
+      if(t.stage==="base")continue
+      const parent=byId.get(t.parentPositionId!)!
+      assert.equal(parent.openedAt,t.openedAt)
+      assert.equal(parent.laneId,t.admission!.at(-1)!.laneId)
+      for(const proof of t.admission!){
+        const source=book[proof.laneId]
+        assert.ok(proof.stage!=="live")
+        const width=source.config.branch!.windows![proof.stage]!.short
+        const prior=counts.get(proof.laneId)!.filter(at=>at<t.openedAt).length
+        if(proof.directAdmission){
+          assert.equal(width,0)
+          assert.equal(prior,0)
+          assert.equal(proof.profitFactor,null)
+          assert.equal(proof.qualified,false)
+          assert.equal(proof.checkedAt,t.openedAt)
+          continue
+        }
+        assert.ok(proof.qualified&&proof.count===proof.required)
+        assert.equal(proof.required,width===0?Math.min(20,prior):4)
+        assert.ok(proof.required>0)
+        assert.equal(proof.checkedAt,t.openedAt)
+        assert.ok(counts.get(proof.laneId)![proof.required-1]<t.openedAt)
+      }
+    }
+  }
+})

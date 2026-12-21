@@ -307,7 +307,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
             </div>
-            <p className="terminal-muted mb-5 text-xs">Default qualification pools completed results across symbols for the same configuration, coordination, stage and direction, as in CTS-G. “Both” also requires the exact market lane. Exec End-20 follows this scope; “Both” requires both the pooled configuration and exact market lane. Exchange entries still use the exact symbol and side. New child entries pause when their own completed continuation window fails its PF floor, then resume after it passes.</p>
+            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration scope pools symbols with the same configuration, coordination, stage and direction. “Both” requires both checks. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
             {!execEnabled&&<><div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -374,7 +374,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     <p className="terminal-muted mb-2">Exact windows are active. Each row is an independent Set; the row's Long, Short, Last, sign and TP step are authoritative.</p>
                     <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
-                    <p className="my-2">Direct 0/0/0 starts immediately and checks PF on 1–20 prior closes. Pause skips eligible opens once per matching streak.</p>
+                    <p className="my-2">Direct 0/0/0 accepts eligible parent entries immediately. Its PF uses closed results only. Other windows need all configured samples. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
                     {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
                       <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
