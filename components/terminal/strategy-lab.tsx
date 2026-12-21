@@ -34,7 +34,7 @@ import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
-import { comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -55,6 +55,38 @@ export interface CoordinationRow {stage:Stage;coordination:Coordination;lanes:nu
 function CoordinationComparison({rows}:{rows:CoordinationRow[]}){
   const [stage,setStage]=useState<Stage>('base')
   return <section className="terminal-panel p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-sm font-semibold">Coordination versus Normal</h3><select className="terminal-input" aria-label="Coordination comparison stage" value={stage} onChange={e=>setStage(e.target.value as Stage)}>{['base','main','real','exec','live'].map(s=><option key={s} value={s}>{s.toUpperCase()}</option>)}</select></div><p className="terminal-muted my-4 text-xs leading-relaxed">Current configuration cohorts, net of modeled costs. These lanes have independent entries and gates. Ratios compare cohorts; the research report uses matched entries and equal reserved budgets. Live here is paper execution.</p><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead className="terminal-muted"><tr>{['Lane','Closes','PF',...(stage==='exec'?['Executed PF / closes']:[]),'Normal PF / closes','PF ratio','Enough samples','Budget ratio'].map(c=><th key={c} className="px-3 py-3">{c}</th>)}</tr></thead><tbody>{rows.filter(r=>r.stage===stage).map(r=><tr key={r.coordination} className="border-t border-[var(--terminal-border)]"><th className="px-3 py-3 capitalize">{r.coordination}</th><td className="px-3 py-3">{r.closed}</td><td className="px-3 py-3">{formatProfitFactor(r.profitFactor,r.pfState)}</td>{stage==='exec'&&<td className="px-3 py-3">{formatProfitFactor(r.executed?.profitFactor,r.executed?.pfState)} / {r.executed?.closed??0}</td>}<td className="px-3 py-3">{formatProfitFactor(r.normalPF,r.normalPfState)} / {r.normalCloses}</td><td className="px-3 py-3">{r.pfRatio===null?'—':r.pfRatio.toFixed(2)+'×'}</td><td className="px-3 py-3">{r.samplesPercent===null?'—':r.samplesPercent.toFixed(1)+'%'}</td><td className="px-3 py-3">{r.notionalFactor}×</td></tr>)}</tbody></table></div>{!rows.length&&<p className="terminal-muted py-4 text-xs">No coordination evidence has been recorded.</p>}</section>
+}
+
+function NextWindowEditor({stage,rows,update}:{stage:keyof ExecWindows;rows:readonly SelectedWindow[];update:(rows:SelectedWindow[])=>void}){
+  const [long,setLong]=useState(10)
+  const [short,setShort]=useState(0)
+  const [last,setLast]=useState(1)
+  const [count,setCount]=useState(1)
+  const [tp,setTp]=useState(0)
+  const label=stage[0].toUpperCase()+stage.slice(1)
+  const candidate={...signedWindow(long,short,last,0,count),...(tp?{tpStep:tp}:{})}
+  const duplicate=rows.some(row=>row.next===count && row.long===long && row.short===candidate.short &&
+    row.shortPolarity===candidate.shortPolarity && row.last===candidate.last && row.minimalPolarity===candidate.minimalPolarity &&
+    (row.tpStep===undefined || row.tpStep===candidate.tpStep))
+  const field=(title:string,value:number,set:(value:number)=>void,values:readonly number[])=>
+    <label className="grid gap-1">{title}
+      <select aria-label={label+" Next "+title} className="terminal-input" value={value} onChange={e=>set(Number(e.target.value))}>
+        {values.map(n=><option key={n} value={n}>{!n&&title==="TP"?"All":n}</option>)}
+      </select>
+    </label>
+  return <fieldset className="mt-4 rounded border border-[var(--terminal-border)] p-3">
+    <legend>Next · {label}</legend>
+    <p>A signed Last signal starts one run. Each entry must still pass Long, Short and the current PF checks. After the limit, Last must clear before another run. Other windows continue independently.</p>
+    <div className="mt-2 flex flex-wrap items-end gap-2">
+      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:[0,...EXEC_LONG_COUNTS])}
+      {field("Short",short,setShort,stageShortCounts(stage).flatMap(n=>n?[n,-n]:[0]))}
+      {field("Last",last,setLast,[1,2,3,4,5,-1,-2,-3,-4,-5])}
+      {field("Count",count,setCount,[1,2,3,4,5])}
+      {field("TP",tp,setTp,Array.from({length:41},(_,i)=>i))}
+      <button type="button" className="underline disabled:opacity-50" disabled={duplicate}
+        onClick={()=>update([...rows,candidate])}>{duplicate?"Already selected":"Add "+label+" Next"}</button>
+    </div>
+  </fieldset>
 }
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
@@ -418,26 +450,33 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {execEnabled ? EXEC_EVALUATION_STAGES.map(stage => {
                 const label = stage[0].toUpperCase()+stage.slice(1)
                 const windows = execWindows[stage]
+                const updateRows=(selected:SelectedWindow[])=>change("strategyExecWindows",
+                  checkExecWindows({...execWindows,[stage]:{selected}}))
                 return <section key={stage} className="grid gap-4 border-t border-[var(--terminal-border)] pt-4 sm:grid-cols-2">
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
                   {windows.selected ? <div className="text-xs sm:col-span-2">
                     <p className="terminal-muted mb-2">Each row creates an independent Set for the listed TP steps, window lengths and signs.</p>
                     <details>
-                    <summary className="cursor-pointer">{windows.selected.length} exact windows · edit Pause</summary>
+                    <summary className="cursor-pointer">{windows.selected.length} exact windows · Pause and Next</summary>
                     <p className="my-2">Direct 0/0/0 accepts new entries from a qualified parent immediately. Each Set needs at least {Number(draft.stageMinSamples??12)} of its own prior closes to forward. Last uses the newest closes, Short the preceding ones and Long the oldest. Each block must pass independently. A negative-only pattern also needs a wider profitable PF window. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
-                    {windows.selected.map((row,index)=><label key={index} className="flex items-center justify-between gap-2 py-1">
+                    {windows.selected.map((row,index)=><div key={index} className="flex flex-wrap items-center justify-between gap-2 py-1">
                       {row.tpStep ? `TP ${row.tpStep} (0.1% steps)` : "All TP steps"} · Long {row.long} · Short {row.short} {row.shortPolarity} · Last {row.last} {row.minimalPolarity}
-                      <select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
+                      {row.next?<div className="flex items-center gap-3"><strong>Next {row.next}</strong>
+                        <button type="button" className="underline" disabled={windows.selected!.length===1 ||
+                          (stage==="base"&&!row.tpStep&&!windows.selected!.some((r,i)=>i!==index&&!r.tpStep))}
+                          onClick={()=>updateRows(windows.selected!.filter((_,i)=>i!==index))}>Remove {label} Next {index+1}</button>
+                      </div>:<select className="terminal-input" disabled={!row.last} value={row.pause??0} aria-label={label+" Pause "+(index+1)}
                         onChange={event=>{
                           const pause=Number(event.target.value)||undefined
                           const selected=windows.selected!.map((item,i)=>i===index?{...item,pause}:item)
                           change("strategyExecWindows",{...execWindows,[stage]:{...windows,selected}})
                         }}>
                         {[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n?"Pause "+n:"Off"}</option>)}
-                      </select>
-                    </label>)}
+                      </select>}
+                    </div>)}
+                    <NextWindowEditor stage={stage} rows={windows.selected} update={updateRows}/>
                     </details>
-                    <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause and TP-step selections. It does not change other stages.</p>
+                    <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause, Next and TP-step selections. It does not change other stages.</p>
                     <button type="button" className="underline mt-2" onClick={()=>change("strategyExecWindows",{...execWindows,[stage]:structuredClone(SPEC_EXEC_WINDOWS[stage])})}>Replace {label} exact windows with Stable-05 grid</button>
                   </div> : <>
                   <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>

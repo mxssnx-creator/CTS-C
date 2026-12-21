@@ -141,7 +141,7 @@ async function runOne() {
   const snap = engine.snapshot({ laneLimit: 0, positionLimit: 0, includeLastNPolicies: true, lastNByCoordination: true, sharedReadOnly: true })
   const policies = (snap.lastNPolicies ?? []).map(row => ({
     stage: row.stage, coordination: row.coordination ?? 'normal', long: row.long, short: row.short, last: row.minimal,
-    shortPolarity: row.shortPolarity, minimalPolarity: row.minimalPolarity, pause: row.pause ?? 0,
+    shortPolarity: row.shortPolarity, minimalPolarity: row.minimalPolarity, pause: row.pause ?? 0, next: row.next ?? 0,
     lanes: row.lanes, closed: row.closed, wins: row.wins, profit: row.profit, loss: row.loss, net: row.netPnl,
     qualifiedLanes: row.qualifiedLanes, validSets: row.validSets,
     laterClosed: row.postClosed, laterProfit: row.postProfit, laterLoss: row.postLoss, laterNet: row.postNetPnl,
@@ -166,7 +166,7 @@ async function runOne() {
 }
 
 function addInto(map, row) {
-  const key = `${row.stage}|${row.coordination}|${row.long}|${row.short}|${row.last}|${row.shortPolarity}|${row.minimalPolarity}|${row.pause}`
+  const key = `${row.stage}|${row.coordination}|${row.long}|${row.short}|${row.last}|${row.shortPolarity}|${row.minimalPolarity}|${row.pause}|${row.next ?? 0}`
   let total = map.get(key)
   if (!total) {
     total = { ...row, symbols: 0, lanes: 0, closed: 0, wins: 0, profit: 0, loss: 0, net: 0, qualifiedLanes: 0, validSets: 0, laterClosed: 0, laterProfit: 0, laterLoss: 0, laterNet: 0 }
@@ -250,10 +250,10 @@ function cls(pf) { return pf === null || pf === undefined ? '' : pf >= 1.1 ? 'ok
 const th = cols => `<tr>${cols.map(col => `<th>${esc(col)}</th>`).join('')}</tr>`
 const td = (values, classes = []) => `<tr>${values.map((value, i) => `<td class="${classes[i] ?? ''}">${esc(value)}</td>`).join('')}</tr>`
 function policyCells(row, symbol) {
-  return [symbol ?? row.symbols, row.stage, row.coordination, row.long, row.short, row.shortPolarity, row.last, row.minimalPolarity, row.pause || '—', row.lanes, row.closed, num(row.ownPF), row.qualifiedLanes, row.validSets, row.laterClosed, num(row.laterPF), num(row.laterNet, 4)]
+  return [symbol ?? row.symbols, row.stage, row.coordination, row.long, row.short, row.shortPolarity, row.last, row.minimalPolarity, row.next ? 'Next '+row.next : row.pause || '—', row.lanes, row.closed, num(row.ownPF), row.qualifiedLanes, row.validSets, row.laterClosed, num(row.laterPF), num(row.laterNet, 4)]
 }
 function htmlReport(report, bySymbol) {
-  const head = ['Symbols', 'Stage', 'Coordination', 'Long', 'Short', 'Short sign', 'Last', 'Last sign', 'Pause', 'Lanes', 'Closes', 'Own PF', 'Qualified lanes', 'Valid sets', 'Later closes', 'Later PF', 'Later net']
+  const head = ['Symbols', 'Stage', 'Coordination', 'Long', 'Short', 'Short sign', 'Last', 'Last sign', 'Pause / Next', 'Lanes', 'Closes', 'Own PF', 'Qualified lanes', 'Valid sets', 'Later closes', 'Later PF', 'Later net']
   const symbolHead = ['Symbol', ...head.slice(1)]
   const rowHtml = row => td(policyCells(row), ['', '', '', '', '', '', '', '', '', '', '', cls(row.ownPF), '', '', '', cls(row.laterPF)])
   const symbolHtml = row => td(policyCells(row, row.symbol), ['', '', '', '', '', '', '', '', '', '', '', cls(row.ownPF), '', '', '', cls(row.laterPF)])

@@ -10,7 +10,7 @@
 #include <vector>
 #include <string>
 using namespace std;
-struct W {int l,s,m,p; int width()const{return l+abs(s)+abs(m);}};
+struct W {int l,s,m,p,nextCount=0; int width()const{return l+abs(s)+abs(m);}};
 struct T {int start,end,next;double ret,amount;};
 using Tape=vector<T>;
 struct Stats {
@@ -30,7 +30,7 @@ struct Prefix {
   if(i==retained-1){up[0]=up[retained];down[0]=down[retained];}
   run=v>0?max(0,run)+1:v<0?min(0,run)-1:0;
  }
- bool pass(W w,double floor,double &g,double &b)const{
+ bool pass(W w,double floor,double &g,double &b,bool running=false,bool *signal=nullptr)const{
   if(!w.width()){if(!n)return false;w.l=min(n,20);}
   if(n<max(minimumSamples,w.width()))return false;
   int i=n%retained;
@@ -40,7 +40,9 @@ struct Prefix {
    double gain=up[i]-up[j],loss=down[i]-down[j];i=j;
    return size<0?gain<loss:gain>loss&&gain>=floor*loss;
   };
-  if(!block(w.m)||!block(w.s)||!block(w.l))return false;
+  bool match=block(w.m);
+  if(signal)*signal=match;
+  if((!match&&!running)||!block(w.s)||!block(w.l))return false;
   g=up[n%retained]-up[i];b=down[n%retained]-down[i];
   const bool pullbackOnly=!w.l&&w.s<=0&&w.m<=0&&w.width()<minimumSamples;
   if(!pullbackOnly && !(g>0&&g>=b*floor))return false;
@@ -60,7 +62,17 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
  for(int k=0;k<(int)in.size();){
   const auto&t=in[k];
   double g=0,b=0;
-  bool pass=book.pass(w,floor,g,b);
+  bool signal=false;
+  bool pass=book.pass(w,floor,g,b,w.nextCount&&left>0,&signal);
+  if(w.nextCount){
+   if(!signal && !left)armed=false;
+   if(armed&&!left)pass=false;
+   if(pass){
+    if(!armed){left=w.nextCount;armed=true;}
+    --left;
+    if(!left&&!signal)armed=false;
+   }
+  }
   int f=t.start>=cut;auto&r=total.fold[f];
   if(pass)admitted=true;
   if(pass&&w.p){
@@ -98,7 +110,14 @@ int main(int argc,char**argv){
   if(argc>2) minimumSamples=stoi(argv[2]);
   if(minimumSamples<1||minimumSamples>250)return 2;
   if(!(cin>>warm>>cut>>finish)||warm<0||cut<=warm||finish<=cut)return 2;
-  const auto choices=grid(argc>3&&string(argv[3])=="base",argc>4&&string(argv[4])=="--extended");
+  const bool base=argc>3&&string(argv[3])=="base";
+  const bool withNext=argc>4&&string(argv[4])=="--next";
+  vector<W> choices;
+  if(withNext){
+   for(int l=base?10:0;l<=(base?50:20);l+=10)for(int s:{0,4,8,12,-4,-8})
+    for(int m:{1,2,3,4,5,-1,-2,-3,-4,-5})for(int count=1;count<=5;++count)
+     choices.push_back({l,s,m,0,count});
+  }else choices=grid(base,argc>4&&string(argv[4])=="--extended");
   vector<Pair> rows(choices.size());
   int count;double floor;
   while(cin>>count){
@@ -117,7 +136,9 @@ int main(int argc,char**argv){
   cout.precision(15);
   for(size_t j=0;j<choices.size();j++)for(int f:{0,1}){
    auto w=choices[j];auto r=rows[j].fold[f];
-   cout<<w.l<<','<<w.s<<','<<w.m<<','<<w.p<<','<<f<<','<<r.lanes<<','<<r.eligible<<','<<r.paused<<','<<r.n<<','<<r.gp<<','<<r.gl<<','<<r.cashGp<<','<<r.cashGl<<'\n';
+   cout<<w.l<<','<<w.s<<','<<w.m<<','<<w.p<<',';
+   if(withNext)cout<<w.nextCount<<',';
+   cout<<f<<','<<r.lanes<<','<<r.eligible<<','<<r.paused<<','<<r.n<<','<<r.gp<<','<<r.gl<<','<<r.cashGp<<','<<r.cashGl<<'\n';
   }
   return 0;
  }
