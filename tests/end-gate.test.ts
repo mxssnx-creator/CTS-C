@@ -84,7 +84,7 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.ok(proof, "the Exec proof records the additional End evaluation")
     assert.equal(proof.count,20)
     assert.equal(proof.required,20)
-    assert.equal(proof.windowScope,"config","the final gate uses the same pooled per-configuration scope as the stages")
+    assert.equal(proof.windowScope,"context","the final gate uses this exact Exec lane’s closed entries")
     assert.ok(proof.minPF>1, "the TP-step progressive Exec floor is strictly profitable")
     assert.equal(proof.blockPolicyKey,blockPolicyKey({long:20,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])

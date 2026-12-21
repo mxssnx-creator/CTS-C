@@ -1,5 +1,9 @@
 import type { ExecutionIntent } from "./types"
 
+/** Keep independent live positions moving in one executor cycle without
+ * allowing one candle burst to create an unbounded exchange request batch. */
+export const DEFAULT_INTENT_BATCH_LIMIT = 8
+
 export interface IntentPolicyContext {
   activePositionIds: ReadonlySet<string>
   /** Engine intent IDs found by exact lookup in the durable venue journal. */
@@ -9,6 +13,8 @@ export interface IntentPolicyContext {
   maxEntryAgeMs?: number
   maxAddAgeMs?: number
   limit?: number
+  /** At most this many ordered intents from one owned position in one cycle. */
+  perPositionLimit?: number
 }
 export interface IntentPlan {
   ready: ExecutionIntent[]
@@ -21,8 +27,9 @@ export interface IntentPlan {
 export function planExecutionIntents(intents: readonly ExecutionIntent[], context: IntentPolicyContext): IntentPlan {
   const entryAge = context.maxEntryAgeMs ?? 30_000
   const addAge = context.maxAddAgeMs ?? 30_000
-  const limit = context.limit ?? 10
-  if (!Number.isFinite(context.now) || !Number.isFinite(entryAge) || entryAge <= 0 || !Number.isFinite(addAge) || addAge <= 0 || !Number.isInteger(limit) || limit < 1) throw new Error("Invalid execution scheduling policy")
+  const limit = context.limit ?? DEFAULT_INTENT_BATCH_LIMIT
+  const perPositionLimit=context.perPositionLimit??Infinity
+  if (!Number.isFinite(context.now) || !Number.isFinite(entryAge) || entryAge <= 0 || !Number.isFinite(addAge) || addAge <= 0 || !Number.isInteger(limit) || limit < 1 || !(perPositionLimit===Infinity||Number.isInteger(perPositionLimit)&&perPositionLimit>=1)) throw new Error("Invalid execution scheduling policy")
   const rejected: IntentPlan["rejected"] = []
   const groups = new Map<string, ExecutionIntent[]>()
   const seen = new Set<string>()
@@ -50,7 +57,7 @@ export function planExecutionIntents(intents: readonly ExecutionIntent[], contex
   const ready: ExecutionIntent[] = []
   for (const {items} of ordered) {
     if ((context.retryAt?.get(items[0].id) ?? 0) > context.now) continue
-    for (const intent of items) {
+    for (const intent of items.slice(0,perPositionLimit)) {
       ready.push(intent)
       if (ready.length === limit) return { ready, rejected }
     }

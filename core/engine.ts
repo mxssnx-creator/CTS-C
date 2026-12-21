@@ -119,10 +119,10 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     settings.catalog.stageMinPfGrowthFactor = Number.isFinite(legacy) ? legacy / 10 : 1
   }
   delete settings.catalog.stageMinPfGrowthPct
-  if(input.stageWindowScope===undefined)settings.stageWindowScope=settings.stageGateMode==="exec-branches"?"config":"context"
+  if(input.stageWindowScope===undefined)settings.stageWindowScope="context"
   if (!settings.connectionId || settings.symbols.length < 1 || settings.symbols.length > 500 || settings.symbols.some(s => !/^[A-Z0-9]{1,30}-USDT$/.test(s))) throw new Error("Invalid connection or symbols")
   if(!['continuous-ancestors','processed-sets','parent-branches','exec-branches'].includes(settings.stageGateMode??''))throw new Error('Invalid stage gate mode')
-  settings.stageWindowScope??="config";settings.microStageWindowScope??="inherit"
+  settings.stageWindowScope??="context";settings.microStageWindowScope??="inherit"
   if(!["context","config","both"].includes(settings.stageWindowScope)||!["inherit","context","config","both"].includes(settings.microStageWindowScope))throw new Error("Invalid stage window scope")
   if(!['independent','real-mirror'].includes(settings.liveEntryMode??''))throw new Error('Invalid Live entry mode')
   settings.symbols = [...new Set(settings.symbols)]
@@ -787,7 +787,7 @@ export class TradingEngine {
   private stageScope(config:StrategyConfig):StageWindowScope{
     const {stageWindowScope,microStageWindowScope}=this.state.settings
     return (config.range==="Micro"||config.range==="Low-Range")&&microStageWindowScope&&microStageWindowScope!=="inherit"
-      ? microStageWindowScope : stageWindowScope??"config"
+      ? microStageWindowScope : stageWindowScope??"context"
   }
   private configWindowKey(lane:LaneState):string{
     const {config,coordination,stage,symbol,direction}=lane

@@ -4,7 +4,7 @@ import { getHeapStatistics } from 'node:v8'
 import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
 import { connectionClient, connectionCredentials,type Balance,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
-import { planExecutionIntents } from './runtime-policy'
+import { DEFAULT_INTENT_BATCH_LIMIT, planExecutionIntents } from './runtime-policy'
 import { closedHistory, planHistory, validateHistory, type HistoryPlan } from './history'
 import { DEFAULT_WARMUP_CANDLES } from './history-policy.mjs'
 import { DemoExecutor } from './executor'
@@ -346,7 +346,7 @@ export class TerminalRuntime {
     const submittedIntentIds=new Set(intents.filter(intent=>this.store.hasExecutionIntent(intent.connectionId,intent.id)).map(intent=>intent.id))
     const pending=intents.filter(intent=>this.control.exchangeExecution||intent.kind==='close'||submittedIntentIds.has(intent.id))
     const now=Date.now()
-    const plan=planExecutionIntents(pending,{activePositionIds:this.engine.activeLivePositionIds(),submittedIntentIds,retryAt:this.executionRetryAt,now,limit:1})
+    const plan=planExecutionIntents(pending,{activePositionIds:this.engine.activeLivePositionIds(),submittedIntentIds,retryAt:this.executionRetryAt,now,limit:DEFAULT_INTENT_BATCH_LIMIT,perPositionLimit:1})
     const events:EngineEvent[]=[]
     for(const rejection of plan.rejected){
       this.executionRetryAt.delete(rejection.id)
@@ -570,7 +570,7 @@ export class TerminalRuntime {
       positionCount:live.open,positionDisplayLimit:1000,microMarketData:this.marketDataStatus(),metricScope:'Active sets use the current configuration and gates. Lifetime PF and Live-paper totals retain all recorded cohorts and losses. Recent Live-paper closes have a separate 1,000-row history. Legacy fees remain unavailable when the old checkpoint lacks complete totals. Exchange equity and owned fills are reported separately.',
       coordinationStats:s.coordinationStats,
       engine:{laneGuard:s.laneGuard,processedCandles:s.processedCandles,catalogCount:s.catalogCount,symbolCount:s.symbolCount,lanes:s.lanes.slice(0,500),maxDrawdownPct:s.maxDrawdownPct,equityHistory:s.equityHistory,symbolFees:s.settings.symbolFees??{},feeReadFailures:this.control.feeReadFailures,feeCheckedAt:this.control.feeCheckedAt,feeFallbackSymbols:s.settings.symbols.filter(symbol=>!s.settings.symbolFees?.[symbol])},
-      execution:{lots:ownedLots,intents:this.store.intents(100),summary:{...this.executor.summary(ownedLots),dispatchIntervalMs:EXECUTION_INTERVAL_MS},comparison:this.executor.comparison(ownedLots)},lastReplay:this.store.get('lastReplay')}
+      execution:{lots:ownedLots,intents:this.store.intents(100),summary:{...this.executor.summary(ownedLots),dispatchIntervalMs:EXECUTION_INTERVAL_MS,dispatchBatchLimit:DEFAULT_INTENT_BATCH_LIMIT},comparison:this.executor.comparison(ownedLots)},lastReplay:this.store.get('lastReplay')}
   }
 }
 const shared=globalThis as typeof globalThis&{__ctscRuntimes?:Map<ConnectionId,TerminalRuntime>}
