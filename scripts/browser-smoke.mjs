@@ -15,7 +15,7 @@ import {DEFAULT_LOW_RANGE_SOURCES} from '../shared/cts-indications/low-range-cat
 const directory=await mkdtemp(join(tmpdir(),'ctsc-browser-')),password=randomBytes(24).toString('hex')
 const listener=createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const port=listener.address().port;await new Promise(r=>listener.close(r))
 const origin=`http://127.0.0.1:${port}`
-const engine=new TradingEngine({symbols:['BTC-USDT'],stageLastN:{base:2,main:2,real:2},stageMinPF:{base:1,main:1,real:1},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['MA_Cross']}})
+const engine=new TradingEngine({symbols:['BTC-USDT'],stageGateMode:'exec-branches',stageLastN:{base:2,main:2,real:2},stageMinPF:{base:1,main:1,real:1},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['MA_Cross'],strategyExecWindows:{base:{selected:[{long:10,short:0,last:1}]},main:{selected:[{long:0,short:0,last:1}]},real:{selected:[{long:0,short:0,last:1}]},exec:{selected:[{long:0,short:0,last:1}]}}}})
 engine.processCandles('BTC-USDT',Array.from({length:900},(_,i)=>{const price=100+8*Math.sin(i/9);return {timestamp:1700000040000+i*60000,open:price,high:price,low:price,close:price,volume:1}}))
 const store=new StateStore(join(directory,'cts-c.sqlite'));store.saveEngineJSON(engine.serializeState(),[{type:'fixture',reason:'Isolated deterministic UI fixture; zero exchange activity'}],engine.settings);store.close()
 const transport=join(directory,'fixture-market.mjs')
