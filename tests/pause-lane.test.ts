@@ -4,13 +4,13 @@ import { TradingEngine, DEFAULT_ENGINE_SETTINGS } from "../core/engine"
 import { checkExecWindows, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES } from "../core/last-n-grid"
 import type { Candle } from "../core/types"
 
-test("each default stage has an independent Pause lane and all Pause lengths remain in use",()=>{
+test("default stages keep independent Pause lanes and cover Pause lengths 1–5",()=>{
   const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
   const allPauses=new Set<number>()
   for(const stage of EXEC_EVALUATION_STAGES){
     const pauseRows=windows[stage].selected!.filter(row=>row.pause)
     assert.ok(pauseRows.length>0,stage+" has at least one separate Pause lane")
-    assert.ok(pauseRows.some(row=>row.pause===1&&row.last>0&&row.short===0),stage+" has the added generic Pause 1 lane")
+    assert.ok(pauseRows.every(row=>row.last>0),stage+" only pauses a nonzero Last lane")
     for(const row of pauseRows)allPauses.add(row.pause!)
   }
   assert.deepEqual(allPauses,new Set([1,2,3,4,5]))
