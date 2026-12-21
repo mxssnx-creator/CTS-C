@@ -5,12 +5,21 @@ import { createServer } from 'node:net'
 import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
+import { MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
 import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn } from './launcher-flags.mjs'
 
 /** 120 s; a large checkpoint restores slower (1.8 GB took 231 s), so `CTS_STARTUP_TIMEOUT_MS` may raise it, never lower it. */
 export const STARTUP_REQUEST_TIMEOUT = Math.max(120_000, Math.min(1_800_000, Number(process.env.CTS_STARTUP_TIMEOUT_MS) || 0))
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
+// Leave two days inside the VST endpoint's observed 14-day 1m history horizon
+// so the first backward page does not begin before data is available.
+export const DEFAULT_X02_WARMUP_CANDLES = 12 * 1440
+export function historyCandlesFromArgs(argv = process.argv) {
+  const historyIndex = argv.indexOf('--history-candles')
+  const historyCandles = historyIndex < 0 ? DEFAULT_X02_WARMUP_CANDLES : Number(argv[historyIndex + 1])
+  if (!validWarmupCount(historyCandles)) throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
+  return historyCandles
+}
 export class RunnerRequestError extends Error {
   constructor(context, status, code) {
     super(`${context}: HTTP ${status}${code ? ` (${code})` : ''}`)
@@ -163,8 +172,7 @@ export async function runX02() {
     if (!canContinue()) return
     const symbolsIndex=process.argv.indexOf('--symbols'),symbolCount=symbolsIndex<0?50:Number(process.argv[symbolsIndex+1])
     if(!Number.isInteger(symbolCount)||symbolCount<1||symbolCount>500)throw new Error('--symbols must be 1..500')
-    const historyIndex=process.argv.indexOf('--history-candles'),historyCandles=historyIndex<0?DEFAULT_WARMUP_CANDLES:Number(process.argv[historyIndex+1])
-    if(!validWarmupCount(historyCandles))throw new Error(`--history-candles must be ${MIN_WARMUP_CANDLES}..${MAX_WARMUP_CANDLES}`)
+    const historyCandles = historyCandlesFromArgs()
     // Run choices (the same flags as the x01 launcher): --volume-factor (default .01, applied to the verified wallet balance / 5),
     // the strategy restriction flags (--ranges, --range-tp, --exit-modes, ...), --symbol-selection,
     // --min-quote-volume and --preset <file> (settings, applied last). Without restriction flags the full saved catalog runs. Everything else is kept.
