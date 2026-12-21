@@ -361,6 +361,8 @@ export function validateObservedCandles(candles:readonly Candle[]):void{
     previous=candle.timestamp
   }
 }
+const DIRECT_MIN_CLOSES = 4
+
 export class TradingEngine {
   private stageCloseObserver?: (trade: Readonly<ClosedTrade>) => void
   private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;timestamp:number;reason:StageDecisionReason}>) => void
@@ -912,9 +914,9 @@ export class TradingEngine {
     const settings = this.state.settings
     const ownBlocks = config?.branch?.windows?.[source]
     const minPF = this.stageMinimum(config, source)
-    // Zero disables signed filters only. The first closed result starts the
-    // independent PF evaluation, which grows to the last 20 closed results.
-    if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true}
+    // Zero disables signed filters only. Collect immediately, but never promote
+    // with fewer closes than the first nonzero Short preset. Include the minimum in the persisted lane identity.
+    if (ownBlocks && blockRequired(ownBlocks)===0) return {required:Math.min(20,settings.maxSamples), minPF, blocks:undefined, direct:true, minimum:DIRECT_MIN_CLOSES}
     if (ownBlocks) return { required: blockRequired(ownBlocks), minPF, blocks: ownBlocks }
     if (source === "exec") return { required: 1, minPF, blocks: undefined }
     const own = config?.stageLastN?.[source]
@@ -925,10 +927,10 @@ export class TradingEngine {
     const { required, minPF, blocks, direct } = this.stageWindowPolicy(lane?.config, source)
     const scope=lane&&!exact?this.stageScope(lane.config):"context"
     const context=lane&&scope!=="config"?this.contextEvidence(lane,before):undefined
-    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
+    if(!lane||scope==="context")return windowMetrics(context,direct ? Math.max(DIRECT_MIN_CLOSES,Math.min(required,context?.samples.length??0)) : required,minPF,blocks)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const configEvidence=this.configWindows.evidence(lane,before,(blocks?blockRequired(blocks):required)+autoHistory)
-    const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
+    const width=direct ? Math.max(DIRECT_MIN_CLOSES,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
     const wide=windowMetrics(configEvidence,width,minPF,blocks)
     if(scope==="config")return {...wide,windowScope:scope,windowKey:this.configWindowKey(lane)}
     const own=windowMetrics(context,width,minPF,blocks)
@@ -1007,7 +1009,7 @@ export class TradingEngine {
     if (proof.stage!==source||!proof.qualified||!passedRatio(proof)||(proof.windowScope??"context")!==scope||
         !Number.isFinite(proof.checkedAt)||proof.checkedAt<=0||typeof proof.profitFactor!=="number"||
         !Number.isFinite(proof.profitFactor)||proof.profitFactor<floor||proof.minPF!==floor||
-        proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<1||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
+        proof.count!==proof.required||(direct ? !Number.isInteger(proof.required)||proof.required<DIRECT_MIN_CLOSES||proof.required>required : proof.required!==(blocks?blockRequired(blocks):required))||
         !matchesBlockKey(proof.blockPolicyKey,blocks)||(proof.maxDrawdownPct??0)!==(cap??0)) return false
     if (cap!==undefined&&(!Number.isFinite(proof.drawdownPct)||proof.drawdownPct!<0||proof.drawdownPct!>cap)) return false
     const wide = proof.configWindow
@@ -1513,6 +1515,8 @@ export class TradingEngine {
       // Direct Base owns its positions from the first opportunity. Never copy
       // probe returns into it or revisit it when resuming measured siblings.
       if (windows[0]?.required===0) visit(plan.baseConfig(geometry,windows[0],true),coordination,"base")
+      // Only measured siblings and Axis need a separate observation tape.
+      if (windows.length===1 && windows[0].required===0 && !(coordination==="normal" && s.coordinations.axis.enabled)) continue
       const observation = this.cachedLane(symbol,geometry.id,direction,coordination,"base") ??
         this.lane(symbol,geometry,direction,coordination,"base",true)
       if (observation.open || observation.lastTimestamp >= candle.timestamp) {
