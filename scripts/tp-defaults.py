@@ -1,4 +1,4 @@
-"""Screen one comparable replay cohort at a time. Pass one JSON file per market."""
+"""Screen one comparable replay cohort while preserving each Base lane identity."""
 import argparse
 import collections
 import csv
@@ -6,16 +6,19 @@ import json
 import re
 import sys
 
+GEOMETRY = re.compile(r"v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)")
+
+
 def screen(paths):
     totals = collections.defaultdict(collections.Counter)
     passed = collections.defaultdict(list)
-    markets = collections.defaultdict(set)
     seen = set()
     cohort = None
     for path in paths:
-        with open(path) as stream:
+        with open(path, encoding="utf-8") as stream:
             run = json.load(stream)
-        signature = [run.get(k) for k in ('coord','plan','lookbacks','endWindow','autoPf','warmup','split')]
+        signature = [run.get(k) for k in ('coord', 'plan', 'lookbacks', 'endWindow', 'autoPf',
+                                          'minStageSamples', 'warmup', 'split')]
         if cohort is not None and cohort != signature:
             raise ValueError('Separate runs with different replay settings')
         cohort = signature
@@ -24,50 +27,61 @@ def screen(paths):
         seen.add(run['symbol'])
         if 'baseSets' not in run:
             raise ValueError('Replay lacks validated Base sets. Rerun thin-engine.mjs.')
-        for geometry in run.get('geometries', []):
-            match = re.fullmatch(r'v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)',geometry)
-            if not match:
-                raise ValueError(geometry)
-            totals[(*match.groups()[:4],geometry)].update({})
-        ids = set()
+
         for item in run['baseSets']:
-            if item['id'] in ids or not (item['count'] > 0 and item['profit'] > 0 and
-                    item['loss'] >= 0 and item['floor'] >= 1 and
-                    item['profit'] >= item['floor'] * item['loss']):
-                raise ValueError('Duplicate or invalid Base evidence')
-            ids.add(item['id'])
-            geometry = item['config'].split('.branch2.')[0]
-            passed[geometry].append(item)
-            markets[geometry].add(run['symbol'])
-            match = re.fullmatch(r'v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)',geometry)
-            if not match:
-                raise ValueError(geometry)
-            totals[(*match.groups()[:4],geometry)].update({})
-        for key, row in run['rows'].items():
-            _, stage, config = key.split('|')
+            identity = (run['symbol'], item['config'], item['side'])
+            if identity in passed and any(row['id'] == item['id'] for row in passed[identity]):
+                raise ValueError('Duplicate Base evidence')
+            if not (item['count'] > 0 and item['profit'] > 0 and item['loss'] >= 0 and
+                    item['floor'] >= 1 and item['profit'] >= item['floor'] * item['loss']):
+                raise ValueError('Invalid Base evidence')
+            if not GEOMETRY.fullmatch(item['config'].split('.branch2.')[0]):
+                raise ValueError(item['config'])
+            passed[identity].append(item)
+
+        # laneRows retains exact signed Last-N branch and direction. Older replay
+        # files still work, but are labeled direction=all because they lack this detail.
+        rows = run.get('laneRows')
+        if rows is None:
+            rows = {key + '|all': value for key, value in run['rows'].items()}
+            for item in run['baseSets']:
+                legacy_identity = (run['symbol'], item['config'], 'all')
+                passed[legacy_identity].append(item)
+        for key, row in rows.items():
+            parts = key.split('|', 3)
+            if len(parts) != 4:
+                raise ValueError('Expected fold, stage, exact lane config, and direction')
+            fold, stage, config, direction = parts
             if stage != 'base':
                 continue
+            identity = (run['symbol'], config, direction, int(fold))
             geometry = config.split('.branch2.')[0]
-            match = re.fullmatch(r'v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)',geometry)
-            if not match:
-                raise ValueError('Expected static TP and SL steps in '+geometry)
-            group = (*match.groups()[:4],geometry)
-            totals[group].update(row)
-    for group, row in sorted(totals.items()):
-        ret = row['g']/row['l'] if row['l'] else None
-        cash = row['cg']/row['cl'] if row['cl'] else None
-        sets = passed[group[-1]]
+            if not GEOMETRY.fullmatch(geometry):
+                raise ValueError(geometry)
+            totals[identity].update(row)
+
+    for (symbol, config, direction, fold), row in sorted(totals.items()):
+        geometry = config.split('.branch2.')[0]
+        match = GEOMETRY.fullmatch(geometry)
+        indication, step_range, tp, sl, _ = match.groups()
+        sets = passed[(symbol, config, direction)]
         gain = sum(x['profit'] for x in sets)
         loss = sum(x['loss'] for x in sets)
-        gate = gain/loss if loss else 'no losses' if gain else ''
-        yield [*group,len(sets),len(markets[group[-1]]),gate,
-               min((x['floor'] for x in sets),default=''),max((x['floor'] for x in sets),default=''),
-               row['post'],ret,cash,'accept' if sets else 'collect']
+        gate = gain / loss if loss else 'no losses' if gain else ''
+        yield [indication, step_range, tp, sl, geometry, config, direction,
+               'first' if fold == 0 else 'second', symbol, len(sets), gate,
+               min((x['floor'] for x in sets), default=''), max((x['floor'] for x in sets), default=''),
+               row['post'], row['g'] / row['l'] if row['l'] else None,
+               row['cg'] / row['cl'] if row['cl'] else None,
+               'review' if sets else 'collect']
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('paths',nargs='+')
+    parser.add_argument('paths', nargs='+')
     args = parser.parse_args()
     writer = csv.writer(sys.stdout)
-    writer.writerow(['Indication','Range','TP','SL','Exact geometry','Valid Base sets','Valid markets','Base PF','Floor min','Floor max','Later closes','Later PF','Later cash PF','Default review'])
+    writer.writerow(['Indication', 'Range', 'TP', 'SL', 'Geometry', 'Exact branch config', 'Direction', 'Fold', 'Symbol',
+                     'Valid Base sets', 'Base PF', 'Floor min', 'Floor max',
+                     'Later closes', 'Later PF', 'Later cash PF', 'Default review'])
     writer.writerows(screen(args.paths))
