@@ -85,11 +85,16 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
     assert.equal(proof.count,20)
     assert.equal(proof.required,20)
     assert.equal(proof.windowScope,"config","the final gate uses the same pooled per-configuration scope as the stages")
-    assert.ok(proof.minPF>=1, "the End evaluation carries its own resolved PF floor")
+    assert.ok(proof.minPF>1, "the TP-step progressive Exec floor is strictly profitable")
     assert.equal(proof.blockPolicyKey,blockPolicyKey({long:0,short:20,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
-    assert.ok(proof.checks?.every(check=>check.qualified&&check.profitFactor!>=check.minPF),"each independent End window clears its own PF floor")
+    assert.ok(proof.checks?.every(check=>check.minPF>1&&check.qualified&&check.profitFactor!>=check.minPF),"every independent End window clears its own above-neutral PF floor")
   }
+  const validatedExec=gated.engine.snapshot().stages.find(stage=>stage.stage==="exec")?.validatedWindow
+  assert.ok(validatedExec&&validatedExec.sets>0,"Exec reports its validated Sets separately")
+  assert.ok(validatedExec.minPF!==null&&validatedExec.minPF>1,"every validated Exec Set carries its own above-neutral floor")
+  assert.ok(validatedExec.pfState==="no-losses"||(validatedExec.profitFactor??0)>1,"pooled validated Exec PF stays above 1")
+  assert.equal(validatedExec.meetsMinPF,true)
   assert.ok(gated.engine.snapshot().stages.find(stage=>stage.stage==="live")?.validatedWindow,
     "Live exposes the rolling Exec-window check on its own realized outcomes")
   const funded=gated.engine.exportState().lanes
