@@ -8,6 +8,7 @@ import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES } from "@/shared/cts-indicat
 import { INVERSE_CONTINUATION_SOURCES } from "@/shared/cts-indications/inverse-sources"
 import { EXEC_PROFILES } from "@/core/exec-profile"
 import execDcaTrendPreset from "@/research-data/exec-dca-trend-preset.json"
+import allTight from "@/research-data/all-tight-steps.json"
 import qualifiedTrend from "@/research-data/qualified-trend.json"
 import trendSarReference from "@/research-data/exec-trend-sar-reference.json"
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, RSI_CONTINUATION_SOURCES, SAR_CONTINUATION_SOURCES, THIN_OSCILLATOR_SOURCE_IDS } from "@/shared/cts-indications/oscillator-sources"
@@ -260,6 +261,11 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             setDraft(current=>({...current,...structuredClone(qualifiedTrend)}))
             setMessage("Paper replay defaults prepared for Trend TP 10, 12, 16 and 20 with Long 5 on Exec End and Live. Other steps retain the global Long windows. Review before saving.")
           }}>Prepare qualified Trend replay</button>
+          <button type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
+            dirtyRef.current=true; setDirty(true); setError(null)
+            setDraft(current=>({...current,...structuredClone(allTight)}))
+            setMessage("Research selection prepared for all 19 tight range and TP pairs. This also sets adaptive timing and Long 5 on Exec End and Live. Review before saving.")
+          }}>Prepare all tight TP steps</button>
           <button type="button" className="terminal-button" disabled={busy || saving} onClick={()=>{
             dirtyRef.current=true; setDirty(true); setError(null)
             setDraft(current=>({...current,...structuredClone(execDcaTrendPreset)}))

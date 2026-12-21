@@ -75,6 +75,18 @@ export function technicalSignal(state:SignalState,bar:Candle,type:string,period:
     if(flowTypes.has(type)&&atr!==undefined)signal=flowSignal(s.bars,bar,type,fast,atr,fast-slow)
     if(type==='Trend'){if(long)signal='long';else if(short)signal='short'}
     if(type==='Trend_ADX'&&s.adx!==undefined&&s.adx>=20){if(long&&s.plus!>s.minus!)signal='long';else if(short&&s.minus!>s.plus!)signal='short'}
+    if ((type==='Micro_Wick'||type==='Micro_Drive') && atr!==undefined && atr>=prior.close*.0035 &&
+        bar.volume>prior.volume && prior.volume>0 && bar.high>bar.low) {
+      // Only a completed bar can reclaim a prior extreme or confirm expansion.
+      const location=(bar.close-bar.low)/(bar.high-bar.low)
+      if(type==='Micro_Wick'){
+        if(bar.low<prior.low-atr*.25 && bar.close>prior.low && bar.close>bar.open && location>=.75)signal='long'
+        if(bar.high>prior.high+atr*.25 && bar.close<prior.high && bar.close<bar.open && location<=.25)signal='short'
+      }else if(bar.high-bar.low>=1.5*atr){
+        if(long && bar.close>prior.high && location>=.85)signal='long'
+        if(short && bar.close<prior.low && location<=.15)signal='short'
+      }
+    }
     if(type==='Trend_Efficiency'){
       let distance=0
       for(let i=channelStart+1;i<s.bars.length;i++)distance+=Math.abs(s.bars[i].close-s.bars[i-1].close)
