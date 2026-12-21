@@ -27,6 +27,7 @@ import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Sta
 
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
+import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
 import { comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
@@ -307,11 +308,12 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
+              {execEnabled&&<MultiChoice title="Exec End Short windows" description="Every selected closed-position count is evaluated independently per Set. All selected windows must clear the effective Exec End PF before the Set can continue to Live." values={EXEC_END_COUNT_OPTIONS} selected={selected("execEndCounts")} onChange={value=>change("execEndCounts",value.map(Number))}/>}
             </div>
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
               <summary className="cursor-pointer">Exec End and Live continuation by TP step</summary>
-              <p className="my-2">Each gate uses its own closed samples. Unlisted steps inherit the global End count. Global zero disables both gates.</p>
+              <p className="my-2">Unlisted steps evaluate every selected global count independently. TP overrides use one count per stage. Global zero disables both gates.</p>
               <div className="flex items-center gap-2">
                 <label>TP step <input className="terminal-input w-20" type="number" min={1} step={1} value={endStep} onChange={e=>setEndStep(Number(e.target.value))}/></label>
                 <button type="button" className="underline" disabled={!Number.isSafeInteger(endStep)||endStep<1||!!endWindows[endStep]}

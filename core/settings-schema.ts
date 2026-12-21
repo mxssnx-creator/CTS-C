@@ -1,4 +1,4 @@
-import {checkTpEndWindows,type TpEndWindows} from "./tp-end"
+import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkTpEndWindows,type TpEndWindows} from "./tp-end"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
 import { checkStageCoordinations } from "./stage-branches"
@@ -44,7 +44,7 @@ export const DEFAULTS: Record<string, unknown> = {
   stageWindowScope: "context", microStageWindowScope: "inherit",
   stageBlocks: {}, strategyLastNGrid: {}, strategyExecWindows: DEFAULT_EXEC_WINDOWS, strategyStageCoordinations: {},
   liveEntryMode: "independent",
-  baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndMinPF: DEFAULT_EXEC_MIN_PF,
+  baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndCounts: [...DEFAULT_EXEC_END_COUNTS], execEndMinPF: DEFAULT_EXEC_MIN_PF,
   tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1,
   /** Minimum PF per range; a listed range can only raise the TP-step and progressive stage floors. */
   tpEndWindows: {} as TpEndWindows,
@@ -95,7 +95,7 @@ export const NUMERIC_FIELDS = [
 ]
 export const EXEC_PF_FIELD = { key: "execMinPF", label: "Exec → Live minimum PF", min: 1, max: 999, step: 0.01 }
 export const EXEC_END_FIELDS = [
-  { key: "execEndWindow", label: "Exec End Short count before execution (0 = off)", min: 0, max: 250, step: 1 },
+  { key: "execEndWindow", label: "Exec End gate switch (0 = off)", min: 0, max: 250, step: 1 },
   { key: "execEndMinPF", label: "Exec End minimum PF floor", min: 1, max: 999, step: 0.01 },
 ]
 export const PF_POLICY_FIELDS = [
@@ -154,6 +154,7 @@ export const EXECUTION_FIELDS = [
   { key: "volumeFactor", label: "Volume factor", min: 0.000001, max: 100, step: 0.000001 },
 ]
 const ARRAY_FIELDS: Record<string, readonly (string | number)[]> = {
+  execEndCounts: EXEC_END_COUNT_OPTIONS,
   strategyEnabledRanges: RANGES, strategyTpSteps: STEPS, strategySlRatios: RATIOS,
   strategyStopDistancePcts: SELECTABLE_STOP_DISTANCE_PCTS, strategyTrailDistancePcts: SELECTABLE_TRAIL_DISTANCE_PCTS,
   strategyExitModes: MODES, strategyIndicationTypes: INDICATIONS,
@@ -283,7 +284,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
-      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
         continue
@@ -311,6 +312,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = rangeStepList(value, key)
     } else if (key === "tpEndWindows") {
       output[key]=checkTpEndWindows(value)
+    } else if (key === "execEndCounts") {
+      output[key]=checkExecEndCounts(value)
     } else if (key === "rangeMinPF") {
       output[key] = checkRangeMinPF(value)
     } else if (arrayOptions) {
@@ -424,7 +427,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     normalVolumeRatio:s.volumeRatios?.normal??1,axisVolumeRatio:s.volumeRatios?.axis??1,blockVolumeFactor:s.volumeRatios?.block??1,dcaVolumeRatio:s.volumeRatios?.dca??1,relateVolumeRatio:s.volumeRatios?.relate??1,
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
     tpEndWindows:structuredClone(s.tpEndWindows??{}),
-    baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
+    baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndCounts:[...(s.execEndCounts??DEFAULT_EXEC_END_COUNTS)],execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
     variantBlockEnabled:s.coordinations.block.enabled,variantDcaEnabled:s.coordinations.dca.enabled,axisPrevEnabled:s.coordinations.axis.enabled,
     blockVolumeRatio:s.coordinations.block.ratio,axisPrevious:s.coordinations.axis.previous,axisLast:s.coordinations.axis.last,axisOutcome:s.coordinations.axis.outcome,axisReferenceStage:s.coordinations.axis.reference??'same-stage',
     blockBehavior:s.coordinations.block.behavior??"pyramid",blockSize:s.coordinations.block.size??3,blockPauseRounds:s.coordinations.block.pauseRounds??1,blockMaxMultiplier:s.coordinations.block.maxMultiplier??3,
