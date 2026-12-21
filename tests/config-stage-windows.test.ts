@@ -240,8 +240,9 @@ test("Micro override requires both windows and setting edits cannot reuse derive
   assert.throws(()=>validateConfiguration({stageWindowScope:"other"},{partial:true}),/stageWindowScope/)
 })
 
-test("new terminal settings isolate market lanes and old Exec inputs retain pooled compatibility",()=>{
+test("new and implicit Exec settings isolate every market lane unless pooling is explicitly selected",()=>{
   assert.equal(validateEngineSettings().stageWindowScope,"context")
-  assert.equal(validateEngineSettings({stageGateMode:"exec-branches"}).stageWindowScope,"config")
+  assert.equal(validateEngineSettings({stageGateMode:"exec-branches"}).stageWindowScope,"context")
+  assert.equal(validateEngineSettings({stageGateMode:"exec-branches",stageWindowScope:"config"}).stageWindowScope,"config")
   assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"context")
 })
