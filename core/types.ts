@@ -23,6 +23,7 @@ export interface StrategyConfig {
   roundTripCostPct?: number; maxHoldMinutes?: number; trailDistancePct?:number
   indicationSourceId?:string
   autoPfFloor?:number
+  adaptiveTiming?: boolean
   autoPfPolicy?: AutoPfPolicy
   execProfile?: ExecProfile["id"]
   branch?: { geometryId: string; ancestors: readonly { configId: string; coordination: Coordination }[]; windows?: Partial<Record<EvaluationStage, BlockPolicy>> }
@@ -144,6 +145,7 @@ export interface ClosedTrade {
   parentPositionId?:string
 }
 export interface LaneState {
+  timing?: import("./set-timing").SetTiming
   /** One observation stream for Base policies that do not affect entries or exits. */
   baseObservation?:true
   /** Internal Normal reference, never funded or counted as active Live execution. */
