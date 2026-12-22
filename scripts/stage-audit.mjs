@@ -6,6 +6,9 @@ import { TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG } from '../
 import { applyFlatSettings } from '../core/flat-settings.ts'
 import { endEvidenceMinimum, tpEndFloor } from '../core/tp-end.ts'
 import assert from 'node:assert/strict'
+import {historicalPortedSignals,marketReferenceBars,newSignalState} from '../core/replay.ts'
+import {ensembleUsesBtc} from '../shared/cts-indications/ensemble-sources.ts'
+import {proofAudit} from './proof-audit.mjs'
 
 const [input,preset,output,...args]=process.argv.slice(2)
 const [index=0,workers=1,warmup=5,days=3,offset=0]=args.map(Number)
@@ -74,6 +77,9 @@ function add(table,key,net,cash,cost=0){
   r.cg+=Math.max(0,cash);r.cl+=Math.max(0,-cash);r.fees+=cost
 }
 let end
+const useBtc=process.env.CTS_BTC_REFERENCE==='1',auditProofs=process.env.CTS_PROOF_AUDIT==='1'
+const btcReference=useBtc?JSON.parse(readFileSync(join(input,'BTC-USDT.json'),'utf8')).slice(-width-offset*1440,offset?-offset*1440:undefined):undefined
+const referenceFrames=new Map()
 for(const file of files.filter((_,i)=>i%workers===index)){
   const start=performance.now(),symbol=file.slice(0,-5),bars=JSON.parse(readFileSync(join(input,file),'utf8')).slice(-width-offset*1440,offset?-offset*1440:undefined)
   end??=bars.at(-1).timestamp
@@ -81,7 +87,10 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   const {settings}=applyFlatSettings({...DEFAULT_ENGINE_SETTINGS,symbols:[symbol],catalog:structuredClone(STEP_ENGINE_CATALOG)},overrides,{symbolCount:files.length,historyCandles:width})
   assert(settings.stageWindowScope==='context' && ['inherit','context'].includes(settings.microStageWindowScope))
   const engine=new Engine(settings)
-  assert(!engine.signalsBySymbol.get(symbol).catalog.minute.ported.some(g=>g.usesReferences),'Peer-dependent signal requires synchronised market replay')
+  const groups=engine.signalsBySymbol.get(symbol).catalog.minute.ported
+  assert(groups.every(g=>!g.usesReferences||useBtc&&g.ids.every(id=>!/pair-|market-/.test(id)||ensembleUsesBtc(id))), 'Reference-dependent signal requires synchronised replay or explicit lagged BTC-only reference')
+  if(useBtc)assert(btcReference.length===bars.length&&btcReference.every((b,i)=>b.timestamp===bars[i].timestamp))
+  const proofChecks=auditProofs?proofAudit(engine):undefined
   const minStageSamples=settings.stageMinSamples, split=end-days*86400000, first=split-days*86400000
   const rows={},laneRows={},baseSets=[],decisions={},validated={},counts={},funnel={},inventory={},symbolsByStep={},opened=new Set()
   const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
@@ -110,6 +119,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     if(settings.stageEdgeEnabled)assert(p.edge.count>=12&&p.edge.profit>=p.minPF*p.edge.loss&&p.edge.profit>0)
   }
   engine.observeStageCloses(t=>{
+    proofChecks?.close(t)
     const lane=engine.state.lanes[t.laneId],c=lane.config,stage=t.stage
     if(widthGate)engine.settleStudy(lane,t)
     const gross=t.fills.reduce((sum,f)=>sum+(t.exitPrice-f.price)*f.quantity,0)*(t.direction==='long'?1:-1)
@@ -186,8 +196,19 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       }
     }
   })
-  engine.processCandles(symbol,bars,{eventLimit:0,allowExecution:false})
+  const options={eventLimit:0,allowExecution:false,eventObserver:proofChecks?.event}
+  if(useBtc && groups.some(g=>g.usesReferences)){
+    const prepared=new Map(),source=engine.signalsBySymbol.get(symbol)
+    for(const g of groups){
+      const state=engine.state.signals[source.portedKeys.get(g.minutes)]??=newSignalState()
+      let ref=referenceFrames.get(g.minutes)
+      if(!ref){ref=marketReferenceBars(undefined,btcReference,g.minutes);referenceFrames.set(g.minutes,ref)}
+      prepared.set(g.minutes,historicalPortedSignals(state,bars,g.minutes,g.ids,symbol,[{symbol:'BTC-USDT',bars:ref}]))
+    }
+    engine.processObservedCandles(symbol,bars,options,prepared)
+  }else engine.processCandles(symbol,bars,options)
   const snap=engine.snapshot({positionLimit:0,sharedReadOnly:true})
+  const proofAuditTotals=proofChecks?.finish(snap)
   const parents=new Map()
   for(const l of snap.lanes){
     const lane=engine.state.lanes[l.id],stage=l.stage
@@ -234,7 +255,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   }
   for(const f of [0,1])for(const field of ['post','g','l','cg','cl'])near(rows[f+'|exec|funded']?.[field]??0,rows[f+'|live|funded']?.[field]??0)
   const sources=Object.fromEntries(engine.configs.map(c=>[c.id,c.indicationSourceId??c.type]))
-  const data={symbol,control,...(widthGate?{widthGate,gateStages}:{}),offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
+  const data={symbol,control,...(proofAuditTotals?{proofAudit:proofAuditTotals}:{}),...(useBtc?{reference:"BTC preceding completed bar"}:{}),...(widthGate?{widthGate,gateStages}:{}),offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
     catalogCount:snap.catalogCount,costPct:engine.configs[0].roundTripCostPct,elapsed:performance.now()-start,peakKb:process.resourceUsage().maxRSS}
   if(snap.stages.find(row=>row.stage==='exec')?.endValidation)Object.assign(data,{endValidation:snap.stages.find(row=>row.stage==='exec').endValidation})
   if(endTapes)Object.assign(data,{endTapes})

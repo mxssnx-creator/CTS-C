@@ -847,7 +847,7 @@ test("TP summaries preserve independent floors, qualified sets, promotion and fu
     const rows=s.tpPf!
     assert.deepEqual(rows.map(r=>r.tpStep),[2,3,5])
     assert.equal(rows.reduce((a,r)=>a+r.sets,0),s.validatedWindow!.sets)
-    assert.equal(rows.reduce((a,r)=>a+r.later.closed,0),s.postStage?.closed??0)
+    assert.equal(rows.reduce((a,r)=>a+r.later.closed,0),s.postStage?.closed??s.continuation?.closed??0)
     assert.equal(rows.reduce((a,r)=>a+r.executed.closed,0),s.executed?.closed??s.fundedLive?.closed??0)
     for(const r of rows){
       const ids=new Set(Object.values(engine.exportState().lanes).filter(l=>l.config.tpStep===r.tpStep).map(l=>l.id))

@@ -178,6 +178,8 @@ export interface LaneState {
   costTotal?: number
   admittedClosed?:number;admittedProfit?:number;admittedLoss?:number;admittedNetPnl?:number
   executed?: SettledCohort
+  /** Cash coverage of actual admitted Live closes, independently of funding. */
+  liveContinuationCash?: {closed:number;profit:number;loss:number}
   postStage?: SettledCohort
   edge?:EdgeEvidence
   parentProof?:GateProof[]
@@ -246,6 +248,7 @@ export interface StageMetrics { endValidation?:ExecEndValidation & {byTp:{tpStep
   currentPostStage?: ForwardMetrics
   currentLaterByRange?: {range: string; tpStep:number|null; later:ForwardMetrics}[]
   postStage?: ForwardMetrics
+  continuation?: ForwardMetrics
   fundedLive?: ForwardMetrics & {wins:number|null;fees:number|null;longOpen:number;shortOpen:number}
   executed?: ForwardMetrics
   execProfiles?: Partial<Record<ExecProfile["id"],ForwardMetrics>>

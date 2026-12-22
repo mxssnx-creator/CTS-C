@@ -73,3 +73,43 @@ test("sibling windows do not change direct results, duplicate parents, or mix re
  assert.deepEqual(after.currentLaterByRange,before.currentLaterByRange!.filter(r=>r.range==="Micro"))
  assert.deepEqual(after.currentPostStage,after.currentLaterByRange![0].later)
 })
+
+test("adaptive measured Base seed has the same hold/cooldown policy as an independent direct Base",()=>{
+ const s=setup(true),settings={...s,catalog:{...s.catalog,adaptiveSetTiming:true}}
+ const e=new TradingEngine(settings)
+ // Monotone input warms the policy through at least one timing batch.
+ e.processCandles(symbol,bars.slice(0,180),{eventLimit:0})
+ const book=e.exportState().lanes
+ const probes=Object.values(book).filter(l=>l.baseObservation&&l.closedCount>=32)
+ assert.ok(probes.length)
+ for(const probe of probes){
+  assert.ok(probe.timing,'the pre-qualification tape must learn native adaptive holds and cooldowns')
+  const root=Object.values(book).find(l=>l.stage==='base'&&l.config.branch?.geometryId===probe.configId&&l.direction===probe.direction&&l.coordination===probe.coordination&&l.config.branch!.windows!.base!.long===0)!
+  assert.ok(root);assert.deepEqual(root.timing,probe.timing);assert.deepEqual(root.samples.slice(0,20),probe.samples.slice(0,20))
+ }
+ const measured=Object.values(book).find(l=>l.stage==='base'&&l.config.branch?.windows?.base?.long===10&&l.timing)
+ assert.ok(measured)
+ const restart=TradingEngine.fromSerialized(e.serializeState())
+ for(const x of [e,restart])x.processCandles(symbol,bars.slice(180),{eventLimit:0})
+ assert.deepEqual(restart.snapshot().stages,e.snapshot().stages)
+})
+
+test("Live continuation PF uses its own admitted closes, cash coverage survives restart, and legacy coverage is unknown",()=>{
+ const e=new TradingEngine(setup(false));e.processCandles(symbol,bars.slice(0,240),{eventLimit:0})
+ const stages=e.snapshot().stages,live=stages.find(x=>x.stage==='live')!,exec=stages.find(x=>x.stage==='exec')!
+ assert.ok(live.continuation!.closed>0)
+ assert.deepEqual(live.continuation,exec.postStage)
+ assert.equal(live.tpPf!.reduce((sum,r)=>sum+r.later.closed,0),live.continuation!.closed)
+ assert.equal(live.continuation!.cashPF!.samples,live.continuation!.closed)
+ const persisted=TradingEngine.fromSerialized(e.serializeState())
+ assert.deepEqual(persisted.snapshot().stages.find(x=>x.stage==='live')!.continuation,live.continuation)
+ const old=e.exportState()
+ for(const lane of Object.values(old.lanes))delete lane.liveContinuationCash
+ const migrated=new TradingEngine(setup(false),old)
+ const x=migrated.snapshot().stages.find(x=>x.stage==='live')!.continuation!
+ assert.equal(x.closed,live.continuation!.closed);assert.equal(x.profitFactor,live.continuation!.profitFactor)
+ assert.equal(x.cashPF!.pfState,'unknown');assert.equal(x.cashPF!.samples,0)
+ migrated.processCandles(symbol,bars.slice(240),{eventLimit:0})
+ const y=migrated.snapshot().stages.find(z=>z.stage==='live')!.continuation!
+ assert.ok(y.cashPF!.samples>0&&y.cashPF!.samples<y.closed);assert.equal(y.cashPF!.pfState,'unknown')
+})

@@ -26,7 +26,7 @@ const LANE_KEYS:Record<string,string>={
   open:"x",admittedAt:"h",lastTimestamp:"t",admissionCount:"q",costTotal:"k",
   pauseLeft:"pl",pauseRun:"pr",nextLeft:"nl",
   admittedClosed:"ec",admittedProfit:"ep",admittedLoss:"el",admittedNetPnl:"en",
-  executed:"ex",postStage:"ps",
+  executed:"ex",postStage:"ps",liveContinuationCash:"lc",
 }
 const PROOF_KEYS:Record<string,string>={
   stage:"g",laneId:"i",count:"n",required:"r",minPF:"m",profitFactor:"p",pfState:"s",
