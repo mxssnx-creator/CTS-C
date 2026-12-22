@@ -11,8 +11,8 @@ const token = 'a'.repeat(64), replacement = 'b'.repeat(64)
 function login(cookie = token) { return Response.json({ authenticated: true }, { headers: { 'Set-Cookie': `cts_session=${cookie}; Path=/; HttpOnly` } }) }
 
 test('X02 defaults to a warm-up window inside the VST one-minute history horizon', () => {
-  assert.equal(DEFAULT_X02_WARMUP_CANDLES, 12 * 1440)
-  assert.equal(historyCandlesFromArgs(['node', 'scripts/run-x02.mjs']), 12 * 1440)
+  assert.equal(DEFAULT_X02_WARMUP_CANDLES, 10 * 1440)
+  assert.equal(historyCandlesFromArgs(['node', 'scripts/run-x02.mjs']), 10 * 1440)
   assert.equal(historyCandlesFromArgs(['node', 'scripts/run-x02.mjs', '--history-candles', '20160']), 20160)
   assert.throws(() => historyCandlesFromArgs(['node', 'scripts/run-x02.mjs', '--history-candles', 'not-a-number']), /--history-candles/)
 })
