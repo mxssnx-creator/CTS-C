@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 20180)
+Total output lines: 636
+
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
@@ -364,10 +367,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
-            <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
-            {draft.strategyPriceDistancesEnabled === true ? <>
-              <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
-              <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+            <label className="flex items-center gap…180 tokens truncated…rice gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
@@ -417,7 +417,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
               <summary className="cursor-pointer">Exec End and Live continuation by TP step</summary>
-              <p className="my-2">Unlisted steps evaluate every selected global count independently. Each TP can use its own Exec Long, signed Short and Live Long. Optional PF floors can only raise the effective minimum. The Live evidence minimum defaults to the stage minimum; the configured Long window is always required. Short 0 disables the extra block for this step. Global End 0 disables both gates.</p>
+              <p className="my-2">Unlisted steps evaluate every selected global count independently. Each TP can use its own Exec Long, signed Short and Live Long. Optional PF floors can only raise the effective minimum. The Live evidence minimum defaults to the stage minimum; the configured Long window is always required unless Live is 0. Live 0 disables only that TP's Live continuation evaluation; Exec End stays enabled. Global End 0 disables both gates.</p>
               <div className="flex items-center gap-2">
                 <label>TP step <input className="terminal-input w-20" type="number" min={1} step={1} value={endStep} onChange={e=>setEndStep(Number(e.target.value))}/></label>
                 <button type="button" className="underline" disabled={!Number.isSafeInteger(endStep)||endStep<1||!!endWindows[endStep]}
@@ -425,7 +425,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </div>
               {Object.entries(endWindows).map(([step,pair])=><div key={step} className="my-2 flex flex-wrap items-center gap-3">
                 <span>TP {step}</span>
-                {(["exec","live"] as const).map(gate=><label key={gate}>{gate==="exec"?"Exec End":"Live"} <input className="terminal-input w-20" type="number" min={1} max={250} step={1}
+                {(["exec","live"] as const).map(gate=><label key={gate}>{gate==="exec"?"Exec End":"Live (0 = no eval)"} <input className="terminal-input w-20" type="number" min={gate==="live"?0:1} max={250} step={1}
                   aria-label={`TP ${step} ${gate} samples`} value={pair[gate]} onChange={e=>change("tpEndWindows",{...endWindows,[step]:{...pair,[gate]:Number(e.target.value)}})}/></label>)}
                 <label>Exec Short <select className="terminal-input" aria-label={`TP ${step} Exec End Short`} value={pair.short??""}
                   onChange={event=>{

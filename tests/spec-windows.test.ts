@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { checkExecWindows, execLastOutcomesForCount, execPathCount, execShortOutcomesForCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS } from "../core/last-n-grid"
+import { checkExecWindows, execLastOutcomesForCount, execPathCount, execShortOutcomesForCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS, DEFAULT_EXEC_WINDOWS } from "../core/last-n-grid"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
 import { ParentBranches } from "../core/stage-branches"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
@@ -16,6 +16,20 @@ test("the stage-policy table includes the configured Short windows for every dow
   for (const stage of ["main", "real", "exec"] as const) assert.deepEqual([windows[stage].long, windows[stage].short, windows[stage].last], [["none"], [5, 10, 20], [1]])
   assert.equal(6 * 6 * 6, 216)
   assert.equal(execPathCount(windows), 216 * 3 * 3 * 3)
+})
+
+test("Main includes the independent Long-12 lane and each qualifying parent gets its complete Main window set",()=>{
+  const raw=structuredClone(DEFAULT_EXEC_WINDOWS)
+  raw.main.selected=[...raw.main.selected!,{long:12,short:0,last:0,shortPolarity:"positive",minimalPolarity:"positive"}]
+  const windows=checkExecWindows(raw)
+  assert.ok(windows.main.selected!.some(row=>row.long===12&&row.short===0&&row.last===0))
+  const plan=new ParentBranches({strategyExecWindows:windows},true)
+  const [geometry]=generateStrategyCatalog("x",{strategyGeometry:"steps",strategyEnabledRanges:["Micro"],strategyIndicationTypes:["Trend"],strategySignalPeriods:[10],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:["fixed"]})
+  const roots=plan.variants(geometry,undefined,"base")
+  const children=plan.variants(roots[0],"normal","main")
+  assert.equal(children.length,windows.main.selected!.filter(row=>row.tpStep===undefined||row.tpStep===3).length)
+  assert.ok(children.some(child=>child.branch!.windows!.main!.long===12))
+  assert.ok(children.every(child=>child.branch!.ancestors.at(-1)?.configId===roots[0].id))
 })
 
 test("the Exec short block of 10 also needs two wins, and a block without the rule is unchanged", () => {

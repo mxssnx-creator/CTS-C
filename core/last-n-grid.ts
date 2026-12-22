@@ -9,6 +9,8 @@ export type LastNGrid = Partial<Record<LegacyEvaluationStage, readonly number[]>
 export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
+/** Additional fine option for selected child-stage windows; it does not change Base or Exec End counts. */
+const CHILD_LONG_COUNTS = [...EXEC_LONG_COUNTS,12] as const
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
 const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 15] as const
 const BASE_SHORT_MIGRATION: Record<number, number> = { 16: 15 }
@@ -198,7 +200,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const requestedMinimal = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
         const next = item.next
-        const legalLong = (long === 0 && (stage !== "base" || short + last === 0)) || (EXEC_LONG_COUNTS as readonly number[]).includes(long)
+        const legalLong = (long === 0 && (stage !== "base" || short + last === 0)) ||
+          (stage === "main" ? CHILD_LONG_COUNTS : EXEC_LONG_COUNTS).some(count=>count===long)
         if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(requestedMinimal) || (short === 0 && shortPolarity !== "positive") ||
             (next !== undefined && (typeof next !== "number" || !Number.isSafeInteger(next) || next < 1 || next > 5 || last < 1 || pause !== undefined)) ||
