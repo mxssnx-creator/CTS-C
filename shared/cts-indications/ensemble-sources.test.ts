@@ -10,7 +10,7 @@ const rows=(delay=0)=>prices.map((p,i)=>{const close=prices[Math.max(0,i-delay)]
 const ids=ENSEMBLE_SOURCES.map(s=>s.id),btcIds=ids.filter(ensembleUsesBtc),local=ids.filter(x=>!ensembleUsesBtc(x))
 test('all ensemble sources are individually selectable and cover Micro through Long TP steps',()=>{
  const catalog=generateStrategyCatalog('ensemble',{strategyGeometry:'steps',strategyIndicationTypes:['Tactic'],strategyIndicationSources:ids,strategyEnabledRanges:['Micro','Minimal','Short','Normal','Long'],strategyRangeTpSteps:{Micro:[1,2,3,4,5],Minimal:[6,7,8,9,10],Short:[11,12,13,14],Normal:[15,16,17,18,19,20],Long:[21,22,23,24,25,26,27,28,29,30]},strategyRangeSlSteps:{Micro:[1],Minimal:[3],Short:[4],Normal:[6],Long:[10]},strategySignalTimeframes:[1],strategyExitModes:['fixed']})
- assert.equal(catalog.length,18*30)
+ assert.equal(catalog.length,ids.length*30)
  for(const id of ids)assert.equal(new Set(catalog.filter(x=>x.indicationSourceId===id).map(x=>x.tpStep)).size,30)
 })
 test('local combinations are causal, stream-equivalent and reject gaps / unsupported frames',()=>{

@@ -1,3 +1,4 @@
+import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
 import {checkTpStepPfMultipliers} from "./stage-pf"
 import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkTpEndWindows,type TpEndWindows} from "./tp-end"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
@@ -82,7 +83,7 @@ export const DEFAULTS: Record<string, unknown> = {
   strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),
   strategyTrailBaseSteps: [...TRAIL_BASE_DEFAULT], strategyTrailStartSteps: [...TRAIL_START_DEFAULT], strategyTrailRatios: [TRAIL_RATIO_DEFAULT],
   strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...DEFAULT_TYPES],
-  strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],
+  strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],strategyEnsembleSelections:[],
   strategyLowRangeSources:[...DEFAULT_LOW_RANGE_SOURCES],
   strategySignalPeriods:[20],strategyCoreSignalPeriods:[0],strategySignalTimeframes:[1],
   strategySignalsSources:[...DEFAULT_SIGNALS_PICK],signalsMaxWindowDrawdownPct:3,
@@ -211,7 +212,9 @@ export function configurationCount(values: Record<string, unknown>) {
   const ranges = values.strategyEnabledRanges as string[]
   const types=values.strategyIndicationTypes as string[]
   // A draft selection can be empty while the operator is editing. The saved settings schema rejects it.
-  let cells=0,lowRangeCells=0
+  let cells=0,lowRangeCells=0,exactEnsembleCells=0
+  const exact=ensembleSelectionIndex(values.strategyEnsembleSelections)
+  if(exact.rows.length&&strategyGeometry(values)!=="steps")return 0
   if (strategyGeometry(values) === "steps") {
     try {
       const steps = checkStepSettings(values), modes = checkStepExitModes(values.strategyExitModes)
@@ -220,6 +223,10 @@ export function configurationCount(values: Record<string, unknown>) {
         const allowed = modes.filter(mode => mode === "fixed" || strategyProcessing(values, { range }).trailing)
         for (const geometry of stepGeometries(range, steps, allowed, cost)) {
           cells++
+          if(types.includes("Tactic")&&geometry.exitMode==="fixed"){
+            for(const r of exact.rows)if(r.range===range&&r.tp===geometry.tpStep&&r.sl===geometry.slStep&&
+                (values.strategyIndicationSources as string[]).includes(r.source)&&(values.strategySignalTimeframes as number[]).includes(r.frame))exactEnsembleCells++
+          }
           if (range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === geometry.tpStep)) lowRangeCells++
         }
       }
@@ -247,7 +254,7 @@ export function configurationCount(values: Record<string, unknown>) {
   const portedTypes=types.filter(t=>["Tactic","Inverse","Trend-Reversal"].includes(t))
   const sourceIds=values.strategyIndicationSources as string[]
   const timeframes = values.strategySignalTimeframes as number[]
-  const extra=portedTypes.reduce((n,t)=>n+sourceIds.filter(id=>sourceKinds.get(id)===t.toLowerCase())
+  const extra=portedTypes.reduce((n,t)=>n+sourceIds.filter(id=>sourceKinds.get(id)===t.toLowerCase()&&!exact.restricted(id))
     .reduce((sum,id)=>sum+timeframes.filter(tf=>t==='Inverse'?[1,5,15].includes(tf):t==='Trend-Reversal'?[1,5,15,30].includes(tf):supportsTacticTimeframe(id,tf)).length,0),0)
   const signalSources=(values.strategySignalsSources??DEFAULT_SIGNALS_SOURCES) as string[]
   const signals=types.includes("Signals") ? signalSources.reduce((n,id) =>
@@ -258,7 +265,7 @@ export function configurationCount(values: Record<string, unknown>) {
     ? lowRangeCells * lowRangeSources.length * timeframes.filter(tf => LOW_RANGE_TIMEFRAMES.some(minutes => tf === minutes)).length : 0
   const native = types.filter(type=>!["Tactic","Inverse","Trend-Reversal","Signals","Low-Range"].includes(type)).reduce((count,type)=>
     count+indicationPeriods(type,values.strategySignalPeriods as number[],(values.strategyCoreSignalPeriods??[0]) as number[]).length,0)
-  const count = lowRangeCount + cells * (native*timeframes.length+signals+extra)
+  const count = exactEnsembleCells + lowRangeCount + cells * (native*timeframes.length+signals+extra)
   return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
 }
 
@@ -301,6 +308,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
     if (!Object.prototype.hasOwnProperty.call(values, key)) {
       if (partial) continue
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
+      if (key === "strategyEnsembleSelections") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (key==="tpStepPfMultipliers" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
@@ -321,6 +329,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = checkStageCoordinations(value)
     } else if (key === "strategyLastNGrid") {
       output[key] = structuredClone(checkLastNGrid(value))
+    } else if (key === "strategyEnsembleSelections") {
+      output[key]=checkEnsembleSelections(value)
     } else if (key === "strategyExecWindows") {
       output[key] = structuredClone(checkExecWindows(value))
     } else if (key === "relationalVolumeRatios") {
@@ -398,6 +408,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = checkStageCoordinations(JSON.parse(settings[key])) } catch { /* Keep legacy defaults. */ }
     } else if (key === "strategyLastNGrid") {
       try { result[key] = checkLastNGrid(JSON.parse(settings[key])) } catch { /* Preserve defaults on invalid legacy data. */ }
+    } else if (key === "strategyEnsembleSelections") {
+      try { result[key]=checkEnsembleSelections(JSON.parse(settings[key])) } catch {}
     } else if (key === "strategyExecWindows") {
       try { result[key] = checkExecWindows(JSON.parse(settings[key])) } catch { /* Preserve defaults on invalid data. */ }
     } else if (key === "relationalVolumeRatios") {

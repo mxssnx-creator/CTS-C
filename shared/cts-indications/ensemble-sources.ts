@@ -3,7 +3,7 @@ import type { Bars } from "./origin/domain/types.ts"
 import type { StreamMath } from "./origin/indications/stream-math.ts"
 
 // Hypotheses, not optimized claims. Each scale and decision is a separate source.
-const variants = [
+const original = [
   ...[8,14,21].flatMap(n=>[
     {id:`ensemble-trend-reclaim-${n}`,label:`Combined · trend/RSI reclaim ${n}`,mode:"reclaim",n},
     {id:`ensemble-volume-break-${n}`,label:`Combined · volume/ATR breakout ${n}`,mode:"break",n},
@@ -14,6 +14,13 @@ const variants = [
     {id:`ensemble-pair-btc-lag-${n}`,label:`BTC related · delayed response ${n}`,mode:"lag",n},
     {id:`reverse-pair-btc-residual-${n}`,label:`BTC related · relative stretch reversal ${n}`,mode:"residual",n},
   ]),
+] as const
+
+// Higher-scale confirmation is a separate observable signal, never a rewrite
+// of the previous signal's settled result. All decisions use prior bars only.
+const variants = [
+  ...original.map(v=>({...v,regime:"none" as const})),
+  ...original.map(v=>({...v,id:v.id+"-regime",label:v.label+" · regime confirmation",regime:"aligned" as const})),
 ] as const
 export const ENSEMBLE_SOURCES = variants.map(({id,label})=>({id,label,kind:"tactic" as const,timeframes:[1,5,15]}))
 const byId=new Map<string,(typeof variants)[number]>(variants.map(v=>[v.id,v]))
@@ -36,8 +43,10 @@ export function ensembleState(id:string,k:SeriesCache,btc?:Bars,stream?:StreamMa
   const spec=byId.get(id)
   if(!spec)throw Error(`Unknown ensemble ${id}`)
   const {c,o,h,l,t,v,n,tfMin,sym}=k.b
-  const span=spec.n,lookback=Math.max(42,3*span),dt=tfMin*60_000
+  const span=spec.n,lookback=Math.max(42,3*span,spec.regime==="aligned"?Math.max(64,span*8):0),dt=tfMin*60_000
   const fast=k.ema(span),slow=k.ema(span*2),rsi=k.rsi(span),atr=k.atr(span)
+  const broad=spec.regime==="aligned"?k.ema(Math.max(32,span*4)):undefined
+  const broadSlow=spec.regime==="aligned"?k.ema(Math.max(64,span*8)):undefined
   const relative=ensembleUsesBtc(id)
   if(relative&&(!btc||sym===btc.sym))return new Int8Array(n)
   const ref=relative?k.memo("ensemble:lagged-btc",()=>laggedBtc(k.b,btc!)):undefined
@@ -46,6 +55,13 @@ export function ensembleState(id:string,k:SeriesCache,btc?:Bars,stream?:StreamMa
     const a=atr[i-1],move=c[i]-c[i-1],trend=fast[i-1]>slow[i-1]?1:fast[i-1]<slow[i-1]?-1:0
     const side=move>0?1:move<0?-1:0
     if(!side)return 0
+    // Align with the longer local price regime rather than trading every
+    // oscillation. The short rejection still has to trigger on this candle.
+    if(broad&&broadSlow){
+      const trendGap=(broad[i-1]-broadSlow[i-1])/a
+      const slope=(broad[i-1]-broad[i-5])/a
+      if(side*trendGap<.15||side*slope<.04||Math.abs(move)>3*a)return 0
+    }
     if(ref){
       // Regression on disjoint prior observations, excluding the current
       // displacement window and the current bar. Avoid a fixed 1:1 hedge beta.
@@ -58,6 +74,11 @@ export function ensembleState(id:string,k:SeriesCache,btc?:Bars,stream?:StreamMa
       const varX=sxx-sx*sx/24,varY=syy-sy*sy/24,cov=sxy-sx*sy/24
       if(!(varX>1e-12&&varY>1e-12&&cov>0&&cov/Math.sqrt(varX*varY)>=.25))return 0
       const beta=Math.min(3,Math.max(.15,cov/varX)),btcMove=ref[i]-ref[i-span],own=Math.log(c[i]/c[i-span])
+      if(spec.regime==="aligned"){
+        for(let j=i-24;j<=i;j++)if(!Number.isFinite(ref[j]))return 0
+        const macro=ref[i]-ref[i-24]
+        if(!Number.isFinite(macro)||side*macro<.0008||side*btcMove<=0)return 0
+      }
       const residual=beta*btcMove-own,threshold=Math.max(.0011,.65*a/c[i])
       if(!Number.isFinite(residual)||Math.abs(residual)<threshold)return 0
       const follow=Math.sign(residual)

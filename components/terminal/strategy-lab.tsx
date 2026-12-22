@@ -231,6 +231,11 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
         <label className="block text-xs">Search source configurations<input className="terminal-input mt-2 w-full" value={sourceFilter} onChange={e=>setSourceFilter(e.target.value)} placeholder="Decline, recovery, trend, pair…" /></label>
         <label className="block text-xs">Independent source configurations<select multiple size={7} className="terminal-input mt-2 w-full" aria-label="Independent indication source configurations" value={draft.strategyIndicationSources as string[]} onChange={e=>change('strategyIndicationSources',Array.from(e.target.selectedOptions,o=>o.value))}>{sourceChoices.map(s=><option key={s.id} value={s.id}>{s.label} · {s.id}</option>)}</select></label>
         <p className="terminal-muted text-xs">{(draft.strategyIndicationSources as string[]).length} selected · {STRATEGY_SOURCES.length} available. Conventional and RSI momentum variants also support 60m. Inverse and quarter-hour sources use 1/5/15m.</p>
+        {Array.isArray(draft.strategyEnsembleSelections)&&draft.strategyEnsembleSelections.length>0&&<div className="rounded border border-[var(--terminal-border)] p-3 text-xs">
+          <div className="font-semibold">{draft.strategyEnsembleSelections.length} exact Ensemble / Reverse / BTC profiles</div>
+          <p className="terminal-muted my-2">Only the imported source, range, TP, SL and timeframe combinations run for these families. Other indications keep their selected grid.</p>
+          <button type="button" className="terminal-button" onClick={()=>change("strategyEnsembleSelections",[])}>Clear exact profile filter</button>
+        </div>}
         <details className="space-y-3 border-t border-[var(--terminal-border)] pt-4">
           <summary className="cursor-pointer text-sm font-semibold">RSI and Parabolic SAR</summary>
           <p className="terminal-muted text-xs">RSI Reclaim signals on a return through an extreme threshold. RSI Momentum signals on the move into an extreme. Parabolic SAR signals when a direction begins. Continuation sources can signal after a previous position closed while the direction is still confirmed.</p>

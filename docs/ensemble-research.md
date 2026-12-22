@@ -38,3 +38,30 @@ signal on its own relative source. `CTS_PROOF_AUDIT=1` verifies each actual chil
 opening against its still-open direct parent, dynamic proof chain, prior timed
 samples, signs and PF, plus all closed child counts and once-only forward ledger.
 The flag is optional, because per-entry independent recomputation adds CPU cost.
+
+## Regime confirmation and exact geometry selection
+
+The `-regime` alternatives preserve the original source and add a separately
+identified, longer-horizon local EMA gap and slope confirmation. BTC variants
+also require a strictly lagged, contiguous BTC trend aligned with the actual
+entry side. No settled returns are inverted and no future candle is consumed.
+
+The optional `strategyEnsembleSelections` list contains objects
+`{source,range,tp,sl,frame}`. Non-empty lists restrict Ensemble/Reverse/BTC
+sources to *exact fixed-step geometries*; other indication families are
+unchanged. The source must also be selected by the operator's ordinary source,
+range, timeframe and SL/TP controls. Empty lists retain the original catalog.
+Import/export supports the list and Strategy Lab can clear the filter.
+This avoids enabling untested Cartesian-product siblings at a shared TP number.
+
+For a 100-market study, screen the 18 regime sources on all 39 independently
+selectable Micro through Long range/TP pairs, over 1/5/15 minutes. A-only
+source ranking can then be replayed via exact profiles, recording independent
+closed tapes with `CTS_STAGE_TAPES=1 CTS_PROOF_AUDIT=1`. Project signed
+Long/Short/Last/Pause/Next on each *own* tape with `stage-tape-screen.py
+--by-step --all`. `select-causal-windows.py` ranks using the first fold only,
+with stage-specific minimum support and shrinkage toward PF 1. Direct child
+receivers remain available. No projection is an execution guarantee: confirm
+selected paths in the actual Engine, with Auto PF and the complete End/Live
+receipts, and report both folds. Candidate selection and all failures must be
+retained; never rewrite a qualified loss or trade a passing sibling's proof.
