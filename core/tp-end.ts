@@ -3,6 +3,7 @@ import type { EngineSettings, StrategyConfig } from "./types"
 
 /** Additional per-TP evidence floors never lower the configured PF minimum.
  * Live may use a separately selected evidence minimum; the exact Long is still mandatory. */
+/** Live=0 disables only the per-TP Live continuation gate; Exec remains independently checked. */
 export type TpEndWindows = Record<string, {exec:number;live:number;short?:number;endMinPF?:number;liveMinPF?:number;liveMinSamples?:number}>
 
 export const DEFAULT_EXEC_END_COUNTS = [5,10,20] as const
@@ -25,8 +26,9 @@ export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
        ("short" in pair && !(typeof pair.short==="number"&&Number.isInteger(pair.short)&&Math.abs(pair.short)<=8))||
        (["endMinPF","liveMinPF"] as const).some(k=>k in pair && !(typeof pair[k]==="number"&&Number.isFinite(pair[k])&&pair[k]>=1&&pair[k]<=999))||
        ("liveMinSamples" in pair && !(Number.isSafeInteger(pair.liveMinSamples)&&pair.liveMinSamples>=5&&pair.liveMinSamples<=Math.min(maxSamples,250)))||
-       ![pair.exec,pair.live].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=Math.min(maxSamples,250)))
-      throw Error("Each TP step needs positive Exec and Live counts within retained history, optional PF floors 1–999 and Live minimum 5–250")
+       !(Number.isSafeInteger(pair.exec)&&pair.exec>=1&&pair.exec<=Math.min(maxSamples,250))||
+       !(Number.isSafeInteger(pair.live)&&pair.live>=0&&pair.live<=Math.min(maxSamples,250)))
+      throw Error("Each TP step needs a positive Exec count and a Live count 0–250 within retained history, optional PF floors 1–999 and Live minimum 5–250")
     result[step]={exec:pair.exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short}),
       ...(pair.endMinPF===undefined?{}:{endMinPF:pair.endMinPF}),...(pair.liveMinPF===undefined?{}:{liveMinPF:pair.liveMinPF}),
       ...(pair.liveMinSamples===undefined?{}:{liveMinSamples:pair.liveMinSamples})}
@@ -47,6 +49,7 @@ export function endCounts(settings:Pick<EngineSettings,"execEndWindow"|"execEndC
   const enabled=settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
   if(!enabled)return []
   const override=config.tpStep?settings.tpEndWindows?.[config.tpStep]?.[stage]:undefined
+  if(stage==="live"&&override===0)return []
   return override===undefined
     ? checkExecEndCounts(settings.execEndCounts??DEFAULT_EXEC_END_COUNTS,250)
     : [override]

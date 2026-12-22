@@ -235,7 +235,7 @@ test("stage decision diagnostics do not change simulation outcomes", () => {
 test("TP overrides keep Exec and Live proof lengths independent through restart",()=>{
  const tpEndWindows={3:{exec:5,live:12},4:{exec:12,live:5}}
  assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
- for(const bad of [{3:{exec:5,live:0}},{3:{exec:12}},{0:{exec:5,live:5}}]){
+ for(const bad of [{3:{exec:12}},{0:{exec:5,live:5}}]){
   assert.throws(()=>validateConfiguration({...DEFAULTS,tpEndWindows:bad}))
  }
  for(const stageWindowScope of ["context","config","both"] as const){
@@ -256,6 +256,22 @@ test("TP overrides keep Exec and Live proof lengths independent through restart"
    seen.add(step)
   }
   assert.deepEqual(seen,new Set([3,4]))
+ }
+})
+
+test("TP Live 0 disables only Live continuation eval while Exec End remains independently required",()=>{
+ const tpEndWindows={3:{exec:5,live:0}}
+ const settings=validateEngineSettings({...base,tpEndWindows,execEndWindow:20})
+ assert.deepEqual(endCounts(settings,{tpStep:3},"exec"),[5])
+ assert.deepEqual(endCounts(settings,{tpStep:3},"live"),[])
+ assert.equal(endSamples(settings,{tpStep:3},"live"),0)
+ assert.deepEqual(validateConfiguration({...DEFAULTS,tpEndWindows}).tpEndWindows,tpEndWindows)
+ const {engine}=liveOpened({...base,tpEndWindows})
+ const live=engine.retainedLiveCloses().filter(trade=>trade.executed)
+ assert.ok(live.length>0,"Exec-approved entries reach Live without Live-only waiting samples")
+ for(const trade of live){
+   assert.ok(trade.executionProof?.endGate,"the Exec proof is retained")
+   assert.equal(trade.executionProof?.continuation,undefined,"no Live evaluation proof is fabricated")
  }
 })
 
