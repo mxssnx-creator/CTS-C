@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, readdirSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG } from '../core/engine.ts'
 import { applyFlatSettings } from '../core/flat-settings.ts'
+import { endEvidenceMinimum, tpEndFloor } from '../core/tp-end.ts'
 import assert from 'node:assert/strict'
 
 const [input,preset,output,...args]=process.argv.slice(2)
@@ -25,7 +26,8 @@ assert(['progressive','fixed-1.10'].includes(control))
 // decision therefore has fresh evidence after losses instead of freezing.
 const widthGate=Number(process.env.CTS_LATER_SAMPLES??0)
 assert(Number.isSafeInteger(widthGate) && widthGate>=0 && widthGate<=250)
-const gateStages=widthGate?['base','main','real']:[]
+const gateStages=widthGate?(process.env.CTS_LATER_STAGES??'base,main,real').split(','):[]
+assert(new Set(gateStages).size===gateStages.length&&gateStages.every(s=>['base','main','real'].includes(s)))
 class ForwardControl extends TradingEngine {
   signalTime=new WeakMap()
   signalCloses=new WeakMap()
@@ -133,6 +135,11 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       assert(proof&&exec?.stage==='exec'&&proof.laneId===exec.id)
       assert(proof.checkedAt===t.openedAt&&engine.validGateProof(proof,exec.config,'exec',engine.stageScope(exec.config)))
       assert(!settings.execEndWindow||proof.endGate?.qualified&&proof.continuation?.qualified)
+      if(settings.execEndWindow){
+        const e=proof.endGate,live=proof.continuation
+        assert(e.pfSampleCount>=Math.max(e.required,endEvidenceMinimum(settings,c,'exec'))&&e.profitFactor>=tpEndFloor(settings,c,'exec'))
+        assert(live.pfSampleCount>=Math.max(live.required,endEvidenceMinimum(settings,c,'live'))&&live.profitFactor>=tpEndFloor(settings,c,'live'))
+      }
       if(stage==='live')assert.deepEqual(proof,t.admission.at(-1))
     }
     if(endTapes && stage==='exec'){
@@ -194,7 +201,8 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     }
     if(!l.validated)continue
     entry.validated++
-    assert(l.profit>0&&l.loss>=0&&l.profit+1e-10>=l.loss*l.minPF&&l.pfSampleCount>=minStageSamples)
+    const min=stage==='live'&&settings.execEndWindow?endEvidenceMinimum(settings,lane.config,'live'):minStageSamples
+    assert(l.profit>0&&l.loss>=0&&l.profit+1e-10>=l.loss*l.minPF&&l.pfSampleCount>=min)
     const v=validated[stage]??={sets:0,g:0,l:0,min:Infinity,max:0,samples:0}
     v.sets++;v.g+=l.profit;v.l+=l.loss;v.samples+=l.pfSampleCount;v.min=Math.min(v.min,l.minPF);v.max=Math.max(v.max,l.minPF)
     if(stage==='base')baseSets.push({config:l.configId,coordination:l.coordination,side:l.direction,id:l.id,count:l.pfSampleCount,profit:l.profit,loss:l.loss,floor:l.minPF})

@@ -23,7 +23,7 @@ def summarize(directory, steps):
     symbols = set()
     for path in sorted(Path(directory).glob('*.json')):
         data = json.loads(path.read_text())
-        signature = tuple(data.get(key) for key in ('end', 'split', 'minimum', 'profile'))
+        signature = tuple(data.get(key) for key in ('end', 'split', 'minimum', 'liveMinimum', 'liveFloor', 'profile'))
         if cohort is not None and cohort != signature or data['symbol'] in symbols:
             raise ValueError(f'Incompatible or duplicate replay {path}')
         cohort = signature

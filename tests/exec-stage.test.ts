@@ -793,6 +793,37 @@ test("TP tags survive settings round trips and cannot duplicate an untagged lane
  assert.deepEqual(checkExecWindows(validated.strategyExecWindows).main.selected,main)
 })
 
+test("optional Base TP preference replaces only tagged geometries and restores only eligible parent paths",()=>{
+ const shared=[{long:0,short:0,last:0},{long:20,short:4,last:1}]
+ const tagged=[{...shared[0],tpStep:3},{long:10,short:4,last:1,tpStep:4,pause:2}]
+ const direct={selected:[shared[0]]}
+ const raw={base:{selected:[...shared,...tagged],preferTpWindows:true},main:direct,real:direct,exec:direct}
+ const windows=checkExecWindows(raw)
+ assert.equal(windows.base.preferTpWindows,true)
+ assert.equal(windows.base.selected!.length,4,"a tagged copy of a shared fallback is meaningful in preferred mode")
+ assert.equal(checkExecWindows(validateConfiguration({...DEFAULTS,strategyExecWindows:raw}).strategyExecWindows).base.selected!.length,4)
+ assert.throws(()=>checkExecWindows({...raw,base:{selected:tagged,preferTpWindows:true}}),/shared Base/)
+ assert.throws(()=>checkExecWindows({...raw,main:{...direct,preferTpWindows:true}}),/Invalid Exec window block/)
+ const plan=new ParentBranches({strategyExecWindows:windows},true)
+ const old=new ParentBranches({strategyExecWindows:{...raw,base:{selected:[...shared,...tagged]}}},true)
+ const source=generateStrategyCatalog("test",settings.catalog!)[0]
+ for(const [tpStep,expected] of [[3,1],[4,1],[5,2]]){
+  const geometry={...source,id:`preferred-tp${tpStep}`,stepUnitPct:.1,tpStep}
+  const roots=plan.variants(geometry,undefined,"base")
+  assert.equal(roots.length,expected)
+  assert.equal(execPathCount(windows,tpStep),expected)
+  for(const root of roots){
+   const child=plan.variants(root,"normal","main")[0]
+   assert.equal(plan.restore(child,geometry,()=>true)?.id,child.id)
+  }
+  for(const root of old.variants(geometry,undefined,"base")){
+   const child=old.variants(root,"normal","main")[0]
+   const allowed=roots.some(r=>r.id===root.id)
+   assert.equal(Boolean(plan.restore(child,geometry,()=>true)),allowed,"an omitted shared branch cannot restore its descendants")
+  }
+ }
+})
+
 test("inherited zero and omitted long share one direct lane even with both outcomes",()=>{
   const child={long:["none","inherit"],short:[0],last:[0],lastOutcomes:["positive","negative"]}
   const windows=checkExecWindows({base:{long:[0],short:[4],last:[1]},main:child,real:child,exec:child})

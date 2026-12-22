@@ -32,7 +32,10 @@ exclude warmup and trades straddling the split.
 CTS_LATER_SAMPLES=12 separately tests a rolling filter on otherwise qualified
 Base, Main and Real entries of a direct book. It continues observing their
 closed outcomes when promotion is blocked. Use separate output directories
-for different settings and dates.
+for different settings and dates. `CTS_LATER_STAGES=base,main` restricts the
+experiment to the specified stages; each filtered stage must use only the
+direct window. These forward controls are research-only and are not a live
+execution setting or an additional production GateProof.
 
 ## Exact Exec End and Live candidate replay
 
@@ -58,3 +61,30 @@ and return PF, and market counts. Test candidates in the actual engine,
 including different dates, before enabling new defaults. Changing upstream
 windows, coordination, adaptive timing, or economic settings requires a
 fresh tape. Future profitability is not implied by any current gate.
+
+For separate TP evidence, a flat preset may include, for example:
+
+```json
+{"tpEndWindows":{"8":{"exec":15,"short":0,"live":5,"endMinPF":1.2,"liveMinPF":1.6,"liveMinSamples":5}}}
+```
+
+The optional End and Live PF floors can only raise the effective stage,
+global End and Auto PF floors. The Live evidence minimum defaults to the
+global stage minimum; an explicit value (5–250) applies only to that TP's
+Live Set. Required evidence is still at least the full Live Long count.
+Both final books have policy-specific identities. Unrelated TP steps and
+upstream Sets retain their histories.
+
+For a selected Base list, `preferTpWindows: true` allows a tagged TP's
+measured windows to replace the shared fallback instead of adding to it.
+The shared rows remain required and apply to unlisted steps and non-step
+geometries. Main/Real/Exec selected windows are still additive. Restoring
+a path whose Base policy is no longer applicable cannot activate it.
+
+Run the original tape projection into separate directories with
+`CTS_LIVE_MIN_SAMPLES=5` and, independently, `CTS_LIVE_MIN_PF=1.6` to
+screen the shorter continuation or a separate Live floor. Without the
+second variable, the projected Live floor follows the candidate End floor.
+The baseline End admission must still match exactly. Summary aggregation
+rejects mixing differing Live minima or floors. Re-run every selected
+candidate with its actual settings and validate its exact proof lengths.

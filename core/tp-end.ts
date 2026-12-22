@@ -1,7 +1,9 @@
 import { DEFAULT_EXEC_END_WINDOW } from "./last-n-grid"
 import type { EngineSettings, StrategyConfig } from "./types"
 
-export type TpEndWindows = Record<string, {exec:number;live:number;short?:number}>
+/** Additional per-TP evidence floors never lower the configured PF minimum.
+ * Live may use a separately selected evidence minimum; the exact Long is still mandatory. */
+export type TpEndWindows = Record<string, {exec:number;live:number;short?:number;endMinPF?:number;liveMinPF?:number;liveMinSamples?:number}>
 
 export const DEFAULT_EXEC_END_COUNTS = [5,10,20] as const
 export const EXEC_END_COUNT_OPTIONS = [5,10,20] as const
@@ -19,13 +21,25 @@ export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
   const result:TpEndWindows={}
   for(const [step,pair] of Object.entries(value)){
     if(!/^[1-9]\d*$/.test(step)||!Number.isSafeInteger(Number(step))||
-       !pair||typeof pair!=="object"||Array.isArray(pair)||!["exec,live","exec,live,short"].includes(Object.keys(pair).sort().join())||
+       !pair||typeof pair!=="object"||Array.isArray(pair)||Object.keys(pair).some(k=>!["exec","live","short","endMinPF","liveMinPF","liveMinSamples"].includes(k))||
        ("short" in pair && !(typeof pair.short==="number"&&Number.isInteger(pair.short)&&Math.abs(pair.short)<=8))||
+       (["endMinPF","liveMinPF"] as const).some(k=>k in pair && !(typeof pair[k]==="number"&&Number.isFinite(pair[k])&&pair[k]>=1&&pair[k]<=999))||
+       ("liveMinSamples" in pair && !(Number.isSafeInteger(pair.liveMinSamples)&&pair.liveMinSamples>=5&&pair.liveMinSamples<=Math.min(maxSamples,250)))||
        ![pair.exec,pair.live].every(n=>Number.isSafeInteger(n)&&n>=1&&n<=Math.min(maxSamples,250)))
-      throw Error("Each TP step needs positive Exec and Live counts within retained history")
-    result[step]={exec:pair.exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short})}
+      throw Error("Each TP step needs positive Exec and Live counts within retained history, optional PF floors 1–999 and Live minimum 5–250")
+    result[step]={exec:pair.exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short}),
+      ...(pair.endMinPF===undefined?{}:{endMinPF:pair.endMinPF}),...(pair.liveMinPF===undefined?{}:{liveMinPF:pair.liveMinPF}),
+      ...(pair.liveMinSamples===undefined?{}:{liveMinSamples:pair.liveMinSamples})}
   }
   return result
+}
+
+export function tpEndFloor(settings:Pick<EngineSettings,"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
+  return (config.tpStep?settings.tpEndWindows?.[config.tpStep]?.[stage==="exec"?"endMinPF":"liveMinPF"]:undefined)??1
+}
+
+export function endEvidenceMinimum(settings:Pick<EngineSettings,"stageMinSamples"|"tpEndWindows">,config:Pick<StrategyConfig,"tpStep">,stage:"exec"|"live"):number {
+  return (stage==="live"&&config.tpStep?settings.tpEndWindows?.[config.tpStep]?.liveMinSamples:undefined)??Math.max(1,settings.stageMinSamples??12)
 }
 
 /** Zero is the global off switch. TP overrides retain their existing single-count semantics. */
