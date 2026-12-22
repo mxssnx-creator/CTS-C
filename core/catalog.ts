@@ -1,3 +1,4 @@
+import { ensembleSelectionIndex } from "./ensemble-selection"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_BY_ID, REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
 import { PORTED_CATALOG, DEFAULT_TACTIC_SOURCES, DEFAULT_INVERSE_SOURCES } from "../shared/cts-indications/catalog.ts"
@@ -53,6 +54,8 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   if (settings.strategyProcessingByRange !== undefined) validateProcessingByRange(settings.strategyProcessingByRange)
   const geometryKind = strategyGeometry(settings)
   const stepMode = geometryKind === "steps"
+  const ensembleSelection=ensembleSelectionIndex(settings.strategyEnsembleSelections)
+  if(!stepMode&&ensembleSelection.rows.length)throw Error("Exact Ensemble profiles require step geometry")
   // The lean tight-range selection (`core/default-selection.ts`) is the default of the step geometry. The cost-ratio geometry keeps
   // the selection it was written with, so research fixtures and library callers do not change under it.
   const ranges = selected(settings, "strategyEnabledRanges", STRATEGY_RANGES, stepMode ? DEFAULT_RANGES : STRATEGY_RANGES.filter(r => r !== "Low-Range"))
@@ -139,6 +142,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
      for(const period of periodsByType.get(type)!)for(const timeframe of timeframes){
       if(type==='Inverse'&&![1,5,15].includes(timeframe))continue
       if(type==='Tactic'&&!supportsTacticTimeframe(indicationSourceId!,timeframe))continue
+      if(ensembleSelection.restricted(indicationSourceId)&&(!stepGeometry||!ensembleSelection.allows(indicationSourceId!,range,step,stepGeometry.slStep,timeframe,exitMode)))continue
       if(indicationSourceId?.includes("trend-reversal-") && ![1,5,15,30].includes(timeframe))continue
       if (type === "Low-Range" && !LOW_RANGE_TIMEFRAMES.some(minutes => minutes === timeframe)) continue
       const micro=range==="Micro"||range==="Low-Range"

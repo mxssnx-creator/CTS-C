@@ -13,13 +13,14 @@ const [shard=0,workers=1,warm=5,days=15,offset=0]=args.map(Number)
 const width=(warm+2*days)*1440, files=readdirSync(input).filter(x=>/^[A-Z0-9]+-USDT\.json$/.test(x)).sort()
 const read=file=>JSON.parse(readFileSync(join(input,file),'utf8')).slice(-width-offset*1440,offset?-offset*1440:undefined)
 const btc=read('BTC-USDT.json'),refs=new Map()
-const ids=ENSEMBLE_SOURCES.map(x=>x.id),overrides=JSON.parse(readFileSync(preset,'utf8'))
+const overrides=JSON.parse(readFileSync(preset,'utf8'))
 mkdirSync(out,{recursive:true})
 const empty=()=>({ownN:0,ownG:0,ownL:0,laterN:0,laterG:0,laterL:0})
 for(const file of files.filter((_,i)=>i%workers===shard)){
  const symbol=file.slice(0,-5),bars=read(file),settings=applyFlatSettings({...DEFAULT_ENGINE_SETTINGS,symbols:[symbol],catalog:structuredClone(STEP_ENGINE_CATALOG)},overrides,{symbolCount:files.length,historyCandles:width}).settings
  assert(bars.length===width&&bars.every((b,i)=>b.timestamp===btc[i].timestamp))
  const configs=new TradingEngine(settings).configs,events=new Map()
+ const ids=[...new Set(configs.map(x=>x.indicationSourceId))].filter(id=>ENSEMBLE_SOURCES.some(x=>x.id===id))
  for(const frame of new Set(configs.map(c=>c.signalTimeframeMinutes))){
   if(!refs.has(frame))refs.set(frame,[{symbol:'BTC-USDT',bars:marketReferenceBars(undefined,btc,frame)}])
   const signals=historicalPortedSignals(newSignalState(),bars,frame,ids,symbol,refs.get(frame))
