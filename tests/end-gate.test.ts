@@ -402,3 +402,23 @@ test("TP-specific signed Exec End Short overrides isolate zero, negative and inh
  const restored=TradingEngine.fromSerialized(engine.serializeState())
  assert.deepEqual(restored.snapshot(),engine.snapshot())
 })
+
+test("dashboard Exec validation requires all End windows and reports own Live readiness per TP",()=>{
+  const strict=liveOpened({...base,execEndWindow:250}).engine.snapshot()
+  const exec=strict.stages.find(s=>s.stage==="exec")!
+  assert.ok(exec.endValidation!.stageQualified>0)
+  assert.equal(exec.endValidation?.qualified,0)
+  assert.equal(exec.endValidation?.liveReady,0)
+  assert.equal(exec.validatedWindow?.sets,0)
+  assert.ok(strict.lanes.some(l=>l.stage==="exec"&&l.stageQualified&&!l.endQualified&&!l.validated))
+  const full=liveOpened({...base,execEndWindow:3}).engine.snapshot()
+  const stage=full.stages.find(s=>s.stage==="exec")!
+  const end=stage.endValidation!
+  assert.ok(end.qualified>0 && end.liveReady>0)
+  assert.equal(stage.validatedWindow?.sets,end.qualified)
+  assert.equal(full.lanes.filter(l=>l.stage==="exec"&&l.endQualified).length,end.qualified)
+  assert.equal(full.lanes.filter(l=>l.stage==="exec"&&l.continuationQualified).length,end.liveReady)
+  assert.ok(end.liveReady<=end.qualified&&end.qualified<=end.enoughSamples&&end.enoughSamples<=end.stageQualified)
+  assert.equal(end.byTp.reduce((sum,row)=>sum+row.end.qualified,0),end.qualified)
+  assert.ok(end.profitFactor>=end.minPF!)
+})

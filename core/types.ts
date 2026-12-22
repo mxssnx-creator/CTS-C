@@ -114,6 +114,8 @@ interface SettledCohort {
 type ForwardMetrics = Pick<SettledCohort,"closed"|"netPnl"> & {
   open:number;profitFactor:number;pfState:ProfitFactorState
   cashPF?:{samples:number;profitFactor:number|null;pfState:ProfitFactorState}
+  /** Known subset only when older checkpoint cash evidence is missing. */
+  observedCashPF?:{samples:number;profitFactor:number|null;pfState:ProfitFactorState}
 }
 export interface PaperPosition {
   id: string; openedAt: number; direction: Direction; fills: EntryFill[]; quantity: number; entryPrice: number
@@ -231,7 +233,12 @@ export interface TpPfSummary {
   later: ForwardMetrics
   executed: ForwardMetrics
 }
-export interface StageMetrics { tpPf?: TpPfSummary[]; stage: Stage; lanes: number; open: number; closed: number; enoughSamples: number; enoughSamplesPct: number; qualified: number; profitFactor: number; pfState: ProfitFactorState; netPnl: number; wins:number; fees:number|null; longOpen:number; shortOpen:number; currentLanes:number; currentEnoughSamples:number; currentQualified:number; admissionReady:number; blockedByParent:number; currentProfitFactor:number|null; currentPfState:ProfitFactorState
+/** Current Exec Sets with complete, own End evidence and confirmed Live history. */
+export interface ExecEndValidation {
+  stageQualified:number; enoughSamples:number; qualified:number; liveReady:number
+  samples:number; profitFactor:number; pfState:ProfitFactorState; minPF:number|null; maxPF:number|null
+}
+export interface StageMetrics { endValidation?:ExecEndValidation & {byTp:{tpStep:number|null;end:ExecEndValidation}[]}; tpPf?: TpPfSummary[]; stage: Stage; lanes: number; open: number; closed: number; enoughSamples: number; enoughSamplesPct: number; qualified: number; profitFactor: number; pfState: ProfitFactorState; netPnl: number; wins:number; fees:number|null; longOpen:number; shortOpen:number; currentLanes:number; currentEnoughSamples:number; currentQualified:number; admissionReady:number; blockedByParent:number; currentProfitFactor:number|null; currentPfState:ProfitFactorState
   baseCandidates?:{observed:number;enoughSamples:number}
   autoPf?:{historySets:number;fallbackSets:number;minThreshold:number;maxThreshold:number}
   validatedWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;profit?:number;loss?:number;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null;configWindow?:{samples:number;sets:number;profitFactor:number;pfState:ProfitFactorState;minPF:number|null;maxPF:number|null;minSetPF:number|null;maxSetPF:number|null;meetsMinPF:boolean|null}}
@@ -266,5 +273,5 @@ export interface EngineSnapshot {
   laneGuard?: LaneGuardStatus
   /** Compact per-window totals, available to simulation/report callers without materializing every lane view. */
   lastNPolicies?: LastNPolicyMetrics[]
-  lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; pfSampleCount?:number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
+  lanes: ({ id: string; symbol: string; configId: string; stage: Stage; direction: Direction; coordination: Coordination; count: number; pfSampleCount?:number; required: number; enoughSamples: boolean; profitFactor: number|null; pfState: ProfitFactorState; qualified: boolean; netPnl: number;profit?:number|null;loss?:number|null;current?:boolean;admissionReady?:boolean;validated?:boolean;stageQualified?:boolean;endQualified?:boolean;continuationQualified?:boolean;isOpen?:boolean } & Pick<GateProof,"minPF"|"windowScope"|"configWindow"|"autoPf">)[]
 }

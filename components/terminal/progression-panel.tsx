@@ -3,14 +3,14 @@
 import { formatProfitFactor, type ProfitFactorState } from "./profit-factor"
 import type { StageMetrics } from "@/core/types"
 import { EXEC_PROFILES } from "@/core/exec-profile"
-export interface StageTelemetry {currentPostStage?:StageMetrics["currentPostStage"];currentLaterByRange?:StageMetrics["currentLaterByRange"];tpPf?:StageMetrics["tpPf"];fundedLive?:StageMetrics["fundedLive"];autoPf?:StageMetrics["autoPf"];validatedWindow?:StageMetrics["validatedWindow"];admittedForward?:StageMetrics["admittedForward"];postStage?:StageMetrics["postStage"];executed?:StageMetrics["executed"];execProfiles?:StageMetrics["execProfiles"];directMirror?:boolean;sampleSetCount?:number;sets:number;allSets?:number;retiredSets?:number;eligible:number;enoughSamples:number|null;samplesPercent:number|null;pf:number|null;pfState?:ProfitFactorState;windowPF?:number|null;windowPfState?:ProfitFactorState;open?:number;closed?:number;blockedByParent?:number;admissionReady?:number;required?:number }
+export interface StageTelemetry {endValidation?:StageMetrics["endValidation"];currentPostStage?:StageMetrics["currentPostStage"];currentLaterByRange?:StageMetrics["currentLaterByRange"];tpPf?:StageMetrics["tpPf"];fundedLive?:StageMetrics["fundedLive"];autoPf?:StageMetrics["autoPf"];validatedWindow?:StageMetrics["validatedWindow"];admittedForward?:StageMetrics["admittedForward"];postStage?:StageMetrics["postStage"];executed?:StageMetrics["executed"];execProfiles?:StageMetrics["execProfiles"];directMirror?:boolean;sampleSetCount?:number;sets:number;allSets?:number;retiredSets?:number;eligible:number;enoughSamples:number|null;samplesPercent:number|null;pf:number|null;pfState?:ProfitFactorState;windowPF?:number|null;windowPfState?:ProfitFactorState;open?:number;closed?:number;blockedByParent?:number;admissionReady?:number;required?:number }
 export const STAGE_NAMES = ["base","main","real","exec","live"] as const
 
 export function formatForwardCashPF(row: StageMetrics["postStage"]): string {
   const cash = row?.cashPF
   const value = formatProfitFactor(cash?.profitFactor,cash?.pfState)
   return row && cash && cash.samples < row.closed
-    ? `${value} · ${cash.samples.toLocaleString()}/${row.closed.toLocaleString()} closes` : value
+    ? `Unavailable for full history · ${cash.samples.toLocaleString()}/${row.closed.toLocaleString()} cash closes` : value
 }
 
 export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry>}){
@@ -37,6 +37,19 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
         </tr>
       })}</tbody>
     </table></div>
+    {stages.exec?.endValidation&&<details open>
+      <summary>Exec End and Live continuation by TP step</summary>
+      <p className="terminal-ledger-note">Current Sets with their own Stage, End and Live continuation proof. The End PF pools the longest configured End window of each qualifying Set. This is separate from realized execution PF.</p>
+      <div className="terminal-table-wrap"><table className="terminal-table">
+        <thead><tr>{["TP step","Stage qualified","End samples ready","End qualified","Live ready","End PF","End floors"].map(label=><th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{[{tpStep:null,end:stages.exec.endValidation},...stages.exec.endValidation.byTp].map(({tpStep,end},index)=>
+          <tr key={index}><th scope="row">{index===0?"All":tpStep??"Legacy"}</th>
+            <td>{end.stageQualified.toLocaleString()}</td><td>{end.enoughSamples.toLocaleString()}</td>
+            <td>{end.qualified.toLocaleString()}</td><td>{end.liveReady.toLocaleString()}</td>
+            <td>{formatProfitFactor(end.profitFactor,end.pfState)}</td>
+            <td>{end.minPF?.toFixed(3)??"—"}–{end.maxPF?.toFixed(3)??"—"}</td></tr>)}</tbody>
+      </table></div>
+    </details>}
     <details>
       <summary>PF by stage and TP step</summary>
       <div className="terminal-table-wrap"><table className="terminal-table">
@@ -48,7 +61,7 @@ export function ProgressionDetails({stages}:{stages:Record<string,StageTelemetry
             <td>{row.defaultMean?.toFixed(4)??"—"}</td><td>{row.effectiveMean?.toFixed(4)??"—"}</td>
             <td>{row.lossWeightedFloor?.toFixed(4)??"—"}</td>
             <td>{formatProfitFactor(row.profitFactor,row.pfState)}</td>
-            {[row.later,row.executed].map((book,i)=><td key={i}>{formatProfitFactor(book.profitFactor,book.pfState)} · {book.closed.toLocaleString()}</td>)}
+            {[row.later,row.executed].map((book,i)=><td key={i}>{formatProfitFactor(book.profitFactor,book.pfState)} · {book.closed.toLocaleString()}<small>Cash PF {formatForwardCashPF(book)}</small></td>)}
           </tr>))}</tbody>
       </table></div>
     </details>
