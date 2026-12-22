@@ -1,5 +1,8 @@
 "use client"
+import { useState } from "react"
 import { MultiChoice } from "./multi-choice"
+import { AUTO_PF_DEFAULTS, AUTO_PF_STEP_FIELDS, type AutoPfByTp } from "@/core/auto-pf"
+import { AUTO_PF_FIELDS } from "@/core/settings-schema"
 import { resolveTradingCostPct } from "@/core/metrics"
 import { MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_RANGES, STEP_UNIT_DEFAULT_PCT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, slWithinCap } from "@/core/step-geometry"
 
@@ -105,6 +108,51 @@ export function RangeMinPFControls({ draft, change }: { draft: Record<string, un
           </label>
         ))}
       </div>
+    </fieldset>
+  )
+}
+
+const AUTO_PF_LABELS: Record<keyof typeof AUTO_PF_STEP_FIELDS, string> = {
+  fallback: "Floor", adjustment: "Adjustment", minSamples: "Minimum closes", history: "Closes used", recalcEvery: "Recalculate every", max: "Maximum",
+}
+/**
+ * Auto PF of one range or one TP step. An empty value uses the range's own value and then the global one. Every Set keeps
+ * calculating from its own closes: a row changes the calculation of its own range and step only.
+ */
+export function AutoPfByTpControls({ draft, change }: { draft: Record<string, unknown>; change: Change }) {
+  const [range, setRange] = useState<string>(STEP_RANGES[0])
+  const [step, setStep] = useState("")
+  const rows = (draft.autoPfByTp ?? {}) as AutoPfByTp
+  const key = step.trim() === "" ? range : `${range}:${Number(step)}`
+  const set = (row: string, field: string, raw: string) => {
+    const next: Record<string, number> = { ...rows[row] }
+    if (raw.trim() === "") delete next[field]; else next[field] = Number(raw)
+    const all: AutoPfByTp = { ...rows }
+    if (Object.keys(next).length) all[row] = next; else delete all[row]
+    change("autoPfByTp", all)
+  }
+  return (
+    <fieldset className="space-y-3 text-xs" aria-label="Auto PF by TP step">
+      <legend className="font-semibold">Auto PF by range and TP step</legend>
+      <p className="terminal-muted">Each range and TP step can use its own Auto PF. Leave a value empty to use the range value, then the global one.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label>Range <select className="terminal-input" aria-label="Auto PF range" value={range} onChange={event => setRange(event.target.value)}>
+          {STEP_RANGES.map(value => <option key={value} value={value}>{value}</option>)}
+        </select></label>
+        <label>TP step <input className="terminal-input w-20" aria-label="Auto PF TP step" type="number" min={1} step={1} placeholder="All" value={step} onChange={event => setStep(event.target.value)} /></label>
+        <button type="button" className="underline disabled:opacity-50" disabled={key in rows || step.trim() !== "" && (!Number.isInteger(Number(step)) || Number(step) < 1)}
+          onClick={() => change("autoPfByTp", { ...rows, [key]: { adjustment: Number(draft.autoPfAdjustment ?? AUTO_PF_DEFAULTS.autoPfAdjustment) } })}>Add</button>
+      </div>
+      {Object.entries(rows).map(([row, values]) => <div key={row} className="flex flex-wrap items-end gap-3">
+        <span className="font-semibold">{row.replace(":", " TP ")}</span>
+        {(Object.keys(AUTO_PF_LABELS) as (keyof typeof AUTO_PF_LABELS)[]).map(field => {
+          const bounds = AUTO_PF_FIELDS.find(item => item.key === AUTO_PF_STEP_FIELDS[field])!
+          return <label key={field}><span className="block terminal-muted">{AUTO_PF_LABELS[field]}</span>
+            <input className="terminal-input w-24" aria-label={`${row} Auto PF ${AUTO_PF_LABELS[field].toLowerCase()}`} type="number" min={bounds.min} max={bounds.max} step={bounds.step}
+              placeholder="Global" value={values[field] ?? ""} onChange={event => set(row, field, event.target.value)} /></label>
+        })}
+        <button type="button" className="underline" onClick={() => { const next = { ...rows }; delete next[row]; change("autoPfByTp", next) }}>Remove</button>
+      </div>)}
     </fieldset>
   )
 }

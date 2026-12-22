@@ -4,12 +4,16 @@ export const AUTO_PF_DEFAULTS = {
   autoPfFallback: 1,
   autoPfMinSamples: 16,
   autoPfHistory: 40,
-  autoPfAdjustment: .75,
+  /** How much weak older history raises the floor of the same Set. .5 (formerly .75): `docs/STAGE-FEED-AUTO-PF-20261222.md`. */
+  autoPfAdjustment: .5,
   /** Closes of a Set between two Auto PF calculations: the calibration is made once the minimum exists, then kept for this many closes. 1 = every close. */
   autoPfRecalcEvery: 16,
   autoPfRatio: .2,
   autoPfMax: 2,
 } as const
+
+/** Settings saved without an adjustment keep the one they were running with. */
+export const SAVED_AUTO_PF_ADJUSTMENT = .75
 
 export interface AutoPfPolicy {
   readonly fallback: number
@@ -30,7 +34,7 @@ export function autoPfPolicy(settings: Record<string, unknown>): AutoPfPolicy | 
   if (autoPfEnabled !== undefined && typeof autoPfEnabled !== "boolean") throw new Error("Invalid Auto PF enabled")
   if (autoPfMode !== "tp-distance" && autoPfMode !== "set-history") throw new Error("Invalid Auto PF mode")
   const number = (key: keyof typeof AUTO_PF_DEFAULTS, min: number, max: number, integer = false) => {
-    const value = Number(settings[key] ?? AUTO_PF_DEFAULTS[key])
+    const value = Number(settings[key] ?? (key === "autoPfAdjustment" ? SAVED_AUTO_PF_ADJUSTMENT : AUTO_PF_DEFAULTS[key]))
     if (!Number.isFinite(value) || value < min || value > max || integer && !Number.isInteger(value)) throw new Error(`Invalid Auto PF setting: ${key}`)
     return value
   }
@@ -43,6 +47,60 @@ export function autoPfPolicy(settings: Record<string, unknown>): AutoPfPolicy | 
   const adjustment = number("autoPfAdjustment", 0, 4)
   const recalcEvery = number("autoPfRecalcEvery", 1, 250, true)
   if (autoPfEnabled) return Object.freeze({ fallback, minSamples, history, adjustment, cap, recalcEvery })
+}
+
+/** The Auto PF values one range or TP step may set for itself. Names match the policy; bounds are those of the global settings. */
+export const AUTO_PF_STEP_FIELDS = {
+  fallback: "autoPfFallback", minSamples: "autoPfMinSamples", history: "autoPfHistory",
+  adjustment: "autoPfAdjustment", recalcEvery: "autoPfRecalcEvery", max: "autoPfMax",
+} as const
+export type AutoPfByTp = Record<string, Partial<Record<keyof typeof AUTO_PF_STEP_FIELDS, number>>>
+const AUTO_PF_TP_KEY = /^(?:Micro|Minimal|Short|Normal|Long|Wide|Low-Range)(?::[1-9]\d{0,3})?$/
+
+/** Auto PF by TP step: `Range:step` or `Range` keys, each with only the values that differ from the global ones. */
+export function checkAutoPfByTp(raw: unknown): AutoPfByTp {
+  const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value) &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value))
+  if (!plain(raw)) throw new Error("Invalid Auto PF by TP step")
+  const result: AutoPfByTp = {}
+  for (const key of Object.keys(raw).sort()) {
+    const row = raw[key]
+    if (!AUTO_PF_TP_KEY.test(key) || !plain(row) || !Object.keys(row).length) throw new Error(`Invalid Auto PF by TP step: ${key}`)
+    const clean: AutoPfByTp[string] = {}
+    for (const field of Object.keys(row)) if (!Object.hasOwn(AUTO_PF_STEP_FIELDS, field)) throw new Error(`Unknown Auto PF value ${field} for ${key}`)
+    for (const field of Object.keys(AUTO_PF_STEP_FIELDS) as (keyof typeof AUTO_PF_STEP_FIELDS)[]) if (row[field] !== undefined) {
+      if (typeof row[field] !== "number") throw new Error(`Invalid Auto PF value ${field} for ${key}`)
+      clean[field] = row[field] as number
+    }
+    // A single row must also be valid beside the shipped values.
+    autoPfPolicy({ ...AUTO_PF_DEFAULTS, ...stepValues(clean) })
+    result[key] = clean
+  }
+  return result
+}
+const stepValues = (row: AutoPfByTp[string] | undefined) => Object.fromEntries(Object.entries(row ?? {})
+  .map(([field, value]) => [AUTO_PF_STEP_FIELDS[field as keyof typeof AUTO_PF_STEP_FIELDS], value]))
+
+/**
+ * One policy per range and TP step: the global values, then the range's own, then the step's own. Every configuration
+ * carries the policy it was resolved to in its identity, so changing one step never touches the evidence of another.
+ */
+export function autoPfPolicies(settings: Record<string, unknown>): (range: string, step: number) => AutoPfPolicy | undefined {
+  const global = autoPfPolicy(settings)
+  const rows = settings.autoPfByTp === undefined ? {} : checkAutoPfByTp(settings.autoPfByTp)
+  if (!global || !Object.keys(rows).length) return () => global
+  const cache = new Map<string, AutoPfPolicy | undefined>()
+  // Reject a combination of global, range and step values that is invalid together, whether or not a config uses it.
+  const resolve = (range: string, step?: number) => {
+    const key = step === undefined ? range : `${range}:${step}`
+    if (cache.has(key)) return cache.get(key)
+    const own = step === undefined ? undefined : rows[key]
+    const policy = rows[range] || own ? autoPfPolicy({ ...settings, ...stepValues(rows[range]), ...stepValues(own) }) : global
+    cache.set(key, policy)
+    return policy
+  }
+  for (const key of Object.keys(rows)) { const [range, step] = key.split(":"); resolve(range, step === undefined ? undefined : Number(step)) }
+  return (range, step) => resolve(range, step)
 }
 
 const evidenceCache = new WeakMap<object, { policy: AutoPfPolicy; skip: number; boundary: number; value: AutoPfEvidence | undefined }>()

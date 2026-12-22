@@ -129,6 +129,8 @@ export interface PaperPosition {
   /** Base, Main or Real entry that actually opened at least one qualifying child. */
   progressionProof?: GateProof
   parentPositionId?:string
+  /** Entry taken from a parent that was not promoting at that moment: evidence for this Set only, never validated or funded. */
+  observation?:true
   admission?:GateProof[]
   sizing?: { baseBudget: number; block: EngineSettings["coordinations"]["block"]; dca: EngineSettings["coordinations"]["dca"] }
   /** Prices at the successive causal shadow triggers, indexed by step. */
@@ -153,6 +155,8 @@ export interface ClosedTrade {
   progressionProof?: GateProof
   admission?:GateProof[]
   parentPositionId?:string
+  /** Entry taken from a parent that was not promoting at that moment: evidence for this Set only, never validated or funded. */
+  observation?:true
 }
 export interface LaneState {
   cashPfBudget?:number

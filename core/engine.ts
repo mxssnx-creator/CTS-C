@@ -13,14 +13,14 @@ import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
 import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
-import { checkExecWindows, checkLastNGrid, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, execBlockPolicy, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
+import { STAGE_FEEDS, checkExecWindows, checkLastNGrid, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, execBlockPolicy, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
 import { advanceConfiguredSignal, advancePortedSources, historicalPortedSignals, marketReferenceBars, newSignalState } from "./replay"
 import { describeProfitFactor, POSITION_COST_PCT_DEFAULT } from "./metrics"
 import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
-import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import { checkTpStepPfMultipliers, progressiveStagePfFloors } from "./stage-pf"
+import { AUTO_PF_DEFAULTS, checkAutoPfByTp, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
+import { NEW_TP_STEP_PF_SLOPE, checkTpStepPfMultipliers, progressiveStagePfFloors } from "./stage-pf"
 import type { Candle, ClosedTrade, Coordination, Direction, EndGateCheck, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
@@ -88,7 +88,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
   stageMinPF: { base: 1, main: 1, real: 1 }, stageMinSamples:12, stageEdgeEnabled:false, execEndCounts:[5,10,20], maxSamples: 250,
-  catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
+  catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
   coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "any",reference:'same-stage' },
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
     dca: { enabled: true, steps: 2, distancePct: 1, multiplier: 2 }, relate: DEFAULT_RELATE },
@@ -97,7 +97,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -134,12 +134,16 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   if((settings.stageMinSamples??12)>settings.maxSamples)throw Error("Minimum stage PF samples exceed retained samples")
   if(settings.catalog.tpStepPfMultipliers!==undefined)
     settings.catalog.tpStepPfMultipliers=checkTpStepPfMultipliers(settings.catalog.tpStepPfMultipliers)
-  finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 1, 10)
-  finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 1, 10)
+  if(settings.catalog.autoPfByTp!==undefined)settings.catalog.autoPfByTp=checkAutoPfByTp(settings.catalog.autoPfByTp)
+  finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 0, 10)
+  finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 0, 10)
   for (const [name,value] of [["TP-step PF multiplier",Number(settings.catalog.tpStepMinPfMultiplier??2)],["stage PF growth factor",Number(settings.catalog.stageMinPfGrowthFactor??1)]] as const) {
     if (Math.abs((value - 1) * 2 - Math.round((value - 1) * 2)) > 1e-8) throw new Error(`Invalid ${name}; use 0.5 steps`)
   }
   checkStageCoordinations(settings.catalog.strategyStageCoordinations)
+  if (settings.catalog.strategyStageFeed !== undefined && !(STAGE_FEEDS as readonly unknown[]).includes(settings.catalog.strategyStageFeed)) {
+    throw new Error("Stage feed must be qualified, direct or continuous")
+  }
   if (settings.catalog.strategyExecSingleEntry !== undefined && typeof settings.catalog.strategyExecSingleEntry !== "boolean") {
     throw new Error("Exec single entry must be enabled or disabled")
   }
@@ -398,9 +402,19 @@ export function validateObservedCandles(candles:readonly Candle[]):void{
     previous=candle.timestamp
   }
 }
+const directPaths = new WeakMap<object, boolean>()
+/** Every stage of this branch reads its own latest closes (0/0/0), without a Pause or Next rule. */
+function isDirectPath(branch: NonNullable<StrategyConfig["branch"]>): boolean {
+  let direct = directPaths.get(branch)
+  if (direct === undefined) {
+    const policies = Object.values(branch.windows ?? {})
+    directPaths.set(branch, direct = policies.length > 0 && policies.every(policy => blockRequired(policy) === 0 && !policy.pause && !policy.next))
+  }
+  return direct
+}
 export class TradingEngine {
   private stageCloseObserver?: (trade: Readonly<ClosedTrade>) => void
-  private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;direction:Direction;parentLaneId?:string;timestamp:number;reason:StageDecisionReason}>) => void
+  private stageDecisionObserver?: (decision: Readonly<{stage:Stage;symbol:string;configId:string;coordination:Coordination;direction:Direction;parentLaneId?:string;timestamp:number;reason:StageDecisionReason;observation?:boolean}>) => void
   /** Optional offline diagnostics, never used to make a qualification decision. */
   observeStageDecisions(observer: NonNullable<TradingEngine["stageDecisionObserver"]>) { this.stageDecisionObserver = observer }
   observeStageCloses(observer: (trade: Readonly<ClosedTrade>) => void) { this.stageCloseObserver = observer }
@@ -464,9 +478,10 @@ export class TradingEngine {
   private signalsBySymbol = new Map<string,SymbolSignals>()
   private coordinationIds = {} as Record<Coordination, string>
   private processedCoordinationIds={} as Record<Coordination,string>
-  private active = new Map<string, Set<string>>()
-  private activeMicro = new Map<string, Set<string>>()
-  private activeMinute = new Map<string, Set<string>>()
+  /** Open lanes by symbol and id, in opening order. Lane objects are never replaced, so the per-candle loop needs no lookup by id. */
+  private active = new Map<string, Map<string,LaneState>>()
+  private activeMicro = new Map<string, Map<string,LaneState>>()
+  private activeMinute = new Map<string, Map<string,LaneState>>()
   private livePositions = new Map<string,LaneState>()
   private intentIds = new Set<string>()
   private pending = new Map<string,ExecutionIntent>()
@@ -649,11 +664,11 @@ export class TradingEngine {
     return this.orderedRecentTrades
   }
   private activate(lane: LaneState) {
-    if (!this.active.has(lane.symbol)) this.active.set(lane.symbol, new Set())
-    this.active.get(lane.symbol)!.add(lane.id)
+    if (!this.active.has(lane.symbol)) this.active.set(lane.symbol, new Map())
+    this.active.get(lane.symbol)!.set(lane.id,lane)
     const source=(lane.config.signalTimeframeMinutes??1)<1?this.activeMicro:this.activeMinute
-    if(!source.has(lane.symbol))source.set(lane.symbol,new Set())
-    source.get(lane.symbol)!.add(lane.id)
+    if(!source.has(lane.symbol))source.set(lane.symbol,new Map())
+    source.get(lane.symbol)!.set(lane.id,lane)
     if(lane.stage==="live"&&lane.open&&!lane.calculationOnly)this.livePositions.set(lane.open.id,lane)
   }
   private currentLane(lane:LaneState):boolean {
@@ -702,7 +717,7 @@ export class TradingEngine {
       const deferPool = !!this.branches?.exec && lane.stage !== "base" && this.stageScope(lane.config)!=="context"
       this.cacheLane(lane,deferPool)
       if(deferPool)pooledChildren.push(lane)
-      if (this.branches && !this.branches.exec && lane.parentProof && lane.stage !== "live") this.registerChild(lane)
+      if (this.branches && lane.parentProof && (this.fedByParent(lane.stage,lane.config) || !this.branches.exec && lane.stage !== "live")) this.registerChild(lane)
     }
     // Checkpoint order can put children first. Resolve all parent identities before
     // admitting their outcomes into a shared configuration window.
@@ -881,7 +896,7 @@ export class TradingEngine {
       const strictParent = this.branches.exec && parts.some(([, ,policy],i)=>
         i<STAGE_INDEX[stage] && typeof policy==="object" && policy.direct)
       const version = strictParent ? "verified-direct-parent-v2" : this.branches.exec ? "exec-branches-v4" : "parent-branches-v1"
-      return hashId(JSON.stringify([version,...(this.branches.exec&&config.adaptiveTiming?["adaptive-base-probe-v2"]:[]),...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),parts,this.endIdentity(stage,config),
+      return hashId(JSON.stringify([version,...(this.branches.exec&&config.adaptiveTiming?["adaptive-base-probe-v2"]:[]),...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),...(this.fedByParent(stage,config)?["continuous-feed-v1"]:[]),parts,this.endIdentity(stage,config),
         this.minimumStageSamples(),this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,stage==="base"?null:this.stageScope(config),
         this.calculationOnly(config,coordination,stage)]))
     }
@@ -1219,7 +1234,7 @@ export class TradingEngine {
     }
     if (!this.validLineage(lane)) throw new Error("Exec Set lineage does not match its own parent")
   }
-  private open(lane: LaneState, candle: Candle, mirror?:PaperPosition, entryProof?:GateProof[]): PaperPosition {
+  private open(lane: LaneState, candle: Candle, mirror?:PaperPosition, entryProof?:GateProof[], observation=false): PaperPosition {
     this.stageSnapshot=undefined
     this.markDirty(lane)
     const s = this.state.settings
@@ -1248,6 +1263,8 @@ export class TradingEngine {
     let admission = entryProof
     if (entryProof) {
       this.attachLineage(lane,entryProof)
+    } else if(observation) {
+      if(!this.validLineage(lane))throw new Error('Observed Set lineage does not match its own parent')
     } else if(lane.stage!=='base'){
       const depth = LEGACY_STAGES.indexOf(lane.stage as typeof LEGACY_STAGES[number])
       if(this.processedSets){
@@ -1278,7 +1295,7 @@ export class TradingEngine {
     const quantity = notional / candle.close
     const exitMode = lane.config.exitMode ?? (lane.config.trailing ? "trailing" : "fixed")
     const position: PaperPosition = {
-      id: `${lane.id}@${candle.timestamp}`, activationOrder:++this.state.nextActivationOrder!,openedAt: candle.timestamp, direction: lane.direction,...(admission?{admission}:{}),
+      id: `${lane.id}@${candle.timestamp}`, activationOrder:++this.state.nextActivationOrder!,openedAt: candle.timestamp, direction: lane.direction,...(admission?{admission}:{}),...(observation?{observation:true as const}:{}),
       fills: [{ price: candle.close, quantity, timestamp: candle.timestamp, kind: "entry" }], quantity,
       sizing: { baseBudget: total, block, dca },
       entryPrice: candle.close, peak: candle.close, lastAddPrice: candle.close, addedSteps: 0,
@@ -1333,7 +1350,7 @@ export class TradingEngine {
     const netReturnPct = netPnl / open.notional * 100
     const trade: ClosedTrade = { id: open.id, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction, stage: lane.stage, coordination: lane.coordination,
       openedAt: open.openedAt, closedAt: candle.timestamp, entryPrice: open.entryPrice, exitPrice: candle.close,
-      quantity: open.quantity, notional: open.notional, grossPnl, cost, netPnl, netReturnPct, reason, fills: open.fills.map(f=>({...f})), source: "paper",...(open.executed?{executed:true}:{}),...(open.executionProof?{executionProof:open.executionProof}:{}),...(open.progressionProof?{progressionProof:open.progressionProof}:{}),...(open.admission?{admission:open.admission.map(p=>({...p}))}:{}),...(open.parentPositionId?{parentPositionId:open.parentPositionId}:{}) }
+      quantity: open.quantity, notional: open.notional, grossPnl, cost, netPnl, netReturnPct, reason, fills: open.fills.map(f=>({...f})), source: "paper",...(open.executed?{executed:true}:{}),...(open.executionProof?{executionProof:open.executionProof}:{}),...(open.progressionProof?{progressionProof:open.progressionProof}:{}),...(open.admission?{admission:open.admission.map(p=>({...p}))}:{}),...(open.parentPositionId?{parentPositionId:open.parentPositionId}:{}),...(open.observation?{observation:true as const}:{}) }
     if (lane.coordination === "block") {
       if (open.sizing?.block.behavior === "rounds" && !(this.processedSets && lane.stage === "live")) settleBlockRound(lane, netPnl, open.sizing.block)
       settleBlockSteps(lane, open, candle.close, netReturnPct)
@@ -1527,6 +1544,19 @@ export class TradingEngine {
     return coordination === "normal" || this.state.settings.coordinations[coordination]?.enabled === true
   }
 
+  /**
+   * Continuous stage feed (Exec branches). A child Set starts at zero closes when its qualified parent creates it. Without the feed it
+   * only collects while that parent passes at the same instant, so most children never reach their own minimum. With it an existing
+   * child also takes every other entry of its own parent as an observation: its own position, close and window, and no admission proof,
+   * no post-stage or executed credit, no funding and no new descendants. Those still need the whole chain qualified at the entry.
+   * "direct" feeds only the Sets whose whole path is 0/0/0; "continuous" feeds every Set. Both collect the same tape for a direct Set.
+   */
+  private fedByParent(stage: Stage, config: StrategyConfig): boolean {
+    if (stage === "base" || !this.branches?.exec || !config.branch) return false
+    const feed = this.state.settings.catalog.strategyStageFeed
+    return feed === "continuous" || feed === "direct" && isDirectPath(config.branch)
+  }
+
   private registerChild(lane: LaneState): void {
     const id = lane.parentProof!.at(-1)!.laneId
     const siblings = this.childrenByLane.get(id)
@@ -1557,9 +1587,9 @@ export class TradingEngine {
     const plan = this.branches!, s = this.state.settings
     const enabled = geometry.execProfile ? PROFILE_BASE_COORDINATIONS : coordinations
     const {block,axis}=this.policies(geometry)
-    const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult) => {
+    const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult, observation=false) => {
       const observe=this.stageDecisionObserver
-      const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,direction,parentLaneId:entryProof?.at(-1)?.laneId,timestamp:candle.timestamp,reason})
+      const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,direction,parentLaneId:entryProof?.at(-1)?.laneId,timestamp:candle.timestamp,reason,...(observation?{observation:true}:{})})
       let lane = this.cachedLane(symbol,config.id,direction,coordination,stage)
       if (lane?.open || lane && lane.lastTimestamp >= candle.timestamp) { decision("busy"); return }
       if (stage!=="live" && coolingDown(lane?.timing,candle.timestamp)) { decision("pause"); return }
@@ -1567,9 +1597,11 @@ export class TradingEngine {
       const waitingForAxis = coordination === "axis" && !(plan.exec && stage === "live") &&
         !this.axisAllows(symbol,config,direction,stage,candle.timestamp)
       if(waitingForAxis && (!plan.exec || !entryProof || lane)){ decision("axis"); return }
+      if(observation && (!lane || !parent || parent.openedAt!==candle.timestamp || this.state.lanes[lane.parentProof?.at(-1)?.laneId??""]?.open!==parent))
+        throw new Error("An observation belongs to an existing Set and its own parent entry")
       // Validate the actual opening receipt before allocating even a waiting
       // child. A restored first-admission proof is not a new entry receipt.
-      if(plan.exec && stage!=="base"){
+      if(plan.exec && stage!=="base" && !observation){
         const source=entryProof?.at(-1),upstream=source&&this.state.lanes[source.laneId]
         const index=STAGE_INDEX[stage],ancestor=config.branch!.ancestors[index-1]
         if(!parent||!source?.qualified||source.checkedAt!==candle.timestamp||parent.openedAt!==candle.timestamp||
@@ -1586,6 +1618,7 @@ export class TradingEngine {
       // An Axis child waiting for its own reference has a lineage but no trade.
       if(waitingForAxis){
         this.attachLineage(lane,entryProof!)
+        if(created && this.fedByParent(stage,config))this.registerChild(lane)
         this.markDirty(lane)
         decision("axis")
         return
@@ -1602,19 +1635,30 @@ export class TradingEngine {
       // Opening cannot change the prior closed tape. Evaluate once for Pause
       // and promotion. Warmup entries are always collected independently.
       const warming=plan.exec && lane.closedCount<this.minimumStageSamples()
-      const gate = stage === "live" || warming ? undefined : baseGate && !this.edgeEnabled() && this.stageScope(config) === "context"
-        ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
       const policy = stage !== "live" ? config.branch?.windows?.[stage] : undefined
+      // An observation promotes nothing, so its gate only matters to a Set that can pause or arm a run.
+      const gate = stage === "live" || warming || observation && !policy?.pause && !policy?.next ? undefined : baseGate && !this.edgeEnabled() && this.stageScope(config) === "context"
+        ? baseGate : this.stageWindow(lane, stage, candle.timestamp)
       if(policy?.next && lane.nextLeft===0 && gate?.nextSignal===false)delete lane.nextLeft
       if (policy?.pause && gate?.qualified && this.skipPausedOpen(lane, policy, candle.timestamp)) { decision("pause"); return }
       // A direct receiver collects this qualified parent entry immediately.
       // Its own closed results decide whether it may forward the entry further.
-      const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof)
+      const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof,observation)
       decision("opened")
       if (parent) position.parentPositionId = parent.id
-      if (!plan.exec && created && lane.parentProof && stage !== "live") this.registerChild(lane)
+      if (created && lane.parentProof && (this.fedByParent(stage,config) || !plan.exec && stage !== "live")) this.registerChild(lane)
+      // The entry goes no further as a promotion: the Sets this one already owns still observe it.
+      const observeChildren = () => {
+        if (plan.exec) for (const child of this.childrenByLane.get(lane!.id) ?? []) {
+          visit(child.config,child.coordination,child.stage,position,undefined,undefined,true)
+        }
+      }
       if (!lane.calculationOnly) emit({type:"opened",laneId:lane.id,timestamp:candle.timestamp,stage})
       if (lane.calculationOnly) { decision("disabled"); return }
+      if (observation) {
+        if (stage !== "live") observeChildren()
+        return
+      }
       if (stage === "live") {
         // The selected Exec Set is now being carried into its continuation
         // lane; retain this independently of whether funding is allowed.
@@ -1644,19 +1688,19 @@ export class TradingEngine {
         return
       }
       if (plan.exec && parent && entryProof) parent.progressionProof ??= entryProof.at(-1)
-      if(warming){ decision("samples");return }
+      if(warming){ decision("samples");observeChildren();return }
       const scoped = gate!
-      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(lane.nextLeft===0?"next-wait":scoped.enoughSamples?"pf-or-polarity":"samples"); return }
+      if (plan.exec && (!scoped.qualified || scoped.count < 1 || scoped.count !== scoped.required)) { decision(lane.nextLeft===0?"next-wait":scoped.enoughSamples?"pf-or-polarity":"samples"); observeChildren(); return }
       if(scoped.qualified)decision("qualified")
       // A pooled check can only narrow the exact market decision.
       const qualified = scoped.qualified
       const final = stage === this.finalGate
       let endResult:StageWindowResult|undefined, continuationResult:StageWindowResult|undefined
       if (final) {
-        if (!qualified || (plan.exec && !this.processingAllows(lane))) { decision("disabled"); return }
+        if (!qualified || (plan.exec && !this.processingAllows(lane))) { decision("disabled"); observeChildren(); return }
         if(plan.exec){
           endResult=this.endGate(lane,candle.timestamp)
-          if((this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0&&!endResult?.qualified){ decision(endResult?.enoughSamples?"end-pf":"end-samples");return }
+          if((this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0&&!endResult?.qualified){ decision(endResult?.enoughSamples?"end-pf":"end-samples");observeChildren();return }
           const continuationLane=this.cachedLane(symbol,config.id,direction,coordination,"live")
           const continuationCount=endSamples(this.state.settings,lane.config,"live")
           continuationResult=continuationCount>0&&continuationLane?this.continuationWindow(continuationLane,candle.timestamp):undefined
@@ -1817,8 +1861,8 @@ export class TradingEngine {
     }
     for (const candle of candles) {
       if (candle.timestamp <= (cursors[symbol] ?? 0)) continue
-      for (const id of (micro?this.activeMicro:this.activeMinute).get(symbol) ?? []) {
-        const lane = this.state.lanes[id], position = lane.open!
+      for (const lane of (micro?this.activeMicro:this.activeMinute).get(symbol)?.values() ?? []) {
+        const position = lane.open!
         // A source candle may manage only its own timeframe family. Present-time
         // 10s bars cannot settle minute positions inside historical recovery.
         if(micro!==((lane.config.signalTimeframeMinutes??1)<1))continue
@@ -1948,8 +1992,8 @@ export class TradingEngine {
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) throw new Error("Invalid observed quote")
     const candle: Candle = { timestamp, open: price, high: price, low: price, close: price, volume: 0 }
     const events: EngineEvent[] = []
-    for (const id of (scope==='micro'?this.activeMicro:this.active).get(symbol) ?? []) {
-      const lane = this.state.lanes[id], position = lane.open!
+    for (const lane of (scope==='micro'?this.activeMicro:this.active).get(symbol)?.values() ?? []) {
+      const position = lane.open!
       if(scope==="micro"&&(lane.config.signalTimeframeMinutes??1)>=1)continue
       const event = this.mark(lane, candle, ordered)
       if (!event) continue
@@ -1986,14 +2030,14 @@ export class TradingEngine {
   }
   activePositionIds(): Set<string> {
     const ids = new Set<string>()
-    for (const lanes of this.active.values()) for (const id of lanes) {
-      const lane = this.state.lanes[id], position = lane.open
+    for (const lanes of this.active.values()) for (const lane of lanes.values()) {
+      const position = lane.open
       if (position && !lane.calculationOnly) ids.add(position.id)
     }
     return ids
   }
   activeLivePositionIds(): Set<string> { return new Set(this.livePositions.keys()) }
-  hasOpenPositions(): boolean { return [...this.active.values()].some(lanes => [...lanes].some(id=>!this.state.lanes[id].calculationOnly)) }
+  hasOpenPositions(): boolean { return [...this.active.values()].some(lanes => [...lanes.values()].some(lane=>!lane.calculationOnly)) }
   private coordinationReport(){
     const table=STAGES.map(stage=>COORDINATIONS.map(coordination=>({stage,coordination,lanes:0,closed:0,enoughSamples:0,profit:0,loss:0,netPnl:0,validatedSets:0,gateProfit:0,gateLoss:0,gateSamples:0,gateMin:Infinity,gateMax:0,forward:forwardTotals(),funded:forwardTotals(),notionalFactor:this.state.settings.volumeRatios?.[coordination]??1})))
     const validatedWindows=new Set<string>()

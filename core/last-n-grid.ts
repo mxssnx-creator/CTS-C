@@ -17,6 +17,8 @@ const BASE_SHORT_MIGRATION: Record<number, number> = { 16: 15 }
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
 export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
 const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
+/** `qualified`: a child Set collects only while its parent passes. `continuous`: it also observes every other entry of its own parent. */
+export const STAGE_FEEDS = ["qualified", "direct", "continuous"] as const
 export const EXEC_LONG_MODES = ["none", "inherit"] as const
 export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
@@ -118,9 +120,10 @@ function selectedStage(...selected: SelectedWindow[]) {
 
 // Stage-specific paper shortlist. The selected Pause routes remain separate
 // lanes; all lengths 1–5 stay valid without multiplying every stage combination.
-const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
-  base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
+const priorBase = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
+/** The new-runtime windows until 22 Dec 2026, still selectable. Saved settings keep their own windows. */
+export const PRIOR_DEFAULT_EXEC_WINDOWS: ExecWindows = {
+  base: {...priorBase,long:selectedCounts(priorBase.selected,"long")},
   // Explicit step tags apply only to matching static TP geometries. The
   // untagged lane continues collecting independent samples for every step.
   main: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
@@ -133,6 +136,24 @@ export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
     {...signedWindow(20,-4,-2,2),tpStep:1}, {...signedWindow(0,0,3,3),tpStep:10},
     // Preserve the existing TP 8 recovery route outside the measured cohort.
     {...signedWindow(0,12,2),tpStep:8}),
+}
+/**
+ * A good longer record whose newest close lost. On 2.1 million closes in two periods these Base windows had the best later PF of
+ * 462 signed windows (0.69-0.82, against 0.52-0.65 for the former positive-Last choices). Through the whole pipeline they raised the
+ * later PF of Main and Real with more closes: `docs/STAGE-FEED-AUTO-PF-20261222.md`.
+ */
+const defaultBase = selectedStage(signedWindow(0,0,0), signedWindow(50,0,-1), signedWindow(50,8,-1), signedWindow(40,12,-1), signedWindow(30,12,-1),
+  // The strongest former Pause window keeps a separate Base Pause lane.
+  signedWindow(50,-4,4,1))
+/**
+ * Every parent feeds its direct 0/0/0 Set, one pullback Set and the TP-specific routes of the former shortlist. A further shared
+ * window (0/8/-1) reached the same PF at twice the memory, so it stays a choice in the Strategy Lab.
+ */
+const pullbackChild = (stage: "main" | "real" | "exec") => selectedStage(signedWindow(0,0,0), signedWindow(0,12,-1),
+  ...PRIOR_DEFAULT_EXEC_WINDOWS[stage].selected!.filter(window => window.tpStep !== undefined))
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
+  base: {...defaultBase,long:selectedCounts(defaultBase.selected,"long")},
+  main: pullbackChild("main"), real: pullbackChild("real"), exec: pullbackChild("exec"),
 }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }

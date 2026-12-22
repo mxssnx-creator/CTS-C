@@ -13,7 +13,7 @@ import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS, INDICATIONS,TECHNICAL_INDICATION
 import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_SIGNALS_PICK, DEFAULT_TACTIC_PICK, DEFAULT_TYPES } from "./default-selection"
 import { EXPANDED_CATALOG_MAX, legacyStopLoss, priceProtection, protectionVariants, type ProtectionVariant } from "./protection-grid"
 import { checkLastNGrid, lastNVariants } from "./last-n-grid"
-import { AUTO_PF_DEFAULTS, autoPfPolicy } from "./auto-pf"
+import { AUTO_PF_DEFAULTS, autoPfPolicies } from "./auto-pf"
 import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } from "../shared/cts-indications/research-sources"
 import preset from "../research-data/exec-dca-trend-preset.json"
 import { EXEC_PROFILES, STEP_PROFILE_PRESET, execProfileEnabled } from "./exec-profile"
@@ -97,8 +97,8 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   const sourceList=(type:string)=>type==='Signals'?signalsSources:type==='Low-Range'?lowRangeSources:(["Tactic","Inverse","Trend-Reversal"].includes(type))?selectedSources.filter(id=>sourceKinds.get(id)===type.toLowerCase()):[undefined]
   for(const type of types)if(!sourceList(type).length)throw new Error(`Choose at least one ${type} source`)
   const periodsByType = new Map(types.map(type=>[type,indicationPeriods(type,periods,commonPeriods)]))
-  const adaptivePf = autoPfPolicy(settings)
-  const distancePf = settings.autoPfEnabled === true && !adaptivePf
+  const autoPfFor = autoPfPolicies(settings)
+  const distancePf = settings.autoPfEnabled === true && settings.autoPfMode !== "set-history"
   const autoPfRatio=Number(settings.autoPfRatio??AUTO_PF_DEFAULTS.autoPfRatio),autoPfMax=Number(settings.autoPfMax??AUTO_PF_DEFAULTS.autoPfMax)
   const configs: StrategyConfig[] = []
   type Cell = { range: StrategyRange; step: number; geometries: readonly (ProtectionVariant | StepGeometry)[] }
@@ -124,6 +124,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
     }
   }
   for (const { range, step, geometries: allGeometries } of cells) {
+    const adaptivePf = autoPfFor(range, step)
     // Overall limit: no stop wider than maxSlTp x its take-profit. Step geometries are already pruned in `stepGeometries`.
     const geometries = stepMode ? allGeometries : allGeometries.filter(geometry => {
       const tp = cost / 100 * step * tpFactor, sl = legacyStopLoss(geometry as ProtectionVariant, tp, slFactor, range === "Micro" || range === "Low-Range" ? microMinSl : 0)
@@ -191,6 +192,7 @@ export function generateEngineCatalog(settings: EngineSettings, fees?: NonNullab
   // hashing so an old policy cannot supply evidence to its replacement.
   const autoSettings = Object.fromEntries(Object.keys(AUTO_PF_DEFAULTS)
     .filter(key => catalog[key] !== undefined).map(key => [key, catalog[key]]))
+  if (catalog.autoPfByTp !== undefined) autoSettings.autoPfByTp = catalog.autoPfByTp
   // Every profile uses the configured history fallback and its own TP floor.
   // Importing the historic DCA preset must not flatten the first four steps.
   autoSettings.autoPfFallback ??= AUTO_PF_DEFAULTS.autoPfFallback

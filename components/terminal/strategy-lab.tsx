@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 20180)
-Total output lines: 636
-
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
@@ -29,7 +26,7 @@ import { ReplayStudy } from "./replay-study"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
 import { MultiChoice } from "./multi-choice"
-import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
+import { AutoPfByTpControls, RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
 import { allTpBrackets, STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
@@ -38,7 +35,7 @@ import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
-import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, PRIOR_DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -367,7 +364,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
-            <label className="flex items-center gap…180 tokens truncated…rice gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+            <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
+            {draft.strategyPriceDistancesEnabled === true ? <>
+              <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+              <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
@@ -380,6 +380,8 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mb-5 flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-[var(--terminal-accent)]" /><h3 className="text-sm font-semibold">Stage gates & completed evidence</h3></div>
             <p className="terminal-muted mb-5 text-xs">PF 1.0 is neutral. Each stage uses its own most recent completed samples. Exec accepts a fresh entry after its own blocks qualify. Live mirrors that entry using the same allocation and exit policy.</p>
             <div className="mb-5">{enumField("stageGateMode", "Stage progression", [{ value: "exec-branches", label: "Exec with independent Last N blocks" }, { value: "parent-branches", label: "Parent branches through Real" }, { value: "processed-sets", label: "Independent processed sets" }, { value: "continuous-ancestors", label: "Recheck all ancestor windows" }])}</div>
+            {execEnabled&&<div className="mb-5 space-y-2">{enumField("strategyStageFeed", "Entries collected by existing child Sets", [{ value: "qualified", label: "Only entries their parent passes" }, { value: "direct", label: "0/0/0 Sets take every entry of their parent" }, { value: "continuous", label: "All Sets take every entry of their parent" }])}
+              <p className="terminal-muted text-xs">Sets that take every entry keep collecting at each stage until they have enough closes. Feeding all Sets needs much more computing time. Entries the parent did not pass are observations: they fill the window of the Set and are never funded or counted in its later PF.</p></div>}
             <div className="mb-3 grid gap-5 sm:grid-cols-2">
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
@@ -389,9 +391,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               <label className="space-y-2 text-xs">
-                <span className="block terminal-muted">TP-step PF slope · 1–10 in 0.5 steps · default 2 = 20% of TP move</span>
-                <input aria-label="TP-step PF slope; default 2 means 20 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
-                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 20%; a 3-step TP at 0.1% per step starts at PF 1.06</span>
+                <span className="block terminal-muted">TP-step PF slope · 0–10 in 0.5 steps · default 0.5 = 5% of TP move</span>
+                <input aria-label="TP-step PF slope; default 0.5 means 5 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={0} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
+                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 5%; a 3-step TP at 0.1% per step starts at PF 1.015</span>
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
@@ -403,12 +405,12 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               <summary className="cursor-pointer">Individual TP minimum PF settings</summary>
               <p className="my-2">Each multiplier replaces the global slope for one TP step. Stage and range floors still apply. Auto PF can raise each Set’s minimum using its own older closes.</p>
               <label>Target step <input className="terminal-input w-20" type="number" min={1} max={40} value={pfStep} onChange={e=>setPfStep(Number(e.target.value))}/></label>
-              <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||!!pfOverrides[pfStep]}
+              <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||pfOverrides[pfStep]!==undefined}
                 onClick={()=>change("tpStepPfMultipliers",{...pfOverrides,[pfStep]:Number(draft.tpStepMinPfMultiplier??2)})}>Customize minimum</button>
               {Object.entries(pfOverrides).map(([step,value])=><div key={step} className="mt-2 flex flex-wrap items-center gap-3">
                 <label>TP {step} multiplier <select className="terminal-input" value={value}
                   onChange={e=>change("tpStepPfMultipliers",{...pfOverrides,[step]:Number(e.target.value)})}>
-                  {Array.from({length:19},(_,i)=>1+i/2).map(n=><option key={n} value={n}>{n}</option>)}
+                  {Array.from({length:21},(_,i)=>i/2).map(n=><option key={n} value={n}>{n}</option>)}
                 </select></label>
                 <span>Distance floor {(1+Number(step)*value/100).toFixed(3)}</span>
                 <button type="button" className="underline" onClick={()=>{const next={...pfOverrides};delete next[step];change("tpStepPfMultipliers",next)}}>Use global slope</button>
@@ -464,6 +466,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     setMessage("Research draft only. Minimal and Short squeeze signals, DCA-only paths, per-market gates, at least 20 End closes. Other profiles and Auto PF are off. Review before saving.")
                   }}>Squeeze + thin DCA research draft</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",thinWindows())}>Experimental signed windows</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(PRIOR_DEFAULT_EXEC_WINDOWS))}>Former default windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(LEGACY_MEASURED_WINDOWS))}>Previous measured windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(SPEC_EXEC_WINDOWS))}>Stable-05 grid</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",comparisonWindows())}>Expanded comparison</button>
@@ -542,6 +545,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 ? "The TP-based floor depends on the configuration's target distance and slope."
                 : "Each Set uses its older completed returns to raise the PF requirement when its history is weak. The fallback applies while history is sparse. Every Last-N block still needs its full sample count."}</p>
               <div className="grid gap-5 sm:grid-cols-2">{AUTO_PF_FIELDS.filter(field => field.key === "autoPfMax" || (field.key === "autoPfRatio") === (draft.autoPfMode === "tp-distance")).map(numberField)}</div>
+              {draft.autoPfMode !== "tp-distance" && <AutoPfByTpControls draft={draft} change={change} />}
             </div>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.microTradeStream===true} onChange={e=>change('microTradeStream',e.target.checked)}/>Record trades and 10-second history</label>
           </section>
