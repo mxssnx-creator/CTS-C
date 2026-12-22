@@ -876,12 +876,12 @@ export class TradingEngine {
       const strictParent = this.branches.exec && parts.some(([, ,policy],i)=>
         i<STAGE_INDEX[stage] && typeof policy==="object" && policy.direct)
       const version = strictParent ? "verified-direct-parent-v2" : this.branches.exec ? "exec-branches-v4" : "parent-branches-v1"
-      return hashId(JSON.stringify([version,...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),parts,this.endIdentity(stage,config),
+      return hashId(JSON.stringify([version,...(this.branches.exec&&config.adaptiveTiming?["adaptive-base-probe-v2"]:[]),...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),parts,this.endIdentity(stage,config),
         this.minimumStageSamples(),this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF,stage==="base"?null:this.stageScope(config),
         this.calculationOnly(config,coordination,stage)]))
     }
     if (this.branches?.exec && config && symbol && stage === "base") {
-      return hashId(JSON.stringify(["base-observations-v3",...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),this.minimumStageSamples(),this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
+      return hashId(JSON.stringify(["base-observations-v3",...(config.adaptiveTiming?["adaptive-base-probe-v2"]:[]),...(this.edgeEnabled()?["edge-12-tp-v1"]:[]),this.minimumStageSamples(),this.economicsId(coordination,config),this.laneVolumeFactor(coordination,config,symbol),
         this.stageWindowPolicy(config,"base").minPF,this.state.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW,endCounts(this.state.settings,config,"exec"),
         this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF]))
     }
@@ -1334,7 +1334,7 @@ export class TradingEngine {
     // Keep netReturnPct and both settlement ledgers in their original units.
     const gateReturn=lane.config.cashPfGates && open.sizing?.baseBudget
       ? 100*netPnl/(lane.cashPfBudget??=open.sizing.baseBudget) : netReturnPct
-    if (lane.config.adaptiveTiming && !lane.calculationOnly && !(lane.stage==="live" && (this.branches || this.realMirror))) {
+    if (lane.config.adaptiveTiming && (!lane.calculationOnly || lane.baseObservation) && !(lane.stage==="live" && (this.branches || this.realMirror))) {
       const base=lane.config.maxHoldMinutes ?? 240
       settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
     }
@@ -1352,6 +1352,10 @@ export class TradingEngine {
     if(lane.stage!=='base'&&open.admission?.length===depth&&open.admission.every(p=>p.qualified&&
       (!lane.config.branch?.windows||p.count===p.required&&p.checkedAt===open.openedAt))){
       lane.admittedClosed=(lane.admittedClosed??0)+1;lane.admittedProfit=(lane.admittedProfit??0)+Math.max(0,netReturnPct);lane.admittedLoss=(lane.admittedLoss??0)+Math.max(0,-netReturnPct);lane.admittedNetPnl=(lane.admittedNetPnl??0)+netPnl
+      if(lane.stage==="live" && lane.config.branch?.windows){
+        const cash=lane.liveContinuationCash??={closed:0,profit:0,loss:0}
+        cash.closed++;cash.profit+=Math.max(0,netPnl);cash.loss+=Math.max(0,-netPnl)
+      }
     }
     const settleForward=(ledger:"executed"|"postStage")=>{
       const cohort = lane[ledger] ??= { closed: 0, profit: 0, loss: 0, netPnl: 0 }
@@ -1398,7 +1402,7 @@ export class TradingEngine {
     this.markDirty(lane)
     lane.lastTimestamp = candle.timestamp
     const sign = lane.direction === "long" ? 1 : -1
-    const acceptedExec = open.executed || lane.stage === "live" && lane.config.branch?.windows
+    const acceptedExec = open.executed || lane.stage === "exec" && open.progressionProof || lane.stage === "live" && lane.config.branch?.windows
     const trailingEnabled = Boolean(acceptedExec) || strategyTrailing(this.state.settings.catalog,lane.config)
     const exit=observedExitInto(exitScratch,open,candle.close,candle.timestamp,trailingEnabled,open.trailingBasis??((lane.config.catalogVersion??2)>=3?"peak":"entry"))
     open.peak=exit.peak
@@ -1535,6 +1539,18 @@ export class TradingEngine {
       const waitingForAxis = coordination === "axis" && !(plan.exec && stage === "live") &&
         !this.axisAllows(symbol,config,direction,stage,candle.timestamp)
       if(waitingForAxis && (!plan.exec || !entryProof || lane)){ decision("axis"); return }
+      // Validate the actual opening receipt before allocating even a waiting
+      // child. A restored first-admission proof is not a new entry receipt.
+      if(plan.exec && stage!=="base"){
+        const source=entryProof?.at(-1),upstream=source&&this.state.lanes[source.laneId]
+        const index=STAGE_INDEX[stage],ancestor=config.branch!.ancestors[index-1]
+        if(!parent||!source?.qualified||source.checkedAt!==candle.timestamp||parent.openedAt!==candle.timestamp||
+            !upstream||upstream.open!==parent||upstream.stage!==STAGES[index-1]||upstream.symbol!==symbol||upstream.direction!==direction||
+            upstream.configId!==(ancestor?.configId??config.id)||upstream.coordination!==(ancestor?.coordination??coordination)||
+            entryProof!.length!==index||entryProof!.slice(0,-1).some((p,i)=>!sameProof(p,parent.admission?.[i]))||
+            (lane?.parentProof&&lane.parentProof.at(-1)?.laneId!==source.laneId))
+          throw new Error("Missing current qualified parent position")
+      }
       const created = !lane
       if (created && stage !== "live" && this.spawnBlocked(symbol)) { decision("capacity"); return }
       lane ??= this.lane(symbol,config,direction,coordination,stage)
@@ -1565,11 +1581,6 @@ export class TradingEngine {
       if (policy?.pause && gate?.qualified && this.skipPausedOpen(lane, policy, candle.timestamp)) { decision("pause"); return }
       // A direct receiver collects this qualified parent entry immediately.
       // Its own closed results decide whether it may forward the entry further.
-      if(plan.exec && stage!=="base"){
-        const source=entryProof?.at(-1)
-        if(!parent||!source?.qualified||source.checkedAt!==candle.timestamp||parent.openedAt!==candle.timestamp||
-            this.state.lanes[source.laneId]?.open!==parent)throw new Error("Missing current qualified parent position")
-      }
       const position = this.open(lane,candle,stage === "live" ? parent : undefined,entryProof)
       decision("opened")
       if (parent) position.parentPositionId = parent.id
@@ -1675,7 +1686,7 @@ export class TradingEngine {
         if (this.baseAxisProbe(geometry,coordination)) {
           const probe = this.cachedLane(symbol,geometry.id,direction,coordination,"base") ??
             this.lane(symbol,geometry,direction,coordination,"base",true)
-          if (!probe.open && probe.lastTimestamp < candle.timestamp) this.open(probe,candle)
+          if (!probe.open && probe.lastTimestamp < candle.timestamp && !coolingDown(probe.timing,candle.timestamp)) this.open(probe,candle)
         }
         continue
       }
@@ -1690,7 +1701,7 @@ export class TradingEngine {
       if (windows.length===1 && windows[0].required===0 && !(coordination==="normal" && s.coordinations.axis.enabled)) continue
       const observation = this.cachedLane(symbol,geometry.id,direction,coordination,"base") ??
         this.lane(symbol,geometry,direction,coordination,"base",true)
-      if (observation.open || observation.lastTimestamp >= candle.timestamp) {
+      if (observation.open || observation.lastTimestamp >= candle.timestamp || coolingDown(observation.timing,candle.timestamp)) {
         resumeBase(coordination)
         continue
       }
@@ -1742,6 +1753,7 @@ export class TradingEngine {
         // counters and clock after seeding so later stage/Auto-PF checks see
         // the same history as the candidate lane.
         this.configWindows.sync(candidate)
+        if (observation.timing) candidate.timing = structuredClone(observation.timing)
         if (blockRound) candidate.blockRound = {...blockRound}
         if (dcaStepReturns) candidate.dcaStepReturns = structuredClone(dcaStepReturns)
         if (blockStepReturns) candidate.blockStepReturns = structuredClone(blockStepReturns)
@@ -2008,7 +2020,7 @@ export class TradingEngine {
     const forwarded = STAGES.map(forwardTotals)
     const currentForwarded = STAGES.map(forwardTotals)
     const currentPairs = STAGES.map(()=>new Map<string,{range:string;tpStep:number|null;book:ReturnType<typeof forwardTotals>}>())
-    const fundedExec=forwardTotals(), fundedLive=forwardTotals()
+    const fundedExec=forwardTotals(), fundedLive=forwardTotals(), liveContinuation=forwardTotals()
     let fundedWins:number|null=0, fundedFees:number|null=0, longOpen=0, shortOpen=0
     const profileTotals = new Map<NonNullable<StrategyConfig["execProfile"]>,typeof forwarded[number]>()
     for (const profile of EXEC_PROFILES) if (execProfileEnabled(s,profile)) profileTotals.set(profile.id,forwardTotals())
@@ -2083,6 +2095,14 @@ export class TradingEngine {
       const acceptedOpen=Boolean(lane.open?.executed)
       const liveOpen=Boolean(lane.open && (!lane.config.branch?.windows || acceptedOpen))
       if (lane.stage==="live") {
+        if(lane.config.branch?.windows){
+          const cash=lane.liveContinuationCash
+          const own={closed:lane.admittedClosed??0,profit:lane.admittedProfit??0,loss:lane.admittedLoss??0,netPnl:lane.admittedNetPnl??0,
+            cashClosed:cash?.closed??0,cashProfit:cash?.profit??0,cashLoss:cash?.loss??0}
+          const admittedOpen=Boolean(lane.open?.admission?.length===STAGE_INDEX.live && lane.open.parentPositionId)
+          addForward(liveContinuation,admittedOpen,own)
+          addForward(tp.later,admittedOpen,own)
+        }
         const ledger=lane.config.branch?.windows ? lane.executed : {
           closed:lane.closedCount,profit:lane.grossProfit,loss:lane.grossLoss,netPnl:lane.netPnl,
           wins:lane.wins,fees:lane.costTotal,
@@ -2212,7 +2232,7 @@ export class TradingEngine {
           tp.profit+=metrics.profit??0
           tp.loss+=metrics.loss??0
           const endFloor=lane.stage==="live" && metrics.endChecks
-            ? s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF : 0
+            ? Math.max(s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,tpEndFloor(s,lane.config,"live")) : 0
           tp.defaults+=Math.max(endFloor,this.stageMinimum(lane.config,source))
           tp.effective+=effectiveFloor
           tp.weighted+=(metrics.loss??0)*effectiveFloor
@@ -2276,7 +2296,7 @@ export class TradingEngine {
             .map(({range,tpStep,book})=>({range,tpStep,later:summarizeForward(book)}))
         }),
         ...(stage === "exec" && {executed:summarizeForward(fundedExec)}),
-        ...(stage === "live" && {fundedLive:{...summarizeForward(fundedLive),longOpen,shortOpen,wins:fundedWins,fees:fundedFees}}),
+        ...(stage === "live" && { ...(this.branches?.exec?{continuation:summarizeForward(liveContinuation)}:{}),fundedLive:{...summarizeForward(fundedLive),longOpen,shortOpen,wins:fundedWins,fees:fundedFees}}),
         ...(stage === "exec" && profileTotals.size && {execProfiles:Object.fromEntries([...profileTotals].map(([id,totals])=>
           [id,summarizeForward(totals)]))}) }
     })

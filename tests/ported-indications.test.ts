@@ -1,6 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {portedStates,entryOnsets} from '../shared/cts-indications/index.ts';import {waveBars} from '../shared/cts-indications/fixtures.ts';import {advanceConfiguredSignal,newSignalState} from '../core/replay.ts';import {generateStrategyCatalog} from '../core/catalog.ts';import {DEFAULTS,configurationCount,validateConfiguration,hydrate} from '../core/settings-schema.ts';
 import { RESEARCH_TACTIC_SOURCES } from '../shared/cts-indications/research-sources';
 import { EXTRA_LOW_RANGE_SOURCES } from '../shared/cts-indications/low-range-catalog';
+import { ensembleUsesBtc } from "../shared/cts-indications/ensemble-sources";
 import { aggregateClosedBars } from '../shared/cts-indications/aligned';
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, THIN_OSCILLATOR_SOURCE_IDS } from '../shared/cts-indications/oscillator-sources';
 test('ported entry events equal original AO Follow onsets on every closed candle and survive restart',()=>{
@@ -60,12 +61,17 @@ test("standard lookbacks and research ports produce distinct Sets with exact tim
   const lookbacks = (type:string) => new Set(configs.filter(config=>config.type===type).map(config=>config.position_cost_step))
   assert.deepEqual(lookbacks("MA_Cross"),new Set([20,5,8,14]))
   assert.deepEqual(lookbacks("RSI_Band"),new Set([14,5,8,20]))
-  assert.ok(configs.every(config=>config.signalTimeframeMinutes!==60||config.type!=="Low-Range"&&!config.indicationSourceId?.startsWith("r-qh-")))
+  assert.ok(configs.every(config=>config.signalTimeframeMinutes!==60||config.type!=="Low-Range"&&!config.indicationSourceId?.startsWith("r-qh-")&&!config.indicationSourceId?.startsWith("ensemble-")&&!config.indicationSourceId?.startsWith("reverse-")))
   const bars = waveBars(480)
   const input = [...sources,...lowRange]
-  const full = portedStates("SOL-USDT",1,bars,input)
-  const prefix = portedStates("SOL-USDT",1,bars.slice(0,240),input)
-  for (const id of input) { assert.ok(full.available[id]); assert.deepEqual(prefix.states[id],full.states[id].slice(0,240),id) }
+  const reference = {symbol:"BTC-USDT",bars}
+  const full = portedStates("SOL-USDT",1,bars,input,[reference])
+  const prefix = portedStates("SOL-USDT",1,bars.slice(0,240),input,[{...reference,bars:bars.slice(0,239)}])
+  const withoutReference=portedStates("SOL-USDT",1,bars,input)
+  for (const id of input) {
+    assert.ok(full.available[id],id); assert.deepEqual(prefix.states[id],full.states[id].slice(0,240),id)
+    assert.equal(withoutReference.available[id],!ensembleUsesBtc(id),id)
+  }
   const rows = bars.map((bar,index)=>({...bar,timestamp:Math.floor(bars[0].timestamp/3_600_000)*3_600_000+index*60_000}))
   const hourly = portedStates("SOL-USDT",60,aggregateClosedBars(rows,60).bars,["rsi-mom-14-25","r-qh-flow"])
   assert.equal(hourly.states["rsi-mom-14-25"].length,8)

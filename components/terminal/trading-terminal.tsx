@@ -196,7 +196,7 @@ export function TradingTerminal() {
                 <h3>{stage}</h3><strong>{snapshot ? count(data.sets) : "—"}<small>Sets</small></strong>
                 <p>{data.directMirror ? `${count(data.eligible)} active mirrors` : `${count(data.eligible)} qualified`}</p>
                 <div className="terminal-stage-foot">
-                  {data.fundedLive ? <>Funded paper PF {formatProfitFactor(data.fundedLive.profitFactor,data.fundedLive.pfState)}<br/>{data.fundedLive.closed.toLocaleString()} funded closes<br/>Cash PF {formatForwardCashPF(data.fundedLive)}<br/>Validated PF {formatProfitFactor(data.validatedWindow?.profitFactor,data.validatedWindow?.pfState)}</>
+                  {data.fundedLive ? <>Funded paper PF {formatProfitFactor(data.fundedLive.profitFactor,data.fundedLive.pfState)}<br/>{data.fundedLive.closed.toLocaleString()} funded closes<br/>Cash PF {formatForwardCashPF(data.fundedLive)}{data.continuation&&<><br/>Continuation PF {formatProfitFactor(data.continuation.profitFactor,data.continuation.pfState)} · {data.continuation.closed.toLocaleString()} closes<br/>Continuation cash PF {formatForwardCashPF(data.continuation)}</>}<br/>Validated PF {formatProfitFactor(data.validatedWindow?.profitFactor,data.validatedWindow?.pfState)}</>
                     : data.executed ? <>Validated pooled PF {formatProfitFactor(data.validatedWindow?.profitFactor,data.validatedWindow?.pfState)}
                       <br/>{count(data.validatedWindow?.sets??0)} validated Sets · {count(data.validatedWindow?.samples??0)} samples
                       <br/>Later PF {formatProfitFactor(data.postStage?.profitFactor,data.postStage?.pfState)}
