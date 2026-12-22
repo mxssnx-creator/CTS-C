@@ -75,6 +75,12 @@ Live Set. Required evidence is still at least the full Live Long count.
 Both final books have policy-specific identities. Unrelated TP steps and
 upstream Sets retain their histories.
 
+For a selected Base list, `preferTpWindows: true` allows a tagged TP's
+measured windows to replace the shared fallback instead of adding to it.
+The shared rows remain required and apply to unlisted steps and non-step
+geometries. Main/Real/Exec selected windows are still additive. Restoring
+a path whose Base policy is no longer applicable cannot activate it.
+
 Run the original tape projection into separate directories with
 `CTS_LIVE_MIN_SAMPLES=5` and, independently, `CTS_LIVE_MIN_PF=1.6` to
 screen the shorter continuation or a separate Live floor. Without the

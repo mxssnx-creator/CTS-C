@@ -58,7 +58,7 @@ function CoordinationComparison({rows}:{rows:CoordinationRow[]}){
   return <section className="terminal-panel p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-sm font-semibold">Coordination versus Normal</h3><select className="terminal-input" aria-label="Coordination comparison stage" value={stage} onChange={e=>setStage(e.target.value as Stage)}>{['base','main','real','exec','live'].map(s=><option key={s} value={s}>{s.toUpperCase()}</option>)}</select></div><p className="terminal-muted my-4 text-xs leading-relaxed">Current configuration cohorts, net of modeled costs. These lanes have independent entries and gates. Ratios compare cohorts; the research report uses matched entries and equal reserved budgets. Live here is paper execution.</p><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead className="terminal-muted"><tr>{['Lane','Closes','PF',...(stage==='exec'?['Executed PF / closes']:[]),'Normal PF / closes','PF ratio','Enough samples','Budget ratio'].map(c=><th key={c} className="px-3 py-3">{c}</th>)}</tr></thead><tbody>{rows.filter(r=>r.stage===stage).map(r=><tr key={r.coordination} className="border-t border-[var(--terminal-border)]"><th className="px-3 py-3 capitalize">{r.coordination}</th><td className="px-3 py-3">{r.closed}</td><td className="px-3 py-3">{formatProfitFactor(r.profitFactor,r.pfState)}</td>{stage==='exec'&&<td className="px-3 py-3">{formatProfitFactor(r.executed?.profitFactor,r.executed?.pfState)} / {r.executed?.closed??0}</td>}<td className="px-3 py-3">{formatProfitFactor(r.normalPF,r.normalPfState)} / {r.normalCloses}</td><td className="px-3 py-3">{r.pfRatio===null?'—':r.pfRatio.toFixed(2)+'×'}</td><td className="px-3 py-3">{r.samplesPercent===null?'—':r.samplesPercent.toFixed(1)+'%'}</td><td className="px-3 py-3">{r.notionalFactor}×</td></tr>)}</tbody></table></div>{!rows.length&&<p className="terminal-muted py-4 text-xs">No coordination evidence has been recorded.</p>}</section>
 }
 
-function NextWindowEditor({stage,rows,update}:{stage:keyof ExecWindows;rows:readonly SelectedWindow[];update:(rows:SelectedWindow[])=>void}){
+function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWindows;rows:readonly SelectedWindow[];update:(rows:SelectedWindow[])=>void;preferTp?:boolean}){
   const [long,setLong]=useState(10)
   const [short,setShort]=useState(0)
   const [last,setLast]=useState(1)
@@ -68,7 +68,7 @@ function NextWindowEditor({stage,rows,update}:{stage:keyof ExecWindows;rows:read
   const candidate={...signedWindow(long,short,last,0,count),...(tp?{tpStep:tp}:{})}
   const duplicate=rows.some(row=>row.next===count && row.long===long && row.short===candidate.short &&
     row.shortPolarity===candidate.shortPolarity && row.last===candidate.last && row.minimalPolarity===candidate.minimalPolarity &&
-    (row.tpStep===undefined || row.tpStep===candidate.tpStep))
+    ((!preferTp&&row.tpStep===undefined) || row.tpStep===candidate.tpStep))
   const field=(title:string,value:number,set:(value:number)=>void,values:readonly number[])=>
     <label className="grid gap-1">{title}
       <select aria-label={label+" Next "+title} className="terminal-input" value={value} onChange={e=>set(Number(e.target.value))}>
@@ -458,12 +458,14 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {execEnabled ? EXEC_EVALUATION_STAGES.map(stage => {
                 const label = stage[0].toUpperCase()+stage.slice(1)
                 const windows = execWindows[stage]
+                const preferTp=stage==="base"&&Boolean(execWindows.base.preferTpWindows)
                 const updateRows=(selected:SelectedWindow[])=>change("strategyExecWindows",
-                  checkExecWindows({...execWindows,[stage]:{selected}}))
+                  checkExecWindows({...execWindows,[stage]:{selected,...(preferTp?{preferTpWindows:true}:{})}}))
                 return <section key={stage} className="grid gap-4 border-t border-[var(--terminal-border)] pt-4 sm:grid-cols-2">
                   <h4 className="text-sm font-semibold sm:col-span-2">{label}</h4>
                   {windows.selected ? <div className="text-xs sm:col-span-2">
                     <p className="terminal-muted mb-2">Each row creates an independent Set for the listed TP steps, window lengths and signs.</p>
+                    {stage==="base"&&<label className="flex items-center gap-2 my-3"><input type="checkbox" checked={preferTp} onChange={event=>change("strategyExecWindows",checkExecWindows({...execWindows,base:{...execWindows.base,preferTpWindows:event.target.checked}}))}/>Prefer exact TP Base rows when listed (other steps keep shared fallback)</label>}
                     <details>
                     <summary className="cursor-pointer">{windows.selected.length} exact windows · Pause and Next</summary>
                     <p className="my-2">Direct 0/0/0 accepts new entries from a qualified parent immediately. Each Set needs at least {Number(draft.stageMinSamples??12)} of its own prior closes to forward. Last uses the newest closes, Short the preceding ones and Long the oldest. Each block must pass independently. A negative-only pattern also needs a wider profitable PF window. Exec End and Live checks still apply. Pause skips eligible opens once per matching streak.</p>
@@ -482,7 +484,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                         {[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n?"Pause "+n:"Off"}</option>)}
                       </select>}
                     </div>)}
-                    <NextWindowEditor stage={stage} rows={windows.selected} update={updateRows}/>
+                    <NextWindowEditor stage={stage} rows={windows.selected} update={updateRows} preferTp={preferTp}/>
                     </details>
                     <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause, Next and TP-step selections. It does not change other stages.</p>
                     <button type="button" className="underline mt-2" onClick={()=>change("strategyExecWindows",{...execWindows,[stage]:structuredClone(SPEC_EXEC_WINDOWS[stage])})}>Replace {label} exact windows with Stable-05 grid</button>

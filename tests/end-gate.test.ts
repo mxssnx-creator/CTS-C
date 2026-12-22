@@ -289,7 +289,7 @@ test("each TP owns independent End and Live PF floors and a complete explicit Li
  for(const field of ["endMinPF","liveMinPF"]){
   for(const bad of [0.99,NaN,Infinity,1000,"1.5",null])assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:5,live:5,[field]:bad}}}))
  }
- for(const bad of [4,251,5.2,"5",null])assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:5,live:5,liveMinSamples:bad}}}))
+ for(const bad of [4,251,5.2,"5",null])assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:5,live:5,liveMinSamples:bad}} as unknown as EngineSettings["tpEndWindows"]}))
  assert.equal(endEvidenceMinimum(settings,{tpStep:3},"exec"),12)
  assert.equal(endEvidenceMinimum(settings,{tpStep:3},"live"),5)
  assert.equal(endEvidenceMinimum(settings,{tpStep:4},"live"),12)

@@ -1,4 +1,4 @@
-import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
@@ -32,8 +32,7 @@ function basePlan(windows: ExecWindows | undefined, step?: number) {
   if (base) {
     const listed = base.selected
     if (listed?.length) {
-      for (const item of listed) {
-        if(item.tpStep!==undefined && item.tpStep!==step)continue
+      for (const item of selectedBaseWindows(base,step)) {
         const policy = Object.freeze(execBlockPolicy(item.long, item.short, item.last, item.shortPolarity, item.minimalPolarity, undefined, item.pause, item.next))
         variants.push({policy, required: blockRequired(policy), suffix: policySuffix(policy)})
       }
@@ -235,7 +234,7 @@ export class ParentBranches {
             : !this.baseChoices(geometry).includes(previous.coordination)))) return
       if (plan) {
         const policy = branch.windows?.[stage], windows = this.stageWindows(geometry, stage)!
-        const listed = windows.selected
+        const listed = stage==="base" ? this.windows!.base.selected && selectedBaseWindows(this.windows!.base,geometry.stepUnitPct===.1?geometry.tpStep:undefined) : windows.selected
         if (!policy || !policy.lastRequiresPF ||
             (!blockRequired(policy) && (policy.pause!==undefined || policy.next!==undefined || policy.shortPolarity!=="positive" || policy.minimalPolarity!=="positive")) ||
             policy.shortMinWins !== (stage === "exec" && policy.short === 10 ? EXEC_SHORT_MIN_WINS : undefined)) return

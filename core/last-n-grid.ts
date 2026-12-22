@@ -24,7 +24,7 @@ export const DEFAULT_EXEC_MIN_PF = 1
 export const DEFAULT_EXEC_END_WINDOW = 20
 export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number; next?: number }
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
-export type ExecWindows = { base: ShortLast & { long: readonly number[] } } &
+export type ExecWindows = { base: ShortLast & { long: readonly number[]; preferTpWindows?: boolean } } &
   Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
 /** Base keeps positive Short 6/9/12 and adds independent negative Short 4/8/12 Sets. */
 const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
@@ -184,7 +184,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
   const result = {} as ExecWindows
   for (const stage of EXEC_EVALUATION_STAGES) {
     const fields = { ...record(input[stage]) }
-    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes","lastOutcomesByCount","selected"].includes(name))) throw new Error("Invalid Exec window block")
+    if (Object.keys(fields).some(name => !["long","short","last","shortOutcomes","shortOutcomesByCount","lastOutcomes","lastOutcomesByCount","selected",...(stage==="base"?["preferTpWindows"]:[])].includes(name))) throw new Error("Invalid Exec window block")
+    if(fields.preferTpWindows!==undefined&&(typeof fields.preferTpWindows!=="boolean"||!Array.isArray(fields.selected)))throw Error("TP-specific Base preference requires selected windows")
     let selected: SelectedWindow[] | undefined
     if (fields.selected !== undefined) {
       if (!Array.isArray(fields.selected) || !fields.selected.length) throw new Error("Select at least one measured window")
@@ -216,7 +217,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       if(stage==="base" && !selected.some(item=>item.tpStep===undefined))
         throw new Error("Keep a shared Base window for every TP step")
       // A shared row already covers the same policy for every tagged step.
-      selected = selected.filter(w => w.tpStep === undefined || !seen.has(
+      if(!fields.preferTpWindows)selected = selected.filter(w => w.tpStep === undefined || !seen.has(
         `*/${w.long}/${w.short}/${w.last}/${w.shortPolarity}/${w.minimalPolarity}/${w.pause ?? 0}/${w.next ?? 0}`))
       fields.long = stage === "base" ? [...new Set(selected.map(item => item.long))].sort((a, b) => a - b) : ["none"]
       fields.short = [...new Set(selected.map(item => item.short))].sort((a, b) => a - b)
@@ -261,7 +262,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       ...(lastOutcomesByCount&&{lastOutcomesByCount}),
       ...(selected&&{selected}),
     }
-    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, [0,...EXEC_LONG_COUNTS]) }
+    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, [0,...EXEC_LONG_COUNTS]), ...(fields.preferTpWindows===true?{preferTpWindows:true}:{}) }
     else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
     const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
     const required = selected ? selected.reduce((n, item) => Math.max(n, item.long + item.short + item.last), 0)
@@ -269,6 +270,14 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
     if (required > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)
   }
   return result
+}
+
+/** A tagged TP may explicitly replace the shared Base fallback, which remains
+ * mandatory for all unlisted geometries. Post-Base windows stay additive. */
+export function selectedBaseWindows(base:ExecWindows['base'],tpStep?:number):readonly SelectedWindow[] {
+  const rows=base.selected??[]
+  return base.preferTpWindows&&tpStep!==undefined&&rows.some(r=>r.tpStep===tpStep)
+    ? rows.filter(r=>r.tpStep===tpStep) : rows.filter(r=>r.tpStep===undefined||r.tpStep===tpStep)
 }
 
 /** Optional TP restricts the count to routes applicable to that geometry. */
@@ -280,7 +289,8 @@ export function execPathCount(windows: ExecWindows, tpStep?: number): number {
       // Shared routes occur in every step. Count them only once.
       const shared = execPathCount(windows, 0)
       let total = shared
-      for (const tag of tags) total += execPathCount(windows, tag) - shared
+      for (const tag of tags) total += execPathCount(windows, tag) -
+        (windows.base.preferTpWindows&&windows.base.selected?.some(w=>w.tpStep===tag)?0:shared)
       return total
     }
   }
@@ -291,8 +301,8 @@ export function execPathCount(windows: ExecWindows, tpStep?: number): number {
     for(const stage of EXEC_EVALUATION_STAGES){
       const w=windows[stage]
       if(w.selected?.length){
-        paths*=w.selected.filter(item=>(stage!=="base"||item.long===root)&&
-          (item.tpStep===undefined||item.tpStep===tpStep)).length
+        paths*=stage==="base"?selectedBaseWindows(windows.base,tpStep).filter(item=>item.long===root).length:
+          w.selected.filter(item=>item.tpStep===undefined||item.tpStep===tpStep).length
         continue
       }
       if(stage==="base"&&root===0)continue
