@@ -24,6 +24,8 @@ memory and is not a default.
 
 Settings saved without a slope or adjustment keep 2 and 0.75.
 
+The table above was measured with 348 paths. Main and Real then received a Long 5 Set (594 paths), see `LOW-TP-MIN-HOLD-20261222.md`.
+
 ## Stage feed
 
 `strategyStageFeed` is described in `stage-pf-and-exec-end.md`. With `qualified`, few Sets collect the 12 closes that a gate needs.

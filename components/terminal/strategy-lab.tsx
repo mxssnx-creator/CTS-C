@@ -26,7 +26,7 @@ import { ReplayStudy } from "./replay-study"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
 import { MultiChoice } from "./multi-choice"
-import { AutoPfByTpControls, RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
+import { AutoPfByTpControls, HoldByTpControls, RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
 import { allTpBrackets, STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
@@ -35,7 +35,7 @@ import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
-import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, PRIOR_DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, PRIOR_DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, childLongChoices, stageLongCounts, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -94,7 +94,7 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
     <legend>Next · {label}</legend>
     <p>A signed Last signal starts one run. Each entry must still pass Long, Short and the current PF checks. After the limit, Last must clear before another run. Other windows continue independently.</p>
     <div className="mt-2 flex flex-wrap items-end gap-2">
-      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:[0,...EXEC_LONG_COUNTS])}
+      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:stageLongCounts(stage))}
       {field("Short",short,setShort,stageShortCounts(stage).flatMap(n=>n?[n,-n]:[0]))}
       {field("Last",last,setLast,[1,2,3,4,5,-1,-2,-3,-4,-5])}
       {field("Count",count,setCount,[1,2,3,4,5])}
@@ -513,7 +513,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause, Next and TP-step selections. It does not change other stages.</p>
                     <button type="button" className="underline mt-2" onClick={()=>change("strategyExecWindows",{...execWindows,[stage]:structuredClone(SPEC_EXEC_WINDOWS[stage])})}>Replace {label} exact windows with Stable-05 grid</button>
                   </div> : <>
-                  <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
+                  <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"0 leaves Long out. A number is this stage’s own Long. Base Long uses the count of the originating Base Set."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...childLongChoices(stage)]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"0":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>
                   {windows.short.filter(short=>short>0).map(short=><MultiChoice key={`${stage}-short-${short}-outcome`} title={`${label} Short ${short} outcomes`} description="Each size and outcome is an independent Set. Negative Short requires a negative block; the complete Long + Short + Last window must still pass its PF floor." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomesByCount?.[short]??windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecShortOutcomes(stage,short,value)}/>)}
@@ -538,6 +538,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             </div>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.adaptiveSetTiming===true} onChange={e=>change('adaptiveSetTiming',e.target.checked)}/>Adaptive hold and re-entry pauses (step geometry)</label>
             <p className="terminal-muted text-xs">Every 32 closes, each set updates its hold cap and separate pauses after wins and losses. Existing positions keep their original deadline.</p>
+            <HoldByTpControls draft={draft} change={change} />
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.autoPfEnabled===true} onChange={e=>change('autoPfEnabled',e.target.checked)}/>Auto PF</label>
             {draft.autoPfEnabled === true && <div className="mt-3 space-y-3">
               {enumField("autoPfMode", "Auto PF method", [{value:"set-history",label:"Independent Set history"},{value:"tp-distance",label:"Legacy TP distance"}])}

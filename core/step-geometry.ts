@@ -43,10 +43,11 @@ export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: rea
   Normal: { tp: grid(12, 20), sl: grid(6, 30, 2) },
   Long: { tp: grid(20, 30), sl: grid(10, 40, 2) },
   Wide: { tp: grid(30, 40), sl: grid(15, 60, 5) },
-  "Low-Range": { tp: grid(2, 6), sl: grid(2, 12) },
+  "Low-Range": { tp: grid(1, 6), sl: grid(2, 12) },
 }
 /**
- * Selection used when nothing is saved: a balanced subset so a new runtime stays light. The focus ranges (Micro,
+ * Selection of a saved configuration that names no steps for a range (a new runtime also gets Micro TP 1, see
+ * STEP_DEFAULT_TP_SETTING): a balanced subset so a runtime stays light. The focus ranges (Micro,
  * Minimal, Short) get three or four take-profits and stops each, the wider ranges two.
  */
 export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
@@ -223,7 +224,9 @@ export function strategyGeometry(settings: Record<string, unknown>): "steps" | "
 }
 
 /** Default selections as the settings objects the editor shows. */
-export const STEP_DEFAULT_TP_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].tp]]))
+export const SAVED_TP_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].tp]]))
+/** New runtimes evaluate Micro from TP 1. */
+export const STEP_DEFAULT_TP_SETTING: Record<string, number[]> = { ...SAVED_TP_SETTING, Micro: [1, ...SAVED_TP_SETTING.Micro] }
 export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].sl]]))
 
 /**
@@ -232,7 +235,7 @@ export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntr
  */
 export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, unknown>> = {
   micro: {
-    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [1, 2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [2, 3, 4, 5, 6] },
+    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [1, 2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [1, 2, 3, 4, 5, 6] },
     strategyRangeSlSteps: { ...STEP_DEFAULT_SL_SETTING, Micro: [1, 2, 3, 4, 6, 8, 12], Minimal: [3, 4, 6, 8], "Low-Range": [2, 3, 4, 6, 8, 12] },
     strategyTrailBaseSteps: [1, 2, 4, 6], strategyTrailStartSteps: [1, 2, 4], strategyTrailRatios: [0.5],
   },

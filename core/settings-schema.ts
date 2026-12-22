@@ -1,3 +1,4 @@
+import { checkHoldByTp, type HoldByTp } from "./min-hold"
 import { checkCoordinationTuning } from "./coordination-tuning"
 import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
 import {DEFAULT_STEP_MULTIPLIER, NEW_TP_STEP_PF_SLOPE, checkTpStepPfMultipliers} from "./stage-pf"
@@ -25,7 +26,7 @@ import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
 import { resolveTradingCostPct } from "./metrics"
 import {
-  MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_EXIT_MODES, STEP_RANGES, STEP_DEFAULT_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
+  MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_EXIT_MODES, STEP_RANGES, STEP_DEFAULT_TP_SETTING, SAVED_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
   TRAIL_BASE_DEFAULT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DEFAULT, TRAIL_RATIO_DOMAIN, TRAIL_START_DEFAULT, TRAIL_START_DOMAIN,
   checkMaxSlTpRatio, checkRangeSteps, checkStepExitModes, checkStepSettings, isBracketTrail, slWithinCap, stepGeometries, strategyGeometry,
 } from "./step-geometry"
@@ -54,6 +55,8 @@ export const DEFAULTS: Record<string, unknown> = {
   tpStepPfMultipliers: {} as Record<string,number>,
   /** Auto PF values of one range or TP step ("Short" or "Short:8"); unlisted steps use the global Auto PF values. */
   autoPfByTp: {} as AutoPfByTp,
+  /** Maximum and minimum hold of one range or TP step ({"Micro":{"max":60,"min":"auto"}}); unlisted steps keep the range's native maximum and no minimum. */
+  holdByTp: {} as HoldByTp,
   /** What an existing child Set collects: only entries its parent passes, or every entry of its parent (for the direct 0/0/0 Sets or for all). Extra entries are never funded or credited. */
   strategyStageFeed: "qualified" as (typeof STAGE_FEEDS)[number],
   rangeMinPF: {} as Record<string, number>,
@@ -315,7 +318,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
-      if (key==="tpStepPfMultipliers" || key==="autoPfByTp" || key==="strategyStageFeed" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key==="tpStepPfMultipliers" || key==="autoPfByTp" || key==="holdByTp" || key==="strategyStageFeed" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
@@ -350,6 +353,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key]=checkTpStepPfMultipliers(value)
     } else if (key === "autoPfByTp") {
       output[key]=checkAutoPfByTp(value)
+    } else if (key === "holdByTp") {
+      output[key]=checkHoldByTp(value)
     } else if (key === "tpEndWindows") {
       output[key]=checkTpEndWindows(value)
     } else if (key === "execEndCounts") {
@@ -431,6 +436,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = rangeStepList(JSON.parse(settings[key]), key) } catch { /* Keep the default selection. */ }
     } else if (key === "tpStepPfMultipliers") {
       try { result[key]=checkTpStepPfMultipliers(JSON.parse(settings[key])) } catch { /* use global setting */ }
+    } else if (key === "holdByTp") {
+      try { result[key]=checkHoldByTp(JSON.parse(settings[key])) } catch { /* use the native hold times */ }
     } else if (key === "autoPfByTp") {
       try { result[key]=checkAutoPfByTp(JSON.parse(settings[key])) } catch { /* use the global Auto PF */ }
     } else if (key === "tpEndWindows") {
@@ -449,6 +456,7 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
   }
   // Saved settings from before the lower slope keep the floors they were running with.
   if (settings.tpStepMinPfMultiplier === undefined && Object.keys(settings).length) result.tpStepMinPfMultiplier = DEFAULT_STEP_MULTIPLIER
+  if (settings.strategyRangeTpSteps === undefined && Object.keys(settings).length) result.strategyRangeTpSteps = structuredClone(SAVED_TP_SETTING)
   if (settings.autoPfAdjustment === undefined && Object.keys(settings).length) result.autoPfAdjustment = SAVED_AUTO_PF_ADJUSTMENT
   if (settings.autoPfMode === undefined && (settings.autoPfEnabled === "true" || settings.autoPfEnabled === "1")) result.autoPfMode = "tp-distance"
   // Settings saved before the step geometry existed keep the cost-ratio model they were validated with.
@@ -471,6 +479,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     values.strategyGeometry = "cost-ratio"
     if (s.catalog.strategyExitModes === undefined) values.strategyExitModes = [...DEFAULT_EXIT_MODES]
   }
+  if (s.catalog.strategyRangeTpSteps === undefined) values.strategyRangeTpSteps = structuredClone(SAVED_TP_SETTING)
   values.tpStepMinPfMultiplier = s.catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER
   values.autoPfEnabled = s.catalog.autoPfEnabled === true
   if (values.autoPfEnabled && s.catalog.autoPfMode === undefined) values.autoPfMode = "tp-distance"

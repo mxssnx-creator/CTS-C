@@ -27,7 +27,7 @@ test("Main includes the independent Long-12 lane and each qualifying parent gets
   const [geometry]=generateStrategyCatalog("x",{strategyGeometry:"steps",strategyEnabledRanges:["Micro"],strategyIndicationTypes:["Trend"],strategySignalPeriods:[10],strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:["fixed"]})
   const roots=plan.variants(geometry,undefined,"base")
   const children=plan.variants(roots[0],"normal","main")
-  assert.equal(children.length,windows.main.selected!.filter(row=>row.tpStep===undefined||row.tpStep===3).length)
+  assert.equal(children.length,windows.main.selected!.filter(row=>row.tpStep===undefined||row.tpStep===geometry.tpStep).length)
   assert.ok(children.some(child=>child.branch!.windows!.main!.long===12))
   assert.ok(children.every(child=>child.branch!.ancestors.at(-1)?.configId===roots[0].id))
 })

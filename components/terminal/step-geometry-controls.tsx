@@ -1,4 +1,5 @@
 "use client"
+import { MIN_HOLD_STEPS, type HoldByTp } from "../../core/min-hold"
 import { useState } from "react"
 import { MultiChoice } from "./multi-choice"
 import { AUTO_PF_DEFAULTS, AUTO_PF_STEP_FIELDS, type AutoPfByTp } from "@/core/auto-pf"
@@ -152,6 +153,46 @@ export function AutoPfByTpControls({ draft, change }: { draft: Record<string, un
               placeholder="Global" value={values[field] ?? ""} onChange={event => set(row, field, event.target.value)} /></label>
         })}
         <button type="button" className="underline" onClick={() => { const next = { ...rows }; delete next[row]; change("autoPfByTp", next) }}>Remove</button>
+      </div>)}
+    </fieldset>
+  )
+}
+
+/** Maximum and minimum hold for one range or TP step. */
+export function HoldByTpControls({ draft, change }: { draft: Record<string, unknown>; change: Change }) {
+  const [range, setRange] = useState<string>(STEP_RANGES[0])
+  const [step, setStep] = useState("")
+  const rows = (draft.holdByTp ?? {}) as HoldByTp
+  const key = step.trim() === "" ? range : `${range}:${Number(step)}`
+  const set = (row: string, value: HoldByTp[string]) => {
+    const next = { ...rows }
+    if (Object.keys(value).length) next[row] = value; else delete next[row]
+    change("holdByTp", next)
+  }
+  return (
+    <fieldset className="mt-5 space-y-3 text-xs" aria-label="Hold times by TP step">
+      <legend className="font-semibold">Hold times by range and TP step</legend>
+      <p className="terminal-muted">The minimum hold delays only the take-profit. Stop loss and trailing stop act from the first bar. With Automatic, every Set picks 0, 5, 10, 20 or 30 minutes from its own closed trades, up to half the maximum. On an account the engine closes such a take-profit itself. Only the stop rests on the exchange.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label>Range <select className="terminal-input" aria-label="Hold range" value={range} onChange={event => setRange(event.target.value)}>
+          {STEP_RANGES.map(value => <option key={value} value={value}>{value}</option>)}
+        </select></label>
+        <label>TP step <input className="terminal-input w-20" aria-label="Hold TP step" type="number" min={1} step={1} placeholder="All" value={step} onChange={event => setStep(event.target.value)} /></label>
+        <button type="button" className="underline disabled:opacity-50" disabled={key in rows || step.trim() !== "" && (!Number.isInteger(Number(step)) || Number(step) < 1)}
+          onClick={() => set(key, { min: "auto" })}>Add hold times</button>
+      </div>
+      {Object.entries(rows).map(([row, values]) => <div key={row} className="flex flex-wrap items-end gap-3">
+        <span className="font-semibold">{row.replace(":", " TP ")}</span>
+        <label><span className="block terminal-muted">Maximum (minutes)</span>
+          <input className="terminal-input w-24" aria-label={`${row} maximum hold`} type="number" min={1} max={10080} step={1} placeholder="Range" value={values.max ?? ""}
+            onChange={event => { const { max: _max, ...rest } = values; set(row, event.target.value === "" ? rest : { ...rest, max: Number(event.target.value) }) }} /></label>
+        <label><span className="block terminal-muted">Minimum</span>
+          <select className="terminal-input" aria-label={`${row} minimum hold`} value={values.min === undefined ? "" : String(values.min)}
+            onChange={event => { const { min: _min, ...rest } = values, raw = event.target.value; set(row, raw === "" ? rest : { ...rest, min: raw === "auto" ? "auto" : Number(raw) }) }}>
+            <option value="">{row.includes(":") ? "Same as range" : "None"}</option><option value="auto">Automatic per Set</option>
+            {[...new Set([...MIN_HOLD_STEPS, ...(typeof values.min === "number" ? [values.min] : [])])].sort((a, b) => a - b).map(minutes => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
+          </select></label>
+        <button type="button" className="underline" onClick={() => set(row, {})}>Remove</button>
       </div>)}
     </fieldset>
   )

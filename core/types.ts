@@ -20,7 +20,9 @@ export interface StrategyConfig {
   range?: StrategyRange; tpStep?: number; slRatio?: number; exitMode?: ExitMode
   /** Static step geometry (catalog version 5): one step is `stepUnitPct` percent of the entry price. */
   slStep?: number; stepUnitPct?: number; trailStartPct?: number; trailRatio?: number
-  roundTripCostPct?: number; maxHoldMinutes?: number; trailDistancePct?:number
+  roundTripCostPct?: number; maxHoldMinutes?: number;
+  /** The take-profit waits this long; with `autoMinHold` it is the longest wait a Set may choose. */
+  minHoldMinutes?: number; autoMinHold?: true; trailDistancePct?:number
   indicationSourceId?:string
   autoPfFloor?:number
   cashPfGates?:boolean
@@ -139,6 +141,9 @@ export interface PaperPosition {
   blockRoundLevel?: number
   peak: number; lastAddPrice: number; addedSteps: number; costPct: number; takeProfitPct: number; stopLossPct: number
   exitMode: ExitMode; maxHoldMinutes: number; notional: number
+  minHoldMinutes?: number
+  /** Net return at the take-profit for every shorter minimum hold (automatic minimum hold only). */
+  holdTrial?: (number | null)[]
   trailingBasis?: "peak" | "entry"
   trailingReferencePrice?: number
   trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;/** Price of the last dynamic bracket-trailing stop update. */trailingAnchor?:number;exitPolicyVersion?:number
@@ -161,6 +166,7 @@ export interface ClosedTrade {
 export interface LaneState {
   cashPfBudget?:number
   timing?: import("./set-timing").SetTiming
+  minHold?: import("./min-hold").MinHoldState
   /** One observation stream for Base policies that do not affect entries or exits. */
   baseObservation?:true
   /** Internal Normal reference, never funded or counted as active Live execution. */
@@ -209,6 +215,8 @@ export interface ExecutionIntent {
   id: string; connectionId: string; laneId: string; configId: string; symbol: string; direction: Direction
   kind: "entry" | "add" | "close"; positionId: string; requestedQuantity: number
   timestamp: number; price: number; notional: number; takeProfitPct: number; stopLossPct: number; exitMode: ExitMode
+  /** A minimum hold is set: no resting take-profit order, the engine closes it. */
+  engineTakeProfit?: true
   source: "real-qualified" | "exec-qualified"; status: "pending" | "acknowledged" | "rejected"
   exchangeOrderId?: string; error?: string
   qualificationId?:string

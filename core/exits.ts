@@ -1,8 +1,12 @@
 import type { Direction, ExitMode } from "./types"
 type ExitReason="trailing_stop"|"stop_loss"|"take_profit"|"max_hold"
-type ExitInput={ direction: Direction; entryPrice: number; peak: number; price: number; takeProfitPct: number; stopLossPct: number; exitMode: ExitMode; openedAt: number; timestamp: number; maxHoldMinutes: number; trailingBasis?: "peak" | "entry";trailingReferencePrice?:number;trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;trailingEnabled?:boolean;trailStartPct?:number;trailRatio?:number;trailingAnchor?:number }
+type ExitInput={ direction: Direction; entryPrice: number; peak: number; price: number; takeProfitPct: number; stopLossPct: number; exitMode: ExitMode; openedAt: number; timestamp: number; maxHoldMinutes: number; minHoldMinutes?: number; trailingBasis?: "peak" | "entry";trailingReferencePrice?:number;trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;trailingEnabled?:boolean;trailStartPct?:number;trailRatio?:number;trailingAnchor?:number }
 type Observation=Pick<ExitInput,'price'|'timestamp'|'trailingEnabled'|'trailingBasis'>
 type ExitResult={peak:number;stop:number;trailingActive:boolean;reason:ExitReason|undefined;/** Price of the last dynamic stop update; 0 for every other mode. */anchor:number}
+
+/** A minimum hold delays the take-profit only. */
+const takeProfitDue=(input:{minHoldMinutes?:number;openedAt:number},timestamp:number)=>
+  !input.minHoldMinutes||timestamp-input.openedAt>=input.minHoldMinutes*60_000
 
 export function isFixedTrailing(mode: ExitMode): boolean {
   return mode === "trailing-fixed" || mode === "trailing-only-fixed"
@@ -59,7 +63,7 @@ function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timest
     stop=candidate
   }
   const reason:ExitReason|undefined=sign*(price-stop)<=input.entryPrice*1e-14?(trailingActive?"trailing_stop":"stop_loss")
-    :move+1e-12>=input.takeProfitPct?"take_profit"
+    :move+1e-12>=input.takeProfitPct&&takeProfitDue(input,timestamp)?"take_profit"
     :input.maxHoldMinutes>0&&timestamp-input.openedAt>=input.maxHoldMinutes*60_000?"max_hold":undefined
   out.peak=peak;out.stop=stop;out.trailingActive=trailingActive;out.reason=reason;out.anchor=anchor
   return out
@@ -80,7 +84,7 @@ function evaluateExit(out:ExitResult,input:Omit<ExitInput,'price'|'timestamp'>&P
   const previous=input.trailingStopPrice??initial
   const stop=trailingEnabled===false?(sign===1?Math.max(initial,previous):Math.min(initial,previous)):trailingActive?(sign===1?Math.max(initial,trail,previous):Math.min(initial,trail,previous)):initial
   const reason:ExitReason|undefined=sign*(price-stop)<=input.entryPrice*1e-14?(trailingActive?"trailing_stop":"stop_loss")
-    :input.exitMode==="fixed"&&move+1e-12>=input.takeProfitPct?"take_profit"
+    :input.exitMode==="fixed"&&move+1e-12>=input.takeProfitPct&&takeProfitDue(input,timestamp)?"take_profit"
     :input.maxHoldMinutes>0&&timestamp-input.openedAt>=input.maxHoldMinutes*60_000?"max_hold":undefined
   out.peak=peak;out.stop=stop;out.trailingActive=trailingActive;out.reason=reason;out.anchor=0
   return out

@@ -1,3 +1,4 @@
+import { newMinHold, noteTakeProfit, settleMinHold, checkHoldByTp } from "./min-hold"
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,evidenceRequired,isPullbackOnly,patternQualified,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
@@ -10,7 +11,7 @@ import {normalizedVolumeFactor,relationalVolumeSettings,SYSTEM_VOLUME_DIVISOR,VO
 import { strategyProcessing, strategyTrailing } from "./strategy-processing"
 import { createHash } from "node:crypto"
 import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
-import { MAX_SL_TP_RATIO } from "./step-geometry"
+import { MAX_SL_TP_RATIO, STEP_DEFAULT_TP_SETTING } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
 import { STAGE_FEEDS, checkExecWindows, checkLastNGrid, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, execBlockPolicy, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
@@ -97,7 +98,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -134,6 +135,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   if((settings.stageMinSamples??12)>settings.maxSamples)throw Error("Minimum stage PF samples exceed retained samples")
   if(settings.catalog.tpStepPfMultipliers!==undefined)
     settings.catalog.tpStepPfMultipliers=checkTpStepPfMultipliers(settings.catalog.tpStepPfMultipliers)
+  if(settings.catalog.holdByTp!==undefined)settings.catalog.holdByTp=checkHoldByTp(settings.catalog.holdByTp)
   if(settings.catalog.autoPfByTp!==undefined)settings.catalog.autoPfByTp=checkAutoPfByTp(settings.catalog.autoPfByTp)
   finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 0, 10)
   finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 0, 10)
@@ -1305,6 +1307,9 @@ export class TradingEngine {
       trailDistancePct:lane.config.trailDistancePct,exitPolicyVersion:lane.config.catalogVersion??2,
       ...(lane.config.trailStartPct!==undefined?{trailStartPct:lane.config.trailStartPct}:{}),...(lane.config.trailRatio!==undefined?{trailRatio:lane.config.trailRatio}:{}),
     }
+    const minHold = mirror ? mirror.minHoldMinutes : lane.config.autoMinHold ? lane.minHold?.hold ?? lane.config.minHoldMinutes : lane.config.minHoldMinutes
+    if (minHold) position.minHoldMinutes = minHold
+    if (minHold && lane.config.autoMinHold && !mirror) position.holdTrial = []
     if (lane.coordination === "dca" && dca.auto?.enabled && !mirror) position.dcaProbePrices = []
     if (lane.coordination === "block" && block.auto?.enabled && !mirror) {
       if (block.behavior === "rounds") position.blockRoundLevel = lane.blockRound?.level ?? 0
@@ -1368,6 +1373,10 @@ export class TradingEngine {
     if (lane.config.adaptiveTiming && (!lane.calculationOnly || lane.baseObservation) && !(lane.stage==="live" && (this.branches || this.realMirror))) {
       const base=lane.config.maxHoldMinutes ?? 240
       settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
+    }
+    if (lane.config.autoMinHold && (!lane.calculationOnly || lane.baseObservation) && !(lane.stage==="live" && (this.branches || this.realMirror))) {
+      const limit=lane.config.minHoldMinutes!
+      settleMinHold(lane.minHold ??= newMinHold(limit),limit,open.minHoldMinutes ?? 0,open.holdTrial,netReturnPct)
     }
     if(this.edgeEnabled() && lane.stage!=="live"){
       const previous=lane.edge
@@ -1440,6 +1449,10 @@ export class TradingEngine {
     if((open.exitPolicyVersion??3)>=4){open.trailingActive=exit.trailingActive;if(exit.trailingActive){open.trailingStopPrice=exit.stop;if(open.exitMode==='bracket-trail-dynamic')open.trailingAnchor=exit.anchor}}
     const reason=exit.reason
     if (reason) return { type: "closed", laneId: lane.id, timestamp: candle.timestamp, stage: lane.stage, trade: this.close(lane, candle, reason) }
+    if(open.holdTrial){
+      const move=sign*(candle.close-open.entryPrice)/open.entryPrice*100
+      if(move+1e-12>=open.takeProfitPct)noteTakeProfit(open.holdTrial,open.minHoldMinutes!,(candle.timestamp-open.openedAt)/60_000,move-open.costPct)
+    }
     if(lane.coordination!=="block"&&lane.coordination!=="dca")return
     const branchContinuation=Boolean(lane.config.branch?.windows&&(lane.stage==="exec"||lane.stage==="live"))
     if(!(this.branches ? this.currentLane(lane) : this.signalsBySymbol.get(lane.symbol)?.catalog.configIds.has(lane.configId))||!this.state.settings.coordinations[lane.coordination]?.enabled||
@@ -1504,7 +1517,7 @@ export class TradingEngine {
     const intent: ExecutionIntent = { id, kind, positionId: position.id, requestedQuantity,
       connectionId: this.state.settings.connectionId, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction,
       timestamp: candle.timestamp, price: candle.close, notional: requestedQuantity * candle.close,
-      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
+      takeProfitPct: position.takeProfitPct, stopLossPct: position.stopLossPct, exitMode: position.exitMode,...(position.minHoldMinutes?{engineTakeProfit:true as const}:{}),qualificationId:position.admission?.length?hashId(JSON.stringify(position.admission)):undefined,
       ...(((lane.coordination==='block'&&position.sizing?.block.behavior!=='rounds')||lane.coordination==='dca')?{minimumAddRatio:lane.coordination==='block'?position.sizing?.block.ratio:position.sizing?.dca.multiplier}:{}),
       ...(position.parentPositionId ? lane.config.branch?.windows ? {execPositionId:position.parentPositionId} : {realPositionId:position.parentPositionId} : {}),
       source: lane.config.branch?.windows ? "exec-qualified" : "real-qualified", status: "pending" }
@@ -1824,6 +1837,7 @@ export class TradingEngine {
         // the same history as the candidate lane.
         this.configWindows.sync(candidate)
         if (observation.timing) candidate.timing = structuredClone(observation.timing)
+        if (observation.minHold) candidate.minHold = structuredClone(observation.minHold)
         if (blockRound) candidate.blockRound = {...blockRound}
         if (dcaStepReturns) candidate.dcaStepReturns = structuredClone(dcaStepReturns)
         if (blockStepReturns) candidate.blockStepReturns = structuredClone(blockStepReturns)

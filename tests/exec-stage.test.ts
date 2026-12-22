@@ -39,7 +39,7 @@ const settings: Partial<EngineSettings> = {
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   assert.equal(execPathCount(checkExecWindows(LEGACY_MEASURED_WINDOWS)), 704)
   assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 6)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 348)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 594)
   assert.equal(execPathCount(checkExecWindows(PRIOR_DEFAULT_EXEC_WINDOWS)), 232, "the former defaults stay selectable")
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
@@ -766,7 +766,7 @@ test("TP-specific stage defaults preserve shared windows and never mix sibling s
  const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
  const plan=new ParentBranches({strategyExecWindows:windows},true)
  const source=generateStrategyCatalog("test",settings.catalog!)[0]
- for(const [tpStep,expected] of [[1,162],[6,72],[8,72],[10,162],[14,72],[3,48]]){
+ for(const [tpStep,expected] of [[1,288],[6,144],[8,162],[10,288],[14,144],[3,108]]){
   assert.equal(execPathCount(windows,tpStep),expected)
   const geometry={...source,id:"tp"+tpStep,tpStep,stepUnitPct:.1}
   let lanes=plan.variants(geometry,undefined,"base")

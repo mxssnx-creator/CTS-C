@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { windowMetrics } from "../core/engine"
 import { checkExecWindows, DEFAULT_EXEC_WINDOWS, execBlockPolicy, execLastOutcomesForCount } from "../core/last-n-grid"
+import { childLongChoices, stageLongCounts } from "../core/last-n-grid"
 import { ParentBranches } from "../core/stage-branches"
 import { generateStrategyCatalog } from "../core/catalog"
 import { blockPrefix, blockRequired, blockWindow, evaluateBlocks, evidenceRequired, isPullbackOnly, patternQualified, type Polarity } from "../shared/cts-lastn/blocks"
@@ -110,4 +111,35 @@ test("shipped windows: every signed or partial window reads at least twelve clos
     const { qualified } = evaluateBlocks(blockPrefix(Array(80).fill(-1)), policy, 1).state === "qualified" ? { qualified: true } : { qualified: false }
     assert.equal(qualified, false)
   }
+})
+
+test("Main and Real accept Long 0 and 5 as exact windows and in the grid; Exec does not get 5", () => {
+  for (const stage of ["main", "real"] as const) {
+    assert.ok([0, 5].every(long => stageLongCounts(stage).includes(long)))
+    assert.deepEqual(childLongChoices(stage), ["none", 5, "inherit"])
+  }
+  assert.equal(stageLongCounts("base").includes(5), false)
+  assert.equal(stageLongCounts("exec").includes(5), false)
+  const base = { selected: [{ long: 0, short: 0, last: 0 }, { long: 30, short: 4, last: 1 }] }, grid = { long: [0, 5, "inherit"], short: [0, 4], last: [0, 1], lastOutcomes: ["negative"] }
+  const exact = { selected: [{ long: 5, short: 0, last: 0 }, { long: 0, short: 4, last: 0 }] }
+  const windows = checkExecWindows({ base, main: grid, real: exact, exec: { selected: [{ long: 0, short: 0, last: 0 }] } } as never)
+  assert.deepEqual(windows.main.long, ["none", 5, "inherit"])
+  assert.deepEqual(checkExecWindows(JSON.parse(JSON.stringify(windows))), windows)
+  assert.throws(() => checkExecWindows({ base, main: grid, real: exact, exec: exact } as never))
+  assert.throws(() => checkExecWindows({ base, main: grid, real: exact, exec: grid } as never))
+  const geometry = generateStrategyCatalog("long", { strategyGeometry: "steps", strategyIndicationTypes: ["MA_Cross"], strategyEnabledRanges: ["Micro"] } as never)[0]
+  const plan = new ParentBranches({ strategyExecWindows: windows }, true), again = new ParentBranches({ strategyExecWindows: windows }, true)
+  const roots = plan.variants(geometry, undefined, "base")
+  const lengths = (root: number) => plan.variants(roots.find(c => c.branch!.windows!.base!.long === root)!, "dca", "main").map(c => c.branch!.windows!.main!.long)
+  assert.deepEqual([...new Set(lengths(30))], [0, 5, 30])
+  assert.deepEqual([...new Set(lengths(0))], [0, 5])
+  const main = plan.variants(roots[1], "dca", "main").find(c => c.branch!.windows!.main!.long === 5)!
+  const real = plan.variants(main, "dca", "real")
+  assert.deepEqual(real.map(c => [c.branch!.windows!.real!.long, c.branch!.windows!.real!.short]), [[5, 0], [0, 4]])
+  for (const config of [main, ...real]) assert.equal(again.restore(config, geometry, () => true)?.id, config.id)
+  // Long 5 decides on its five closes and still needs twelve closes of the Set.
+  const p = { long: 5, short: 0, last: 0, sp: "positive" as const, lp: "positive" as const }
+  assert.equal(evaluate(Array(11).fill(1), p).qualified, false)
+  assert.equal(evaluate([...Array(5).fill(1), ...Array(7).fill(-.1)], p).qualified, true)
+  assert.equal(evaluate([...Array(5).fill(-1), ...Array(40).fill(1)], p).qualified, false)
 })

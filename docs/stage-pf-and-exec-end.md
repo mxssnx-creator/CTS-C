@@ -16,6 +16,12 @@ Base uses Long 10/20/30/40/50/60, existing positive Short 6/9/12, additional neg
 
 Before a validated Exec Set can open a Live position, it must pass a separate End check over exactly the most recent 20 closes as a positive, Short-only block (`Long=0`, `Short=20`, `Last=0`). The check has its own PF floor, includes higher configured and Auto PF floors, and is carried in the Exec admission proof. It follows the configured evidence scope: `config` pools only matching configuration, coordination, stage, and direction across symbols; `both` also requires the exact market lane. Setting End count to zero disables this extra check.
 
+New runtimes use the shorter list in `STAGE-FEED-AUTO-PF-20261222.md`. Main and Real accept Long 0 and 5 in exact windows and in the grid (Main also 12); Base and Exec do not offer 5.
+
+### A range of length 0
+
+A Long, Short or Last of 0 leaves that range out. It has the state `excluded`: it reads no closes, it never counts as passed, and it never blocks the other ranges. A window qualifies only if at least one range read closes and passed, no range failed, and the Set has its minimum number of closes (12). A direct 0/0/0 Set is judged on its growing window of up to 20 closes. Before 22 December 2026 an empty range was reported as `qualified`; the 12-close minimum kept that from promoting a Set, but the stage audit, the window screen and the evidence display read it wrongly. Three related cases were also corrected: a window made only of a pullback now waits for its own length plus the minimum, Last 0 with two outcomes no longer makes two identical Sets, and the Pause guard needs a Last range. `tests/zero-range.test.ts` checks all of it against an independent calculation. Exec End 0 and Live 0 per TP step remain explicit off switches.
+
 ## What an existing child Set collects
 
 `strategyStageFeed` decides which entries reach a child Set that already exists. `qualified` (default) passes only entries at which its whole parent chain qualifies. `direct` also gives every entry of the parent to Sets whose complete path is 0/0/0, and `continuous` does so for every Set. The additional entries are marked `observation`: they fill the window of that Set and nothing else. They carry no admission proof, count neither in later PF nor in executed results, are never funded and never create new Sets. A funded entry needs the complete chain qualified at that entry in every mode. Sets with a different feed have a different identity, so their closes never mix. Measurements: `STAGE-FEED-AUTO-PF-20261222.md`.

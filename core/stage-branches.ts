@@ -1,5 +1,5 @@
 import { checkCoordinationTuning, tuningKey } from "./coordination-tuning"
-import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, childLong, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
@@ -187,7 +187,7 @@ export class ParentBranches {
           for (const policy of this.rulesFor(listed, parent, stage))
             configs.push(this.make(parent, coordination, stage, undefined, policy))
         } else {
-        const longs = new Set(windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long))
+        const longs = new Set((windows as ExecWindows["main"]).long.map(choice => childLong(choice, parent.branch!.windows!.base!.long)))
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
           if (long + s + l === 0) {
             configs.push(this.make(parent,coordination,stage,undefined,this.policy(0,0,0,"positive","positive")))
@@ -251,8 +251,7 @@ export class ParentBranches {
               !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) ||
               (blockRequired(policy)>0 && !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity))) return
           const allowedLong = stage === "base" ? this.windows!.base.long.includes(policy.long)
-            : policy.long === 0 ? plan[stage].long.includes("none") || (parent.branch!.windows!.base!.long===0 && plan[stage].long.includes("inherit"))
-            : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
+            : (windows as ExecWindows["main"]).long.some(choice => childLong(choice, parent.branch!.windows!.base!.long) === policy.long)
           if (!allowedLong) return
         }
         parent = this.make(parent, previous?.coordination, stage, undefined, this.policy(policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins,policy.pause,policy.next))

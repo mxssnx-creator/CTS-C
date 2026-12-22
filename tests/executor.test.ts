@@ -258,6 +258,17 @@ test("actual fills create owned lots and native brackets exactly once", async (t
   assert.deepEqual(executor.summary().orders,{confirmed:3,filled:1,working:2,partial:0})
 })
 
+test("a take-profit with a minimum hold is closed by the engine; only the stop rests on the exchange", async (t) => {
+  const store = new StateStore(":memory:"); t.after(() => store.close())
+  const venue = new Venue(), executor = new DemoExecutor(store, venue), entry = intent({ engineTakeProfit: true })
+  assert.equal(status(await executor.process([entry]), "entry-1"), "acknowledged")
+  assert.deepEqual(venue.conditionals().map((row) => [row.type, row.stopPrice]), [["STOP_MARKET", 99]])
+  assert.equal(executor.lots()[0].protection, "active")
+  assert.equal(status(await executor.process([{ ...entry, id: "close-1", kind: "close", price: 102 }]), "close-1"), "acknowledged")
+  assert.equal(executor.lots().length ? executor.lots()[0].quantity : 0, 0)
+  assert.equal(venue.markets().length, 2)
+})
+
 test("partial fills use cumulative actual size and reconcile fees without duplicates", async (t) => {
   const store = new StateStore(":memory:"); t.after(() => store.close())
   const venue = new Venue(), executor = new DemoExecutor(store, venue)
