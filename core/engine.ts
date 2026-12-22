@@ -253,9 +253,11 @@ function addForward(totals: ReturnType<typeof forwardTotals>, open: boolean, set
   totals.cashLoss += settled.cashLoss ?? 0
 }
 function summarizeForward({open,closed,profit,loss,netPnl,cashClosed,cashProfit,cashLoss}: ReturnType<typeof forwardTotals>) {
-  const cash = closed && !cashClosed ? {profitFactor:null,pfState:"unknown" as const}
-    : describeProfitFactor(cashProfit,cashLoss,cashClosed)
-  return {open,closed,netPnl,...describeProfitFactor(profit,loss,closed),cashPF:{samples:cashClosed,...cash}}
+  const observed=describeProfitFactor(cashProfit,cashLoss,cashClosed)
+  const partial=cashClosed!==closed
+  const cash=partial?{profitFactor:null,pfState:"unknown" as const}:observed
+  return {open,closed,netPnl,...describeProfitFactor(profit,loss,closed),cashPF:{samples:cashClosed,...cash},
+    ...(partial&&cashClosed>0?{observedCashPF:{samples:cashClosed,...observed}}:{})}
 }
 const windowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;value:WindowResult}>()
 const blockWindowCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];head:number|undefined;length:number;key:string;value:WindowResult}>()
@@ -2007,14 +2009,19 @@ export class TradingEngine {
     let baseObserved = 0, baseEnough = 0
     const currentWindows=new Set<string>(), validatedWindows=new Set<string>(),validatedConfigWindows=new Set<string>()
     const policyValidatedWindows=new Map<string,Set<string>>(),policyValidatedConfigWindows=new Map<string,Set<string>>()
-    const feedableParents = new Map<string,boolean>()
+    const feedableParents = new WeakMap<GateProof,boolean>()
+    const endTotals=()=>({stageQualified:0,enoughSamples:0,qualified:0,liveReady:0,samples:0,profit:0,loss:0,min:Infinity,max:0})
+    const endAll=endTotals(), endByTp=new Map<number,ReturnType<typeof endTotals>>()
+    const endSummary=({profit,loss,min,max,samples,...counts}:ReturnType<typeof endTotals>)=>({
+      ...counts,samples,...describeProfitFactor(profit,loss,samples),minPF:counts.qualified?min:null,maxPF:counts.qualified?max:null
+    })
     const freshAncestors = (lane:LaneState) => lane.parentProof?.every(proof=>{
-      const cached = feedableParents.get(proof.laneId)
+      const cached = feedableParents.get(proof)
       if (cached!==undefined) return cached
       const parent = this.state.lanes[proof.laneId]
       const passes = Boolean(parent&&this.currentLane(parent)&&this.validLineage(parent)&&
         this.validGateProof(proof,parent.config,proof.stage as EvaluationStage,this.stageScope(parent.config)))
-      feedableParents.set(proof.laneId,passes)
+      feedableParents.set(proof,passes)
       return passes
     }) ?? false
     for (const id in this.state.lanes) {
@@ -2093,8 +2100,39 @@ export class TradingEngine {
       if(lane.open)stats[lane.direction==="long"?"longOpen":"shortOpen"]++
       const parentReady=current&&this.hasParentEvidence(lane.symbol,lane.config,lane.direction,lane.coordination,lane.stage)&&
         (!lane.config.branch?.windows||lane.stage==="base"||directMirror||freshAncestors(lane))
-      const axisReady=current&&(directMirror||lane.coordination!=="axis"||this.axisAllows(lane.symbol,lane.config,lane.direction,lane.stage))
-      const validated=!directMirror&&metrics.qualified&&parentReady&&axisReady
+      // Exec-branch Live is a mirror of that exact Exec coordination. It
+      // does not independently consult an Axis reference on the mirror.
+      const axisReady=current&&(directMirror||lane.stage==="live"&&this.branches?.exec||lane.coordination!=="axis"||this.axisAllows(lane.symbol,lane.config,lane.direction,lane.stage))
+      const stageQualified=Boolean(!directMirror&&metrics.qualified&&parentReady&&axisReady)
+      let validated=stageQualified
+      let endQualified:boolean|undefined,continuationQualified:boolean|undefined
+      if(current && lane.stage==="exec" && this.branches?.exec && endCounts(s,lane.config,"exec").length){
+        endQualified=false;continuationQualified=false
+        if(stageQualified){
+          const end=this.endGate(lane,Infinity)!
+          endQualified=end.qualified
+          validated=endQualified
+          if(endQualified){
+            const live=this.cachedLane(lane.symbol,lane.configId,lane.direction,lane.coordination,"live")
+            continuationQualified=!!(live&&this.validLineage(live)&&this.continuationWindow(live,Infinity).qualified)
+          }
+          let perStep=endByTp.get(step)
+          if(!perStep)endByTp.set(step,perStep=endTotals())
+          for(const total of [endAll,perStep]){
+            total.stageQualified++
+            total.enoughSamples+=Number(end.enoughSamples)
+            total.qualified+=Number(endQualified)
+            total.liveReady+=Number(continuationQualified)
+            if(endQualified){
+              total.samples+=end.pfSampleCount??end.count
+              total.profit+=end.profit??0
+              total.loss+=end.loss??0
+              total.min=Math.min(total.min,end.minPF)
+              total.max=Math.max(total.max,end.minPF)
+            }
+          }
+        }
+      }
       if(metrics.qualified&&(metrics.profitFactor===null||metrics.profitFactor+1e-12<metrics.minPF))throw new Error(`Qualified ${lane.stage} lane ${lane.id} has PF ${metrics.profitFactor} below its effective floor ${metrics.minPF}`)
       if(metrics.configWindow?.qualified&&(metrics.configWindow.profitFactor===null||metrics.configWindow.profitFactor+1e-12<(metrics.configWindow.minPF??metrics.minPF)))throw new Error(`Qualified ${lane.stage} configuration window ${lane.id} has PF ${metrics.configWindow.profitFactor} below its effective floor ${metrics.configWindow.minPF??metrics.minPF}`)
       if(validated&&metrics.configWindow&&!metrics.configWindow.qualified)throw new Error(`Validated ${lane.stage} lane ${lane.id} has an unqualified configuration window`)
@@ -2200,7 +2238,7 @@ export class TradingEngine {
       }
       if (lanes.length < laneLimit && (!options.laneStage || options.laneStage === lane.stage)) {
         const {windowKey:_,...display}=metrics
-        lanes.push({ id: lane.id, symbol: lane.symbol, configId: lane.configId, stage: lane.stage, direction: lane.direction, coordination: lane.coordination, ...display, current,admissionReady:parentReady&&axisReady,validated,isOpen:Boolean(lane.open),netPnl: lane.netPnl })
+        lanes.push({ id: lane.id, symbol: lane.symbol, configId: lane.configId, stage: lane.stage, direction: lane.direction, coordination: lane.coordination, ...display, current,admissionReady:parentReady&&axisReady,validated,...(endQualified!==undefined?{stageQualified,endQualified,continuationQualified}:{}),isOpen:Boolean(lane.open),netPnl: lane.netPnl })
       }
       if (lane.open && (!options.fundedPositionsOnly || lane.stage!=="live" || liveOpen) && (!options.positionStage || options.positionStage === lane.stage) && openLanes.length < positionLimit) openLanes.push(lane)
     }
@@ -2223,7 +2261,7 @@ export class TradingEngine {
         lossWeightedFloor:t.loss?t.weighted/t.loss:null,...describeProfitFactor(t.profit,t.loss,t.samples),
         later:summarizeForward(t.later),executed:summarizeForward(t.executed),
       }))
-      return { ...stats, tpPf, ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
+      return { ...stats, tpPf, ...(stage==="exec"&&this.branches?.exec&&s.execEndWindow!==0?{endValidation:{...endSummary(endAll),byTp:[...endByTp].sort(([a],[b])=>a-b).map(([step,end])=>({tpStep:step||null,end:endSummary(end)}))}}:{}), ...describeProfitFactor(profit, loss, stats.closed),currentProfitFactor:current.profitFactor,currentPfState:current.pfState,validatedWindow:{samples:validatedCount,sets:validatedSets,profit:validatedProfit,loss:validatedLoss,...validated,minPF:validatedFloor,maxPF:validatedSets?validatedMaxPF:null,minSetPF:validatedSets?finiteRatio(validatedMinSetPF):null,maxSetPF:validatedSets?finiteRatio(validatedMaxSetPF):null,meetsMinPF:validatedMeetsFloor,...(validatedConfigSets?{configWindow:{samples:validatedConfigCount,sets:validatedConfigSets,...validatedConfig,minPF:validatedConfigFloor,maxPF:validatedConfigMaxPF,minSetPF:finiteRatio(validatedConfigMinSetPF),maxSetPF:finiteRatio(validatedConfigMaxSetPF),meetsMinPF:validatedConfigMeetsFloor}}:{})},admittedForward:{closes:admittedCount,...describeProfitFactor(admittedProfit,admittedLoss,admittedCount),netPnl:admittedNet,unprovenCloses:stats.closed-admittedCount},
         ...(stage === "base" && this.branches?.exec && {baseCandidates:{observed:baseObserved,enoughSamples:baseEnough}}),
         ...(stage !== "live" && (this.branches?.exec || post.open || post.closed) && {
           postStage:post,currentPostStage:summarizeForward(currentForwarded[STAGE_INDEX[stage]]),

@@ -33,3 +33,28 @@ CTS_LATER_SAMPLES=12 separately tests a rolling filter on otherwise qualified
 Base, Main and Real entries of a direct book. It continues observing their
 closed outcomes when promotion is blocked. Use separate output directories
 for different settings and dates.
+
+## Exact Exec End and Live candidate replay
+
+Use fixed-size, fixed-exit Normal coordinations, context-only gates, no Edge
+or adaptive timing, and no Next on Exec. The baseline uses Long 5 for both
+End and Live, End floor 1, no signed Short and no TP End overrides.
+The stage audit exports every Exec settlement, including the ones without
+an End-qualified opening. It records which openings passed the own stage
+gate before End. Each projected End candidate owns a separate tape of
+admitted opportunities. Every such opportunity contributes its net return
+to that tape even if its Live funding gate fails. Same-clock closes cannot
+enter a decision. A baseline mismatch stops the study.
+
+```sh
+CTS_END_TAPES=1 node --import tsx scripts/stage-audit.mjs markets preset.json end-tapes 0 1 5 15
+node --import tsx scripts/end-candidate-audit.mjs end-tapes end-grid
+python scripts/end-candidate-summary.py end-grid preset.json > end.csv
+```
+
+The optional CTS_END_BY_SOURCE=1 adds source-and-TP rows to each market.
+The CSV retains zero-sample candidates in each fold, separate sized cash
+and return PF, and market counts. Test candidates in the actual engine,
+including different dates, before enabling new defaults. Changing upstream
+windows, coordination, adaptive timing, or economic settings requires a
+fresh tape. Future profitability is not implied by any current gate.

@@ -12,6 +12,7 @@ assert([index,workers,warmup,days,offset].every(Number.isSafeInteger)&&index>=0&
 const files=readdirSync(input).filter(x=>/^[A-Z0-9]+-USDT\.json$/.test(x)).sort()
 assert(files.length)
 // Explicit independent oracle for full coordination fan-out studies.
+const exportEnd=process.env.CTS_END_TAPES==='1'
 const auditFanout=process.env.CTS_FULL_FANOUT==='1'
 const identity=(stage,id,coord,side)=>JSON.stringify([stage,id,coord,side])
 const overrides=JSON.parse(readFileSync(preset,'utf8'))
@@ -83,9 +84,20 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   const rows={},laneRows={},baseSets=[],decisions={},validated={},counts={},funnel={},inventory={},symbolsByStep={},opened=new Set()
   const tapes=process.env.CTS_STAGE_TAPES==='1'?{}:undefined
   if(tapes)assert(!settings.coordinations.axis.enabled&&!settings.coordinations.dca.enabled&&!settings.coordinations.block.enabled&&!settings.coordinations.relate.enabled,'Use one Normal coordination per projected tape')
+  const endTapes=exportEnd?{}:undefined, endSignals=new Map()
+  if(exportEnd){
+    assert(control==='progressive' && !widthGate && !tapes && !auditFanout)
+    assert(!settings.coordinations.axis.enabled&&!settings.coordinations.dca.enabled&&!settings.coordinations.block.enabled&&!settings.coordinations.relate.enabled)
+    assert(settings.maxSamples>=100 && settings.catalog.strategyNormalEnabled!==false)
+    assert(!settings.catalog.adaptiveSetTiming && !settings.catalog.cashPfGates && !settings.stageEdgeEnabled)
+    assert(overrides.strategyExecWindows.exec.selected.every(row=>!row.next))
+    assert(engine.configs.every(c=>c.exitMode==='fixed' && !c.execProfile))
+  }
   let checked=0,peak=0,balance=0,drawdown=0
   const promoted=new Set()
   engine.observeStageDecisions(({stage,reason,timestamp,configId,coordination,direction})=>{
+    if(exportEnd&&stage==='exec'&&reason==='qualified')
+      endSignals.set(identity(stage,configId,coordination,direction),timestamp)
     if(auditFanout&&reason==='qualified'&&stage!=='exec')promoted.add(identity(stage,configId,coordination,direction))
     if(timestamp>first)inc(decisions,[Number(timestamp>split),stage,reason].join('|'))
     assert(reason!=='capacity'&&reason!=='lineage')
@@ -115,6 +127,23 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       const tape=tapes[JSON.stringify([stage,t.configId,t.direction])]??=[]
       tape.push([(t.openedAt-bars[0].timestamp)/60000,(t.closedAt-bars[0].timestamp)/60000,t.netReturnPct,t.notional])
     }
+    if(t.executed && (stage==='exec'||stage==='live')){
+      const proof=t.executionProof
+      const exec=stage==='exec'?lane:engine.state.lanes[proof?.laneId]
+      assert(proof&&exec?.stage==='exec'&&proof.laneId===exec.id)
+      assert(proof.checkedAt===t.openedAt&&engine.validGateProof(proof,exec.config,'exec',engine.stageScope(exec.config)))
+      assert(!settings.execEndWindow||proof.endGate?.qualified&&proof.continuation?.qualified)
+      if(stage==='live')assert.deepEqual(proof,t.admission.at(-1))
+    }
+    if(endTapes && stage==='exec'){
+      const id=identity(stage,c.id,t.coordination,t.direction)
+      const gate=endSignals.get(id)===t.openedAt
+      if(gate)endSignals.delete(id)
+      const tape=endTapes[id]??={tpStep:c.tpStep,range:c.range,
+        floor:engine.stageMinimum(c,'exec'),autoPfPolicy:c.autoPfPolicy,autoPfFloor:c.autoPfFloor,
+        maxWindowDrawdownPct:c.maxWindowDrawdownPct,trades:[]}
+      tape.trades.push([t.openedAt,t.closedAt,t.netReturnPct,t.netPnl,Number(gate),Number(!!t.progressionProof),Number(!!t.executed)])
+    }
     checked++
     if(t.progressionProof){
       check(t.progressionProof,t.openedAt)
@@ -130,6 +159,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       record('tp/'+c.tpStep)
       record('coord/'+t.coordination)
       record('source/'+(c.indicationSourceId??c.type))
+      record('source-tp/'+(c.indicationSourceId??c.type)+'/'+c.tpStep)
       record('window/'+label(c.branch.windows[stage]))
       record('tp-window/'+c.tpStep+'/'+label(c.branch.windows[stage]))
       record('range/'+c.range)
@@ -139,6 +169,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       record('funded')
       record('funded-tp/'+c.tpStep)
       record('funded-source/'+(c.indicationSourceId??c.type))
+      record('funded-source-tp/'+(c.indicationSourceId??c.type)+'/'+c.tpStep)
       record('funded-path/'+c.tpStep+'/'+stages.slice(0,4).map(s=>label(c.branch.windows[s])).join(':'))
       if(stage==='exec'){
         const id=[t.direction,t.openedAt,t.closedAt].join('/')
@@ -197,6 +228,8 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   const sources=Object.fromEntries(engine.configs.map(c=>[c.id,c.indicationSourceId??c.type]))
   const data={symbol,control,...(widthGate?{widthGate,gateStages}:{}),offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
     catalogCount:snap.catalogCount,costPct:engine.configs[0].roundTripCostPct,elapsed:performance.now()-start,peakKb:process.resourceUsage().maxRSS}
+  if(snap.stages.find(row=>row.stage==='exec')?.endValidation)Object.assign(data,{endValidation:snap.stages.find(row=>row.stage==='exec').endValidation})
+  if(endTapes)Object.assign(data,{endTapes})
   if(tapes)Object.assign(data,{tapes,coord:'normal',warmup:warmup*1440,split:(warmup+days)*1440,
     candleCount:width,firstClose:bars[0].timestamp,geometries:engine.configs.map(c=>c.id),lookbacks:settings.catalog.strategySignalPeriods,
     endWindow:settings.execEndWindow,autoPf:settings.catalog.autoPfEnabled})
