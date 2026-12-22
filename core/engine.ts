@@ -3,9 +3,9 @@ import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEv
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
-import { validateStepAuto } from "./step-evidence"
-import { DEFAULT_RELATE, relateAllocation, validateRelateAuto } from "./relate"
-import { dcaStepVerdict, observeDcaStep, settleDcaSteps, validateDcaAuto } from "./dca-auto"
+import { checkCoordinationTuning, mergeCoordinationTuning, validateCoordinationPolicies, tuningKey, type CoordinationTuning } from "./coordination-tuning"
+import { DEFAULT_RELATE, relateAllocation } from "./relate"
+import { dcaStepVerdict, observeDcaStep, settleDcaSteps } from "./dca-auto"
 import {normalizedVolumeFactor,relationalVolumeSettings,SYSTEM_VOLUME_DIVISOR,VOLUME_BUCKETS} from "../shared/cts-volume/ratios";
 import { strategyProcessing, strategyTrailing } from "./strategy-processing"
 import { createHash } from "node:crypto"
@@ -181,32 +181,17 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     if(blockRequired(policy)>settings.maxSamples)throw new Error("Disjoint blocks exceed retained samples");
     if(settings.stageMinPF[stage as "base"|"main"|"real"]<1)throw new Error("Disjoint block PF must be at least one");
   }
-  const { axis, block, dca } = settings.coordinations
-  finite(axis.previous, "axis previous", 1, settings.maxSamples, true); finite(axis.last, "axis last", 1, settings.maxSamples, true)
-  if (axis.enabled && axis.previous + axis.last > settings.maxSamples) throw new Error("Axis windows exceed retained samples")
-  if (!["positive", "negative", "any"].includes(axis.outcome)) throw new Error("Invalid axis outcome")
-  if(axis.reference!==undefined&&!['base','same-stage'].includes(axis.reference))throw new Error('Invalid Axis reference stage')
-  if(block.behavior!==undefined&&!['pyramid','rounds'].includes(block.behavior))throw new Error('Invalid Block behavior')
-  finite(block.size??3,'block size',1,100,true);finite(block.pauseRounds??1,'block pause rounds',0,100,true);finite(block.maxMultiplier??3,'block multiplier cap',1,10)
-  finite(block.steps, "block steps", 1, 20, true); finite(block.ratio, "block ratio", .01, 10)
-  if (!["shared", "additive"].includes(block.mode)) throw new Error("Invalid block mode")
-  if (block.auto !== undefined) block.auto = validateStepAuto(block.auto, "Block")
-  finite(dca.steps, "DCA steps", 1, 20, true); finite(dca.distancePct, "DCA distance", .001, 100); finite(dca.multiplier, "DCA multiplier", .01, 10)
-  if (dca.auto !== undefined) dca.auto = validateDcaAuto(dca.auto)
-  const relate = settings.coordinations.relate!
-  finite(relate.steps, "Relate steps", 2, 15, true)
-  finite(relate.ratio, "Relate ratio", .2, 6)
-  if (Math.abs(relate.ratio * 5 - Math.round(relate.ratio * 5)) > 1e-9) throw new Error("Relate ratio must use 0.2 increments")
-  finite(relate.lastN, "Relate recent samples", 60, 250, true)
-  finite(relate.minTrades, "Relate minimum samples", 60, relate.lastN, true)
-  finite(relate.minPF, "Relate minimum PF", 1.01, 100)
-  finite(relate.maxMultiplier, "Relate maximum multiplier", 1, 8)
-  finite(relate.maxSlRatio, "Relate maximum SL-to-TP ratio", .01, .5)
-  if (relate.enabled && relate.lastN > settings.maxSamples) throw new Error("Relate window exceeds retained samples")
-  if (relate.stepMode !== undefined && relate.stepMode !== "loss" && relate.stepMode !== "wins") throw new Error("Invalid Relate step mode")
-  if (relate.auto !== undefined) relate.auto = validateRelateAuto(relate.auto)
-  if (relate.auto?.enabled && relate.auto.lastN > settings.maxSamples) throw new Error("Relate Auto window exceeds retained samples")
-  for (const enabled of [axis.enabled, block.enabled, dca.enabled, relate.enabled]) if (typeof enabled !== "boolean") throw new Error("Coordination enabled must be boolean")
+  validateCoordinationPolicies(settings.coordinations,settings.maxSamples)
+  if(settings.coordinations.axis.reference==="parent"&&settings.stageGateMode!=="exec-branches")throw new Error("Parent Axis reference requires Exec branches")
+  if(settings.catalog.strategyCoordinationTuning!==undefined){
+    const tuning=checkCoordinationTuning(settings.catalog.strategyCoordinationTuning)
+    for(const row of tuning){
+      const effective=mergeCoordinationTuning(settings.coordinations,row)
+      validateCoordinationPolicies(effective,settings.maxSamples)
+      if(effective.axis.reference==="parent"&&settings.stageGateMode!=="exec-branches")throw new Error("Parent Axis reference requires Exec branches")
+    }
+    settings.catalog.strategyCoordinationTuning=tuning
+  }
   generateEngineCatalog(settings)
   const checkedFees=new Set<string>()
   for(const [symbol,fees] of Object.entries(settings.symbolFees??{})){
@@ -466,6 +451,13 @@ export class TradingEngine {
   private geometry = new Map<string, StrategyConfig>()
   private childrenByLane = new Map<string, LaneState[]>()
   private groupKeys = new WeakMap<LaneState, string>()
+  private tuningPolicies = new Map<string,{row:CoordinationTuning;policies:EngineSettings["coordinations"];ids:Partial<Record<Coordination,string>>}>()
+  private policies(config:StrategyConfig):EngineSettings["coordinations"] {
+    return (this.tuningPolicies.size && !config.execProfile && config.stepUnitPct===.1 && this.tuningPolicies.get(tuningKey(config))?.policies) || this.state.settings.coordinations
+  }
+  private tunedEconomics(coordination:Coordination,config:StrategyConfig):string|undefined {
+    return this.tuningPolicies.size && !config.execProfile && config.stepUnitPct===.1 ? this.tuningPolicies.get(tuningKey(config))?.ids[coordination] : undefined
+  }
   private economicsIds = {} as Record<Coordination, string>
   private profileDcaEconomicsId = ""
   private configs: StrategyConfig[]
@@ -834,6 +826,19 @@ export class TradingEngine {
       this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,pfPolicy,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
+    this.tuningPolicies.clear()
+    for(const row of (s.catalog.strategyCoordinationTuning??[]) as CoordinationTuning[]){
+      const policies=mergeCoordinationTuning(s.coordinations,row),ids:Partial<Record<Coordination,string>>={}
+      for(const c of ["axis","block","dca","relate"] as const){
+        if(!row[c])continue
+        let parameters=policies[c]
+        if(parameters && "auto" in parameters && !parameters.auto?.enabled){
+          const {auto:_auto,...manual}=parameters;parameters=manual
+        }
+        ids[c]=hashId(JSON.stringify(budgetKey(c,parameters)))
+      }
+      this.tuningPolicies.set(tuningKey(row),{row,policies,ids})
+    }
   }
   private get processedSets(){return this.state.settings.stageGateMode==='processed-sets'||!!this.branches}
   private get realMirror(){return this.processedSets||this.state.settings.liveEntryMode==='real-mirror'}
@@ -855,7 +860,7 @@ export class TradingEngine {
     return this.fixedVolumeWeight??normalizedVolumeFactor(this.volumeWeights,{indicationType:config.type,indication:config.indicationSourceId??config.type,strategy:coordination,configuration:config.branch?.geometryId??config.id,range:config.range,symbol})
   }
   private economicsId(coordination: Coordination, config: StrategyConfig): string {
-    return coordination === "dca" && config.execProfile ? this.profileDcaEconomicsId : this.economicsIds[coordination]
+    return coordination === "dca" && config.execProfile ? this.profileDcaEconomicsId : this.tunedEconomics(coordination,config)??this.economicsIds[coordination]
   }
   private endIdentity(stage:Stage, config:StrategyConfig) {
     if(stage!=="exec"&&stage!=="live")return []
@@ -886,6 +891,7 @@ export class TradingEngine {
         this.stageMinimum(config,"exec"),this.state.settings.execEndMinPF??this.state.settings.execMinPF??DEFAULT_EXEC_MIN_PF]))
     }
     let identity=this.processedSets&&stage!=='base'?this.processedCoordinationIds[coordination]:this.coordinationIds[coordination]
+    if(config){const tuned=this.tunedEconomics(coordination,config);if(tuned&&tuned!==this.economicsIds[coordination])identity+=`:${tuned}`}
     if(stage==='live'&&!this.processedSets&&this.realMirror)identity+=':real-mirror-v1'
     if(config?.stepUnitPct===.1 && config.tpStep && (this.state.settings.catalog.tpStepPfMultipliers as Record<string,number>|undefined)?.[config.tpStep]!==undefined)
       identity+=`:tp-floor=${this.stageMinimum(config,"base")}`
@@ -908,10 +914,11 @@ export class TradingEngine {
     const gateWindow = Math.max(this.minimumStageSamples(),lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
       : blocks ? blockRequired(blocks) : required
       , lane.stage === "exec" ? endSamples(s,lane.config,"exec") : 0, continuationWindow)
-    const axisWindow = !lane.config.execProfile && lane.coordination === "normal" && s.coordinations.axis.enabled&&(s.coordinations.axis.reference!=='base'||lane.stage==='base')
-      ? s.coordinations.axis.previous + s.coordinations.axis.last : 0
-    const relate = s.coordinations.relate
-    const relateWindow = lane.coordination === "relate" && lane.stage !== "base" ? relate?.auto?.enabled ? relate.auto.lastN : relate?.lastN ?? 0 : 0
+    const {axis,relate}=this.policies(lane.config)
+    const axisWindow = !lane.config.execProfile && axis.enabled&&(
+      axis.reference==="parent"?lane.stage!=="live":lane.coordination==="normal"&&(axis.reference!=="base"||lane.stage==="base"))
+      ? axis.previous + axis.last : 0
+    const relateWindow = lane.coordination === "relate" && lane.stage !== "base" ? relate?.evidenceMode==="level" ? relate.lastN : relate?.auto?.enabled ? relate.auto.lastN : relate?.lastN ?? 0 : 0
     const retained = Math.max(gateWindow, axisWindow, relateWindow) + (lane.config.autoPfPolicy ? lane.config.autoPfPolicy.history + (lane.config.autoPfPolicy.recalcEvery ?? 1) - 1 : 0)
     return Math.min(s.maxSamples, retained) + 1
   }
@@ -1176,11 +1183,12 @@ export class TradingEngine {
     return true
   }
   private axisAllows(symbol: string, config: StrategyConfig, direction: Direction, stage: Stage, before=Infinity): boolean {
-    const s = this.state.settings, axis = s.coordinations.axis
-    const referenceStage=axis.reference==='base'?'base':stage==='live'&&this.realMirror?this.finalGate:stage
-    const referenceConfig = referenceStage === "base" && this.branches?.exec ? config.branch?.geometryId ?? config.id
-      : config.branch?.ancestors[STAGE_INDEX[referenceStage]]?.configId ?? config.id
-    const reference = this.cachedLane(symbol,referenceConfig,direction,'normal',referenceStage)
+    const axis = this.policies(config).axis
+    const parent=axis.reference==="parent"&&stage!=="base"?config.branch?.ancestors[STAGE_INDEX[stage]-1]:undefined
+    const referenceStage=parent?STAGES[STAGE_INDEX[stage]-1]:axis.reference==="base"?"base":stage==="live"&&this.realMirror?this.finalGate:stage
+    const referenceConfig=parent?.configId??(referenceStage==="base"&&this.branches?.exec?config.branch?.geometryId??config.id
+      :config.branch?.ancestors[STAGE_INDEX[referenceStage]]?.configId??config.id)
+    const reference=this.cachedLane(symbol,referenceConfig,direction,parent?.coordination??"normal",referenceStage)
     if (!reference) return false
     const source = this.contextEvidence(reference,before)
     if (source.samples.length < axis.previous + axis.last) return false
@@ -1215,9 +1223,11 @@ export class TradingEngine {
     this.stageSnapshot=undefined
     this.markDirty(lane)
     const s = this.state.settings
-    let block = s.coordinations.block
-    let dca = lane.config.execProfile ? PROFILE_DCA_SIZING : s.coordinations.dca
-    let relation = s.coordinations.relate
+    const policy=this.policies(lane.config)
+    let block = policy.block
+    let dca = lane.config.execProfile ? PROFILE_DCA_SIZING : policy.dca
+    if(dca.distanceSlRatio!==undefined)dca={...dca,distancePct:lane.config.stoploss*100*dca.distanceSlRatio}
+    let relation = policy.relate
     // Freeze the effective threshold at entry. Raises cannot inherit another
     // TP's decision, or use a weaker threshold than the owning Set.
     if(!mirror && ((lane.coordination==="block" && block.auto?.enabled) ||
@@ -1254,11 +1264,17 @@ export class TradingEngine {
     const total = s.baseNotional * (s.volumeFactor / SYSTEM_VOLUME_DIVISOR)*(s.volumeRatios?.[lane.coordination]??1)*this.laneVolumeFactor(lane.coordination,lane.config,lane.symbol)
     const relateEvidence = lane.coordination === "relate" && lane.stage !== "base" && !mirror
       ? this.contextEvidence(lane,candle.timestamp) : undefined
-    const relateAuto = s.coordinations.relate?.auto
-    const inherited = relateEvidence && relateAuto?.enabled && relateAuto.inherit ? this.relateInherited(lane,candle.timestamp,relateAuto.lastN) : undefined
+    const relateAuto = relation?.auto
+    const inherited = relateEvidence && relation?.evidenceMode!=="level" && relateAuto?.enabled && relateAuto.inherit ? this.relateInherited(lane,candle.timestamp,relateAuto.lastN) : undefined
     const relate = relateEvidence ? relateAllocation(relateEvidence.samples,lane.config,relation!,
       relateEvidence.timedSampleCount ?? relateEvidence.sampleTimes?.length,inherited) : 1
-    const notional = lane.coordination !== "block" ? total * relate : block.behavior==="rounds" ? total*blockRoundBudget(lane,block) : block.mode === "shared" ? total / (1 + block.steps * block.ratio) : total
+    // A quantity-based rising-price add costs more than its entry-priced
+    // tranche. Reserve headroom up front, not by silently increasing the
+    // budget or starving the final long Block / short DCA addition.
+    const dcaHeadroom=lane.coordination==="dca"&&dca.addBasis==="quantity"&&lane.direction==="short"?(1+lane.config.stoploss)**dca.steps:1
+    const blockHeadroom=lane.coordination==="block"&&block.addBasis==="quantity"&&lane.direction==="long"?(1+lane.config.takeprofit)**block.steps:1
+    const notional = lane.coordination==="dca" && dca.budgetMode==="shared" ? total/(1+dca.steps*dca.multiplier*dcaHeadroom)
+      : lane.coordination !== "block" ? total * relate : block.behavior==="rounds" ? total*blockRoundBudget(lane,block) : block.mode === "shared" ? total / (1 + block.steps * block.ratio*blockHeadroom) : total
     const quantity = notional / candle.close
     const exitMode = lane.config.exitMode ?? (lane.config.trailing ? "trailing" : "fixed")
     const position: PaperPosition = {
@@ -1424,12 +1440,17 @@ export class TradingEngine {
       return {type:"added",laneId:lane.id,timestamp:candle.timestamp,stage:lane.stage}
     }
     const s = this.state.settings
-    const sizing = open.sizing ?? { baseBudget: s.baseNotional * s.volumeFactor, block: s.coordinations.block, dca: s.coordinations.dca }
+    const sizing = open.sizing ?? { baseBudget: s.baseNotional * s.volumeFactor, block: this.policies(lane.config).block, dca: this.policies(lane.config).dca }
     let addNotional = 0, kind: "block" | "dca" = "block"
     const block = sizing.block
     if (lane.coordination === "block" && block.behavior !== "rounds" && open.addedSteps < block.steps &&
       (!block.auto?.enabled || this.currentLane(lane)) && checkBlockPyramidAdd(lane, open, candle.close, block)) {
-      addNotional = sizing.baseBudget * block.ratio / (block.mode === "shared" ? 1 + block.steps * block.ratio : 1)
+      const requested=block.addBasis==="quantity" ? open.fills[0].quantity*block.ratio*candle.close
+        : sizing.baseBudget*block.ratio/(block.mode==="shared"?1+block.steps*block.ratio:1)
+      // A capped pyramid either adds an entire configured tranche or skips it.
+      // No partial/redefined ratios are sent to the exchange.
+      const ceiling=block.mode==="shared"?1:block.pyramidBudgetCap
+      if(ceiling===undefined||open.notional+requested<=sizing.baseBudget*ceiling+1e-10)addNotional=requested
     }
     if (lane.coordination === "dca" && open.addedSteps < sizing.dca.steps) {
       const auto = sizing.dca.auto
@@ -1442,14 +1463,20 @@ export class TradingEngine {
         const adverse = -sign * (candle.close - open.lastAddPrice) / open.lastAddPrice * 100
         allowed = adverse >= sizing.dca.distancePct
       }
-      if (allowed) { addNotional = sizing.baseBudget * sizing.dca.multiplier; kind = "dca" }
+      if (allowed) {
+        const requested=sizing.dca.addBasis==="quantity" ? open.fills[0].quantity*sizing.dca.multiplier*candle.close
+          : sizing.baseBudget*sizing.dca.multiplier/(sizing.dca.budgetMode==="shared"?1+sizing.dca.steps*sizing.dca.multiplier:1)
+        if(sizing.dca.budgetMode!=="shared"||open.notional+requested<=sizing.baseBudget+1e-10)addNotional=requested
+        kind = "dca"
+      }
     }
     if (addNotional > 0) {
       // Re-evaluate the live End window only when an add is actually due. The
       // Exec parent makes the same check before mutating; its Live child then
       // mirrors that exact fill, so a failed window never splits the pair.
       if(branchContinuation&&!this.processingAllows(lane,candle.timestamp))return
-      const quantity = addNotional / candle.close
+      const quantity = (kind==="dca"?sizing.dca.addBasis:block.addBasis)==="quantity"
+        ? open.fills[0].quantity*(kind==="dca"?sizing.dca.multiplier:block.ratio):addNotional/candle.close
       open.fills.push({ price: candle.close, quantity, timestamp: candle.timestamp, kind })
       open.notional += addNotional; open.quantity += quantity; open.entryPrice = open.notional / open.quantity
       open.lastAddPrice = candle.close; open.addedSteps++
@@ -1475,19 +1502,19 @@ export class TradingEngine {
   private axisReferenceOnly(config: StrategyConfig, coordination: Coordination, stage: Stage): boolean {
     if (!this.branches || coordination !== "normal" || stage === "base" || stage === "live") return false
     const previous = config.branch?.ancestors.at(-1)
-    return previous !== undefined && this.needsAxisReference(this.branches.choices(stage,previous.coordination,config))
+    return previous !== undefined && this.needsAxisReference(this.branches.choices(stage,previous.coordination,config),config)
   }
 
-  private needsAxisReference(choices: readonly Coordination[]): boolean {
-    const axis = this.state.settings.coordinations.axis
-    return axis.enabled && axis.reference !== "base" && choices.includes("axis") && !choices.includes("normal")
+  private needsAxisReference(choices: readonly Coordination[],config:StrategyConfig): boolean {
+    const axis = this.policies(config).axis
+    return axis.enabled && (axis.reference===undefined||axis.reference==="same-stage") && choices.includes("axis") && !choices.includes("normal")
   }
 
   /** An Axis route can use a Normal Base observation without funding a Normal Set. */
   private baseAxisProbe(config: StrategyConfig, coordination: Coordination): boolean {
-    if (coordination !== "normal" || config.execProfile || !this.state.settings.coordinations.axis.enabled) return false
+    if (coordination !== "normal" || config.execProfile || !this.policies(config).axis.enabled) return false
     const plan = this.branches!
-    return plan.baseChoices(config).includes("axis") || (this.state.settings.coordinations.axis.reference === "base" &&
+    return plan.baseChoices(config).includes("axis") || (this.policies(config).axis.reference === "base" &&
       (["main","real","exec"] as const).some(stage=>plan.choices(stage,"normal",config).includes("axis")))
   }
 
@@ -1529,6 +1556,7 @@ export class TradingEngine {
     coordinations: readonly Coordination[], allowExecution: boolean, emit: (event: EngineEvent) => void): void {
     const plan = this.branches!, s = this.state.settings
     const enabled = geometry.execProfile ? PROFILE_BASE_COORDINATIONS : coordinations
+    const {block,axis}=this.policies(geometry)
     const visit = (config: StrategyConfig, coordination: Coordination, stage: Stage, parent?: PaperPosition, entryProof?: GateProof[], baseGate?:WindowResult) => {
       const observe=this.stageDecisionObserver
       const decision = (reason:StageDecisionReason) => observe?.({stage,symbol,configId:config.id,coordination,direction,parentLaneId:entryProof?.at(-1)?.laneId,timestamp:candle.timestamp,reason})
@@ -1562,8 +1590,8 @@ export class TradingEngine {
         decision("axis")
         return
       }
-      if (coordination === "block" && stage !== "live" && s.coordinations.block.behavior === "rounds" &&
-          consumeBlockPause(lane,s.coordinations.block)) {
+      if (coordination === "block" && stage !== "live" && block.behavior === "rounds" &&
+          consumeBlockPause(lane,block)) {
         this.markDirty(lane)
         decision("pause");return
       }
@@ -1653,7 +1681,7 @@ export class TradingEngine {
       if (qualified) {
         const choices = plan.choices(next,coordination,config)
         // Same-stage Axis may consult the Normal child of this exact parent.
-        const reference = this.needsAxisReference(choices)
+        const reference = this.needsAxisReference(choices,config)
         const targets = choices === COORDINATIONS ? enabled : enabled.filter(c=>choices.includes(c) || (reference && c === "normal"))
         if (!targets.length) return
         for (const child of plan.variants(config,coordination,next)) {
@@ -1698,14 +1726,13 @@ export class TradingEngine {
       // probe returns into it or revisit it when resuming measured siblings.
       if (windows[0]?.required===0) visit(plan.baseConfig(geometry,windows[0],true),coordination,"base")
       // Only measured siblings and Axis need a separate observation tape.
-      if (windows.length===1 && windows[0].required===0 && !(coordination==="normal" && s.coordinations.axis.enabled)) continue
+      if (windows.length===1 && windows[0].required===0 && !(coordination==="normal" && axis.enabled)) continue
       const observation = this.cachedLane(symbol,geometry.id,direction,coordination,"base") ??
         this.lane(symbol,geometry,direction,coordination,"base",true)
       if (observation.open || observation.lastTimestamp >= candle.timestamp || coolingDown(observation.timing,candle.timestamp)) {
         resumeBase(coordination)
         continue
       }
-      const block = s.coordinations.block
       if (coordination === "block" && block.behavior === "rounds" && consumeBlockPause(observation,block)) {
         this.markDirty(observation)
         resumeBase(coordination)
@@ -1837,7 +1864,7 @@ export class TradingEngine {
             const mirrorReady=!this.realMirror||stage!=='live'||Boolean(realPositionId)
             if(axisReady&&parentReady&&mirrorReady&&!coolingDown(lane?.timing,candle.timestamp)&&!lane?.open&&(!lane||lane.lastTimestamp<candle.timestamp)){
               lane??=this.lane(symbol, config, signal, coordination, stage)
-              if(coordination==='block'&&s.coordinations.block.behavior==='rounds'&&!(this.realMirror&&stage==='live')&&consumeBlockPause(lane,s.coordinations.block)){
+              if(coordination==='block'&&this.policies(config).block.behavior==='rounds'&&!(this.realMirror&&stage==='live')&&consumeBlockPause(lane,this.policies(config).block)){
                 this.markDirty(lane)
                 if(!this.processedSets&&stage!=='live'&&!this.stageWindow(lane,stage,candle.timestamp).qualified)break
                 continue
@@ -1968,36 +1995,39 @@ export class TradingEngine {
   activeLivePositionIds(): Set<string> { return new Set(this.livePositions.keys()) }
   hasOpenPositions(): boolean { return [...this.active.values()].some(lanes => [...lanes].some(id=>!this.state.lanes[id].calculationOnly)) }
   private coordinationReport(){
-    const table=STAGES.map(stage=>COORDINATIONS.map(coordination=>({stage,coordination,lanes:0,closed:0,enoughSamples:0,profit:0,loss:0,netPnl:0,executedClosed:0,executedProfit:0,executedLoss:0,notionalFactor:this.state.settings.volumeRatios?.[coordination]??1})))
+    const table=STAGES.map(stage=>COORDINATIONS.map(coordination=>({stage,coordination,lanes:0,closed:0,enoughSamples:0,profit:0,loss:0,netPnl:0,validatedSets:0,gateProfit:0,gateLoss:0,gateSamples:0,gateMin:Infinity,gateMax:0,forward:forwardTotals(),funded:forwardTotals(),notionalFactor:this.state.settings.volumeRatios?.[coordination]??1})))
+    const validatedWindows=new Set<string>()
     return {
-      add:(lane:LaneState,enoughSamples:boolean)=>{
+      add:(lane:LaneState,metrics:StageWindowResult,validated:boolean)=>{
         const row=table[STAGE_INDEX[lane.stage]][COORDINATION_INDEX[lane.coordination]]
         row.lanes++;row.closed+=lane.closedCount;row.profit+=lane.grossProfit;row.loss+=lane.grossLoss;row.netPnl+=lane.netPnl
-        row.enoughSamples+=Number(enoughSamples)
-        row.executedClosed += lane.executed?.closed ?? 0
-        row.executedProfit += lane.executed?.profit ?? 0
-        row.executedLoss += lane.executed?.loss ?? 0
+        row.enoughSamples+=Number(metrics.enoughSamples)
+        const key=metrics.windowKey
+        if(validated&&(!key||!validatedWindows.has(key))){
+          if(key)validatedWindows.add(key)
+          row.validatedSets++;row.gateProfit+=metrics.profit??0;row.gateLoss+=metrics.loss??0
+          row.gateSamples+=metrics.pfSampleCount??metrics.count
+          row.gateMin=Math.min(row.gateMin,metrics.minPF);row.gateMax=Math.max(row.gateMax,metrics.minPF)
+        }
+        if(lane.stage==="live"&&lane.config.branch?.windows){
+          const cash=lane.liveContinuationCash
+          addForward(row.forward,Boolean(lane.open),{closed:lane.admittedClosed??0,profit:lane.admittedProfit??0,loss:lane.admittedLoss??0,
+            netPnl:lane.admittedNetPnl??0,cashClosed:cash?.closed??0,cashProfit:cash?.profit??0,cashLoss:cash?.loss??0})
+        }else addForward(row.forward,Boolean(lane.open?.progressionProof),lane.postStage)
+        addForward(row.funded,Boolean(lane.open?.executed),lane.executed)
       },
       result:()=>table.flat().filter(row=>row.coordination!=="relate"||this.state.settings.coordinations.relate?.enabled)
-        .map(({profit,loss,executedClosed,executedProfit,executedLoss,...row})=>{
+        .map(({profit,loss,validatedSets,gateSamples,gateProfit,gateLoss,gateMin,gateMax,forward,funded,...row})=>{
           const own=describeProfitFactor(profit,loss,row.closed),normal=table[STAGE_INDEX[row.stage]][COORDINATION_INDEX.normal],baseline=describeProfitFactor(normal.profit,normal.loss,normal.closed)
           return {...row,...own,samplesPercent:row.lanes && !(row.stage === "live" && this.branches?.exec)?100*row.enoughSamples/row.lanes:null,normalPF:baseline.profitFactor,normalPfState:baseline.pfState,normalCloses:normal.closed,pfRatio:own.pfState==='finite'&&baseline.pfState==='finite'&&baseline.profitFactor>0?own.profitFactor/baseline.profitFactor:null,
-            ...(row.stage === "exec" && {executed: {closed:executedClosed,...describeProfitFactor(executedProfit,executedLoss,executedClosed)}})}
+            validated:{sets:validatedSets,samples:gateSamples,...describeProfitFactor(gateProfit,gateLoss,gateSamples),minPF:validatedSets?gateMin:null,maxPF:validatedSets?gateMax:null},
+            later:summarizeForward(forward),
+            ...((row.stage === "exec" || row.stage==="live") && {executed:summarizeForward(funded)})}
         }),
     }
   }
-  coordinationStats(){
-    const report=this.coordinationReport()
-    for(const id in this.state.lanes){
-      const lane=this.state.lanes[id]
-      if(lane.calculationOnly||!this.currentLane(lane))continue
-      const source=lane.stage==='live'&&lane.config.branch?.windows&&this.branches?.exec?'exec':lane.stage==='live'?'real':lane.stage
-      const directMirror=lane.stage==='live'&&Boolean(lane.config.branch?.windows)&&!this.branches?.exec
-      const metrics=lane.stage==='live'&&lane.config.branch?.windows&&this.branches?.exec
-        ?this.continuationWindow(lane,Infinity):this.stageWindow(lane,source,Infinity)
-      report.add(lane,!directMirror&&metrics.enoughSamples)
-    }
-    return report.result()
+  coordinationStats():ReturnType<ReturnType<TradingEngine["coordinationReport"]>["result"]>{
+    return this.snapshot({includeCoordinationStats:true,laneLimit:0,positionLimit:0}).coordinationStats
   }
   snapshot(options:SnapshotOptions&{includeCoordinationStats:true}):EngineSnapshot&{coordinationStats:ReturnType<TradingEngine["coordinationStats"]>}
   snapshot(options?:SnapshotOptions):EngineSnapshot
@@ -2211,7 +2241,7 @@ export class TradingEngine {
         }
       }
       if(current){
-        coordinationReport?.add(lane,metrics.enoughSamples)
+        coordinationReport?.add(lane,metrics,validated)
         if (metrics.autoPf) {
           const auto = stats.autoPf ??= {historySets:0,fallbackSets:0,minThreshold:metrics.minPF,maxThreshold:metrics.minPF}
           if (metrics.autoPf.mode==="set-history") auto.historySets++

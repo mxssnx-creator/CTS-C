@@ -64,9 +64,9 @@ export interface EngineSettings {
   stageMinPF: { base: number; main: number; real: number }
   catalog: Record<string, unknown>
   coordinations: {
-    axis: { enabled: boolean; previous: number; last: number; outcome: "positive" | "negative" | "any";reference?:'base'|'same-stage' }
-    block: { enabled: boolean; steps: number; ratio: number; mode: "shared" | "additive"; behavior?: "pyramid" | "rounds"; size?:number; pauseRounds?:number; maxMultiplier?:number; auto?: StepAutoPolicy }
-    dca: { enabled: boolean; steps: number; distancePct: number; multiplier: number; auto?: DcaAutoPolicy }
+    axis: { enabled: boolean; previous: number; last: number; outcome: "positive" | "negative" | "any";reference?:'base'|'same-stage'|'parent' }
+    block: { enabled: boolean; steps: number; ratio: number; mode: "shared" | "additive"; behavior?: "pyramid" | "rounds"; size?:number; pauseRounds?:number; maxMultiplier?:number; triggerTpRatio?:number; pyramidBudgetCap?:number; addBasis?:"notional"|"quantity"; auto?: StepAutoPolicy }
+    dca: { enabled: boolean; steps: number; distancePct: number; multiplier: number; distanceSlRatio?:number; budgetMode?:"shared"|"additive"; addBasis?:"notional"|"quantity"; auto?: DcaAutoPolicy }
     relate?: RelateSettings
   }
   /** Retention ceiling; each lane keeps only the samples its stage/Axis windows need. Lifetime metrics are retained separately. */
@@ -81,6 +81,8 @@ export interface RelateSettings {
   ratio: number
   /** "loss": every losing order raises the next one by X until a win, at most N rounds; a series that loses all N rounds restarts at base. "wins": the same ladder climbed by consecutive wins. Absent means "wins" (checkpoints from before this setting). */
   stepMode?: RelateStepMode
+  /** Evaluate only historical outcomes following the exact same ladder level. */
+  evidenceMode?: "overall" | "level"
   lastN: number
   minTrades: number
   minPF: number
