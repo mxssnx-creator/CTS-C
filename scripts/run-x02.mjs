@@ -11,9 +11,9 @@ import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromAr
 /** 120 s; a large checkpoint restores slower (1.8 GB took 231 s), so `CTS_STARTUP_TIMEOUT_MS` may raise it, never lower it. */
 export const STARTUP_REQUEST_TIMEOUT = Math.max(120_000, Math.min(1_800_000, Number(process.env.CTS_STARTUP_TIMEOUT_MS) || 0))
 export const OBSERVATION_REQUEST_TIMEOUT = 30_000
-// Leave two days inside the VST endpoint's observed 14-day 1m history horizon
+// Leave four days inside the VST endpoint's observed 14-day 1m history horizon
 // so the first backward page does not begin before data is available.
-export const DEFAULT_X02_WARMUP_CANDLES = 12 * 1440
+export const DEFAULT_X02_WARMUP_CANDLES = 10 * 1440
 export function historyCandlesFromArgs(argv = process.argv) {
   const historyIndex = argv.indexOf('--history-candles')
   const historyCandles = historyIndex < 0 ? DEFAULT_X02_WARMUP_CANDLES : Number(argv[historyIndex + 1])

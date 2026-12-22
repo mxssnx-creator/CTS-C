@@ -20,6 +20,7 @@ import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
 import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomesForCount, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
+import {endCounts} from '../core/tp-end'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -251,8 +252,15 @@ async function main() {
             check('staged trade carries its admission chain', (t.admission?.length ?? 0) > 0, () => `${t.id} ${t.stage}`)
             check('every admission proof was qualified', (t.admission ?? []).every(p => p.qualified), () => `${t.id} ${t.stage}`)
             if(t.stage==='live'&&t.executed&&(engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0){
-              const proof=t.executionProof?.continuation,required=engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW
-              check('funded Live trade passed its prior continuation PF window',Boolean(proof?.qualified&&proof.required===required&&proof.count===required&&proof.checkedAt===t.openedAt&&proof.profitFactor!==null&&proof.profitFactor>=proof.minPF),()=>`${t.id} continuation ${JSON.stringify(proof)}`)
+              const proof=t.executionProof?.continuation,liveCounts=cfg?endCounts(engine.settings,cfg,'live'):[]
+              if(!liveCounts.length){
+                check('TP-disabled Live continuation has no fabricated PF evaluation',proof===undefined,()=>`${t.id} continuation ${JSON.stringify(proof)}`)
+                const execProof=t.executionProof?.endGate
+                check('TP-disabled Live retains its qualified Exec End proof',Boolean(execProof?.qualified&&execProof.checks?.length&&execProof.checks.every(row=>row.qualified&&row.count===row.required&&row.profitFactor!==null&&row.profitFactor>=row.minPF)),()=>`${t.id} Exec End ${JSON.stringify(execProof)}`)
+              }else{
+                const checks=proof?.checks??[]
+                check('funded Live trade passed every configured continuation PF window',Boolean(proof?.qualified&&proof.checkedAt===t.openedAt&&checks.length===liveCounts.length&&checks.every((row,index)=>row.required===liveCounts[index]&&row.qualified&&row.count===row.required&&row.profitFactor!==null&&row.profitFactor>=row.minPF)),()=>`${t.id} continuation ${JSON.stringify(proof)}`)
+              }
             }
           }
         }
