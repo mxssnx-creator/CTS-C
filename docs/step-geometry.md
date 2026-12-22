@@ -281,3 +281,32 @@ range's grid. They stay within about 0.07 percentage points of the research valu
   choosing defaults.
 - `scripts/min-notional.ts` — what the sizes reach against the exchange's minimum order (public data); `scripts/x02-diffs.mjs` — the
   simulation against the exchange fills of a running x02 runtime, by range.
+
+### Independent coordination tuning
+
+The optional setting `strategyCoordinationTuning` contains one row per exact (strategy range, TP step). A row may override Axis, Block, DCA, Relate and the coordination choices for Base/Main/Real/Exec; omit fields to retain global terms. For example:
+
+```json
+[
+  {
+    "range": "Micro",
+    "tpStep": 3,
+    "stages": {"base":["normal"],"main":["normal"],"real":["normal","block"],"exec":["normal","axis","block","dca","relate"]},
+    "axis": {"reference":"parent","previous":5,"last":2,"outcome":"any"},
+    "block": {"steps":1,"ratio":0.4,"mode":"shared","triggerTpRatio":0.35,"addBasis":"quantity",
+              "auto":{"enabled":true,"lastN":25,"minSamples":5,"minPF":1.05}},
+    "dca": {"steps":1,"multiplier":0.5,"distanceSlRatio":0.3,"budgetMode":"shared","addBasis":"quantity"},
+    "relate": {"steps":2,"ratio":0.4,"stepMode":"loss","evidenceMode":"level","maxMultiplier":1.8}
+  }
+]
+```
+
+This is an illustrative research policy, **not an approved profitable default**. JSON may be imported or edited in Strategy Lab, then saved. Global enable switches still govern every row; the original dedicated DCA Exec profiles retain their frozen economics. An explicit row changes only the corresponding economic identities; dependent descendants are retired and existing positions can settle. No extra copies of the same (range, TP, coordination) policy are created within a row. Multiple listed coordination types and existing Last-N variants each produce their own sets.
+
+- **Axis parent reference**: Exec branches only. Base uses the normal observation; later stages use the exact admissible previous stage Set, including its actual coordination and side. The two signed windows remain disjoint, and the Axis Set itself must subsequently validate. No unrelated Normal shadow is required for this reference.
+- **Block**: optional TP-relative interval, additive budget ceiling and quantity-based additions, or legacy round-based policies. Auto evidence is per add/round level. Shared mode reserves the initial allocation and every permissible tranche from one budget.
+- **DCA**: optional stop-relative add distance includes the configured cost-added stop geometry. Shared mode makes the initial ticket and all planned additions share one budget; additive mode retains legacy sizing. Quantity-based adds preserve exact first-fill quantity ratios at changed prices and reserve price-rise headroom for short DCA and long Block. A gap beyond the reserved ceiling can skip the add, never overrun it. Exchange minima, tick/lot and actual fill prices still constrain actual execution.
+- **Relate level evidence**: only dated results following the identical own Set ladder level; truncated older streaks remain unknown until reset. No ancestor or sibling fallback, even when general Auto inheritance is enabled. The distinct evaluation must pass the configured effective floor, sample minimum and optional confidence threshold.
+- Use `cashPfGates:true` in variable-size research comparisons. Gate PF, later return PF, later cash PF and executed PF are independent measurements; never infer future profitability from a passing gate. The dashboard compares current coordination cohorts and displays unknown historical cash coverage as unknown.
+
+`CTS_COORD_DETAIL=1 CTS_PROOF_AUDIT=1 node --import tsx scripts/stage-audit.mjs INPUT PRESET OUTPUT SHARD SHARDS WARMUP DAYS OFFSET` reports per-stage, range, TP and coordination cash/return results, exact modeled fill counts, budget maxima and funded close events. Set `CTS_FULL_FANOUT=1` for full five-coordination parent fan-out verification with explicit selected windows. This replay never submits exchange orders.

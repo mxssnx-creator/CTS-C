@@ -48,6 +48,7 @@ function eligible(config: StrategyConfig, policy: RelateSettings): boolean {
  */
 export function relateAllocation(samples: readonly number[], config: StrategyConfig, policy: RelateSettings, timedCount = 0, inherited?: readonly number[]): number {
   if (!policy.enabled || !eligible(config, policy)) return 1
+  if(policy.evidenceMode==="level")return levelAllocation(samples,config,policy,timedCount)
   if (policy.auto?.enabled) return autoAllocation(samples, inherited, config, policy, policy.auto, timedCount)
   const autoPf = autoPfMinimum(config.autoPfPolicy,autoPfEvidence(config.autoPfPolicy,samples,policy.lastN,timedCount))
   const verdict = stepVerdict(samples, 1, {
@@ -97,4 +98,41 @@ function autoAllocation(own: readonly number[], inherited: readonly number[] | u
     if (standardError > 0 && mean / standardError < auto.confidence) return 1
   }
   return ladder(tape, window, policy)
+}
+
+/** Match the exact next ladder state, using only earlier dated results of this
+ * Set. A truncated oldest streak is unknown until its first reset; no
+ * borrowing from another parent, side, stage or TP. O(window), bounded by 250. */
+export function relateLevelEvidence(samples:readonly number[],policy:RelateSettings,timedCount:number){
+  const count=Math.min(samples.length,policy.lastN,timedCount)
+  const groups:number[][]=Array.from({length:policy.steps+1},()=>[])
+  let level:number|undefined
+  const losses=policy.stepMode==="loss"
+  for(let i=count-1;i>=0;i--){
+    const value=samples[i]
+    if(!Number.isFinite(value))return {level:0,returns:[]}
+    if(level!==undefined)groups[level].push(value)
+    const matching=losses?value<0:value>0
+    if(!matching)level=0
+    else if(level!==undefined)level=losses?(level+1)%(policy.steps+1):Math.min(policy.steps,level+1)
+  }
+  return {level:level??0,returns:groups[level??0].reverse()}
+}
+function levelAllocation(samples:readonly number[],config:StrategyConfig,policy:RelateSettings,timedCount:number):number{
+  const {level,returns}=relateLevelEvidence(samples,policy,timedCount)
+  if(!level)return 1
+  const auto=policy.auto?.enabled?policy.auto:undefined
+  const lastN=auto?.lastN??policy.lastN
+  const count=Math.min(returns.length,lastN)
+  const minPF=Math.max(policy.minPF,auto?.minPF??0,config.autoPfFloor??0,
+    autoPfMinimum(config.autoPfPolicy,autoPfEvidence(config.autoPfPolicy,samples,Math.min(samples.length,policy.lastN),timedCount)))
+  const verdict=stepVerdict(returns,level,{enabled:true,lastN,minSamples:auto?.minSamples??policy.minTrades,minPF})
+  if(verdict.state!=="qualified")return 1
+  if(auto?.confidence&&count>1){
+    let sum=0,squares=0
+    for(let i=0;i<count;i++){const value=returns[i];sum+=value;squares+=value*value}
+    const mean=sum/count,variance=Math.max(0,(squares-sum*sum/count)/(count-1))
+    if(!(mean>0)||mean<auto.confidence*Math.sqrt(variance/count))return 1
+  }
+  return Math.min(policy.maxMultiplier,1+level*policy.ratio)
 }

@@ -1,3 +1,4 @@
+import { checkCoordinationTuning } from "./coordination-tuning"
 import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
 import {checkTpStepPfMultipliers} from "./stage-pf"
 import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkTpEndWindows,type TpEndWindows} from "./tp-end"
@@ -83,7 +84,7 @@ export const DEFAULTS: Record<string, unknown> = {
   strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyRangeSlSteps: structuredClone(STEP_DEFAULT_SL_SETTING),
   strategyTrailBaseSteps: [...TRAIL_BASE_DEFAULT], strategyTrailStartSteps: [...TRAIL_START_DEFAULT], strategyTrailRatios: [TRAIL_RATIO_DEFAULT],
   strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...DEFAULT_TYPES],
-  strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],strategyEnsembleSelections:[],
+  strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],strategyEnsembleSelections:[],strategyCoordinationTuning:[],
   strategyLowRangeSources:[...DEFAULT_LOW_RANGE_SOURCES],
   strategySignalPeriods:[20],strategyCoreSignalPeriods:[0],strategySignalTimeframes:[1],
   strategySignalsSources:[...DEFAULT_SIGNALS_PICK],signalsMaxWindowDrawdownPct:3,
@@ -150,7 +151,7 @@ export const COORDINATION_FIELDS = [
   { key: "relateAutoConfidence", label: "Relate Auto confidence (standard errors)", min: 0, max: 3, step: .01 },
 ]
 const WINDOW_SCOPES = ["context", "config", "both"] as const
-const ENUM_FIELDS: Record<string, readonly string[]> = { strategyGeometry:["steps","cost-ratio"],autoPfMode:["set-history","tp-distance"],relateStepMode:["loss","wins"],blockBehavior:["pyramid","rounds"],liveEntryMode:['independent','real-mirror'],stageGateMode:['continuous-ancestors','processed-sets','parent-branches','exec-branches'],stageWindowScope:WINDOW_SCOPES,microStageWindowScope:["inherit",...WINDOW_SCOPES],axisReferenceStage:['base','same-stage'],axisOutcome: ["any", "positive", "negative"], blockMode: ["shared", "additive"], symbolSelection: UNIVERSE_SELECTIONS }
+const ENUM_FIELDS: Record<string, readonly string[]> = { strategyGeometry:["steps","cost-ratio"],autoPfMode:["set-history","tp-distance"],relateStepMode:["loss","wins"],blockBehavior:["pyramid","rounds"],liveEntryMode:['independent','real-mirror'],stageGateMode:['continuous-ancestors','processed-sets','parent-branches','exec-branches'],stageWindowScope:WINDOW_SCOPES,microStageWindowScope:["inherit",...WINDOW_SCOPES],axisReferenceStage:['base','same-stage','parent'],axisOutcome: ["any", "positive", "negative"], blockMode: ["shared", "additive"], symbolSelection: UNIVERSE_SELECTIONS }
 export const EXECUTION_FIELDS = [
   { key: "symbolCount", label: "Symbols to scan", min: 1, max: 500, step: 1 },
   { key: "symbolMinQuoteVolume", label: "Minimum 24h traded value for the volatility ranking (USDT)", min: 0, max: 1_000_000_000_000, step: 1000 },
@@ -308,7 +309,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
     if (!Object.prototype.hasOwnProperty.call(values, key)) {
       if (partial) continue
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
-      if (key === "strategyEnsembleSelections") { output[key] = []; continue }
+      if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (key==="tpStepPfMultipliers" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
@@ -329,6 +330,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = checkStageCoordinations(value)
     } else if (key === "strategyLastNGrid") {
       output[key] = structuredClone(checkLastNGrid(value))
+    } else if (key === "strategyCoordinationTuning") {
+      output[key]=checkCoordinationTuning(value)
     } else if (key === "strategyEnsembleSelections") {
       output[key]=checkEnsembleSelections(value)
     } else if (key === "strategyExecWindows") {
@@ -408,6 +411,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = checkStageCoordinations(JSON.parse(settings[key])) } catch { /* Keep legacy defaults. */ }
     } else if (key === "strategyLastNGrid") {
       try { result[key] = checkLastNGrid(JSON.parse(settings[key])) } catch { /* Preserve defaults on invalid legacy data. */ }
+    } else if (key === "strategyCoordinationTuning") {
+      try { result[key]=checkCoordinationTuning(JSON.parse(settings[key])) } catch {}
     } else if (key === "strategyEnsembleSelections") {
       try { result[key]=checkEnsembleSelections(JSON.parse(settings[key])) } catch {}
     } else if (key === "strategyExecWindows") {

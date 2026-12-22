@@ -1,3 +1,4 @@
+import { checkCoordinationTuning, tuningKey } from "./coordination-tuning"
 import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
 import type { Coordination, StrategyConfig } from "./types"
@@ -62,6 +63,7 @@ export class ParentBranches {
   private readonly baseByStep = new Map<number,ReturnType<typeof basePlan>>()
   private readonly commonBase: ReturnType<typeof basePlan>
   readonly coordinations: StageCoordinations
+  private readonly tunedStages:ReadonlyMap<string,StageCoordinations>
   private readonly profileWindows: boolean
   private readonly configs = new Map<string, StrategyConfig>()
   private readonly baseConfigs = new Map<string, StrategyConfig[]>()
@@ -98,6 +100,7 @@ export class ParentBranches {
     }
     this.evaluationStages = exec ? EXEC_EVALUATION_STAGES : LAST_N_STAGES
     this.coordinations = checkStageCoordinations(catalog.strategyStageCoordinations)
+    this.tunedStages=new Map(checkCoordinationTuning(catalog.strategyCoordinationTuning).flatMap(row=>row.stages?[[tuningKey(row),row.stages] as const]:[]))
   }
 
   private baseFor(config:StrategyConfig){
@@ -206,14 +209,14 @@ export class ParentBranches {
 
   choices(stage: ChildStage, previous: Coordination, config?: StrategyConfig): readonly Coordination[] {
     if (config?.execProfile) return PROFILE_CHILD_COORDINATIONS
-    const choices = this.coordinations[stage]
+    const choices = (config?.stepUnitPct===.1?this.tunedStages.get(tuningKey(config))?.[stage]:undefined)??this.coordinations[stage]
     if (choices?.length) return choices
     return this.exec ? BRANCH_COORDINATIONS : [previous]
   }
 
   baseChoices(config: StrategyConfig): readonly Coordination[] {
     if (config.execProfile) return PROFILE_BASE_COORDINATIONS
-    const selected = this.coordinations.base
+    const selected = (config.stepUnitPct===.1?this.tunedStages.get(tuningKey(config))?.base:undefined)??this.coordinations.base
     return this.exec && selected?.length ? selected : BRANCH_COORDINATIONS
   }
 

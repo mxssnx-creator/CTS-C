@@ -18,6 +18,7 @@ assert(files.length)
 // Explicit independent oracle for full coordination fan-out studies.
 const exportEnd=process.env.CTS_END_TAPES==='1'
 const auditFanout=process.env.CTS_FULL_FANOUT==='1'
+const coordDetail=process.env.CTS_COORD_DETAIL==='1'
 const identity=(stage,id,coord,side)=>JSON.stringify([stage,id,coord,side])
 const overrides=JSON.parse(readFileSync(preset,'utf8'))
 // Offline control only. Keep the production Auto PF, costs, and sample rules.
@@ -104,6 +105,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     assert(overrides.strategyExecWindows.exec.selected.every(row=>!row.next))
     assert(engine.configs.every(c=>c.exitMode==='fixed' && !c.execProfile))
   }
+  const coordinationDetail=coordDetail?{}:undefined, allocations=coordDetail?new Map():undefined, fundedEvents=coordDetail?[]:undefined, validatedCoordination=coordDetail?{}:undefined
   let checked=0,peak=0,balance=0,drawdown=0
   const promoted=new Set()
   engine.observeStageDecisions(({stage,reason,timestamp,configId,coordination,direction})=>{
@@ -161,6 +163,12 @@ for(const file of files.filter((_,i)=>i%workers===index)){
         maxWindowDrawdownPct:c.maxWindowDrawdownPct,trades:[]}
       tape.trades.push([t.openedAt,t.closedAt,t.netReturnPct,t.netPnl,Number(gate),Number(!!t.progressionProof),Number(!!t.executed)])
     }
+    const reserved=allocations?.get(t.id)
+    if(allocations){
+      assert(reserved?.budget>0)
+      allocations.delete(t.id)
+      if(reserved.ceiling!==undefined)assert(t.notional<=reserved.budget*reserved.ceiling+1e-8,'Reserved coordination budget exceeded')
+    }
     checked++
     if(t.progressionProof){
       check(t.progressionProof,t.openedAt)
@@ -171,6 +179,21 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     const fold=Number(t.openedAt>split),prefix=fold+'|'+stage+'|'
     const record=key=>add(rows,prefix+key,t.netReturnPct,t.netPnl,t.cost)
     record('all')
+    if(coordinationDetail){
+      const suffix=[t.coordination,c.range,c.tpStep].join('/')
+      const addDetail=cohort=>{
+        const key=prefix+cohort+'/'+suffix
+        add(coordinationDetail,key,t.netReturnPct,t.netPnl,t.cost)
+        const r=coordinationDetail[key]
+        r.adds=(r.adds??0)+t.fills.length-1
+        r.orders=(r.orders??0)+t.fills.length+1
+        r.maxBudgetMultiple=Math.max(r.maxBudgetMultiple??0,t.notional/reserved.budget)
+      }
+      addDetail('all')
+      if(t.progressionProof||stage==='live')addDetail('later')
+      if(t.executed)addDetail('funded')
+      if(t.executed&&stage==='exec')fundedEvents.push([t.closedAt,t.netPnl,t.netReturnPct,c.range,c.tpStep,t.coordination,t.fills.length+1])
+    }
     if(t.progressionProof||stage==='live'){
       record('later')
       record('tp/'+c.tpStep)
@@ -196,7 +219,16 @@ for(const file of files.filter((_,i)=>i%workers===index)){
       }
     }
   })
-  const options={eventLimit:0,allowExecution:false,eventObserver:proofChecks?.event}
+  const eventObserver=coordDetail?ev=>{
+    proofChecks?.event(ev)
+    if(ev.type!=='opened')return
+    const l=engine.state.lanes[ev.laneId],p=l.open,policy=p.sizing
+    assert(policy?.baseBudget>0)
+    const ceiling=l.coordination==='dca'&&policy.dca.budgetMode==='shared'?1:
+      l.coordination==='block'&&policy.block.behavior!=='rounds'?(policy.block.mode==='shared'?1:policy.block.pyramidBudgetCap):undefined
+    allocations.set(p.id,{budget:policy.baseBudget,ceiling})
+  }:proofChecks?.event
+  const options={eventLimit:0,allowExecution:false,eventObserver}
   if(useBtc && groups.some(g=>g.usesReferences)){
     const prepared=new Map(),source=engine.signalsBySymbol.get(symbol)
     for(const g of groups){
@@ -226,6 +258,11 @@ for(const file of files.filter((_,i)=>i%workers===index)){
     assert(l.profit>0&&l.loss>=0&&l.profit+1e-10>=l.loss*l.minPF&&l.pfSampleCount>=min)
     const v=validated[stage]??={sets:0,g:0,l:0,min:Infinity,max:0,samples:0}
     v.sets++;v.g+=l.profit;v.l+=l.loss;v.samples+=l.pfSampleCount;v.min=Math.min(v.min,l.minPF);v.max=Math.max(v.max,l.minPF)
+    if(validatedCoordination){
+      const key=[stage,l.coordination,lane.config.range,lane.config.tpStep].join("/")
+      const r=validatedCoordination[key]??={sets:0,g:0,l:0,samples:0,min:Infinity,max:0}
+      r.sets++;r.g+=l.profit;r.l+=l.loss;r.samples+=l.pfSampleCount;r.min=Math.min(r.min,l.minPF);r.max=Math.max(r.max,l.minPF)
+    }
     if(stage==='base')baseSets.push({config:l.configId,coordination:l.coordination,side:l.direction,id:l.id,count:l.pfSampleCount,profit:l.profit,loss:l.loss,floor:l.minPF})
   }
   if(auditFanout){
@@ -258,6 +295,7 @@ for(const file of files.filter((_,i)=>i%workers===index)){
   const data={symbol,control,...(proofAuditTotals?{proofAudit:proofAuditTotals}:{}),...(useBtc?{reference:"BTC preceding completed bar"}:{}),...(widthGate?{widthGate,gateStages}:{}),offset,sources,end,warmup,days,split,minStageSamples,plan:overrides,checked,baseSets,laneRows,rows,decisions,validated,funnel,inventory,symbolsByStep,drawdown,
     catalogCount:snap.catalogCount,costPct:engine.configs[0].roundTripCostPct,elapsed:performance.now()-start,peakKb:process.resourceUsage().maxRSS}
   if(snap.stages.find(row=>row.stage==='exec')?.endValidation)Object.assign(data,{endValidation:snap.stages.find(row=>row.stage==='exec').endValidation})
+  if(coordDetail)Object.assign(data,{coordinationDetail,validatedCoordination,fundedEvents})
   if(endTapes)Object.assign(data,{endTapes})
   if(tapes)Object.assign(data,{tapes,coord:'normal',warmup:warmup*1440,split:(warmup+days)*1440,
     candleCount:width,firstClose:bars[0].timestamp,geometries:engine.configs.map(c=>c.id),lookbacks:settings.catalog.strategySignalPeriods,

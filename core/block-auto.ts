@@ -12,7 +12,7 @@ export function checkBlockPyramidAdd(lane: LaneState, position: PaperPosition, p
   const reference = probes ? probes.at(-1) ?? position.fills[0].price : position.lastAddPrice
   const sign = position.direction === "long" ? 1 : -1
   const favorableMove = sign * (price - reference) / reference * 100
-  if (!(favorableMove >= position.takeProfitPct / (settings.steps + 1))) return false
+  if (!(favorableMove >= (settings.triggerTpRatio===undefined?position.takeProfitPct/(settings.steps+1):position.takeProfitPct*settings.triggerTpRatio))) return false
   if (!settings.auto?.enabled) return true
   if (!probes || probes.length >= settings.steps) return false
   const step = probes.push(price)
