@@ -166,7 +166,7 @@ test("coordination reporting separates validated windows, realized forward resul
  const snapshot=engine.snapshot({includeCoordinationStats:true,laneLimit:0,positionLimit:0})
  for(const stage of snapshot.stages){
   const rows=snapshot.coordinationStats.filter(r=>r.stage===stage.stage)
-  assert.equal(rows.reduce((n,r)=>n+r.validated.sets,0),stage.validatedWindow.sets)
+  assert.equal(rows.reduce((n,r)=>n+r.validated.sets,0),stage.validatedWindow?.sets??0)
   assert.equal(rows.reduce((n,r)=>n+r.later.closed,0),stage.stage==="live"?stage.continuation?.closed??0:stage.postStage?.closed??0)
   for(const row of rows){
    if(row.validated.sets)assert.ok(row.validated.profitFactor>=row.validated.minPF!)
