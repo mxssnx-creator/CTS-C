@@ -358,7 +358,9 @@ export function execLastOutcomes(windows: ShortLast): readonly Polarity[] {
 
 /** Outcomes of one last-window width. A width named in `lastOutcomesByCount` uses that list; every other width uses the stage list. */
 export function execLastOutcomesForCount(windows: ShortLast, last: number): readonly Polarity[] {
-  return windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
+  const outcomes = windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
+  // Last 0 reads no close, so its outcome cannot differ: one Set, not two identical ones.
+  return last === 0 && outcomes.length > 1 ? POSITIVE_EXEC_OUTCOME : outcomes
 }
 
 export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number,next?:number): BlockPolicy {

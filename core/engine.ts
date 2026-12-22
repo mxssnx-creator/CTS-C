@@ -1,6 +1,6 @@
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
-import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
+import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,evidenceRequired,isPullbackOnly,patternQualified,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
 import { checkCoordinationTuning, mergeCoordinationTuning, validateCoordinationPolicies, tuningKey, type CoordinationTuning } from "./coordination-tuning"
@@ -305,7 +305,7 @@ export function windowMetrics(lane: WindowEvidence | undefined, required: number
     const {autoPfPolicy:auto,maxWindowDrawdownPct:cap}=lane.config
     const autoFloor=lane.config.autoPfFloor??0
     const timed=lane.timedSampleCount??lane.sampleTimes?.length??0
-    const minEvidence=Math.max(required,blockRequired(blocks),minEvidenceSamples)
+    const minEvidence=Math.max(required,evidenceRequired(blocks,minEvidenceSamples))
     // Shared immutable histories can belong to Sets with different lifetime close counts.
     const phase=auto ? lane.closedCount % (auto.recalcEvery ?? 1) : 0
     const previous=windows.get(lane.samples)
@@ -317,7 +317,7 @@ export function windowMetrics(lane: WindowEvidence | undefined, required: number
     if(!auto||Object.isFrozen(auto))windows.set(lane.samples,{minPF,autoFloor,auto,timed,phase,cap,sampleMinimum:minEvidence,value})
     return value
   }
-  const minEvidence=Math.max(required,blocks?blockRequired(blocks):required,minEvidenceSamples)
+  const minEvidence=Math.max(required,blocks?evidenceRequired(blocks,minEvidenceSamples):minEvidenceSamples)
   const autoPf = owner===lane ? laneAutoPf(owner,minEvidence) :
     autoPfEvidence(owner?.config.autoPfPolicy??lane?.config.autoPfPolicy,lane?.samples??[],minEvidence,
       lane?.timedSampleCount??lane?.sampleTimes?.length??0,lane)
@@ -342,15 +342,13 @@ function evaluateWindow(lane: WindowEvidence | undefined, required: number, minP
   if(blocks){
     // A pullback-only pattern cannot itself have positive PF. Its sign is
     // tested here. windowMetrics must also pass the wider, own Set PF window.
-    const pullbackOnly = blocks.lastRequiresPF && evidenceWidth>blockRequired(blocks) && !blocks.long &&
-      (!blocks.short || blocks.shortPolarity==="negative") && (!blocks.minimal || blocks.minimalPolarity==="negative")
+    const pullbackOnly = evidenceWidth>blockRequired(blocks) && isPullbackOnly(blocks)
     if(pullbackOnly)cacheLane=false
     const samples=lane?.samples??emptySamples,key=blockPolicyKey(blocks),cached=lane&&cacheLane?blockWindowCache.get(lane):undefined;
     if(cached&&cached.closed===lane!.closedCount&&cached.samples===samples&&cached.length===samples.length&&cached.head===samples[0]&&cached.key===key&&cached.value.minPF===minPF&&cached.value.maxDrawdownPct===cap)return cached.value;
     const prefix = gatePrefix(samples,blockRequired(blocks))
     const result=evaluateBlocks(prefix,blocks,minPF);
-    const patternPassed=result.state==="qualified" || !!pullbackOnly &&
-      result.short.state==="qualified" && result.minimal.state==="qualified" && result.long.state==="qualified"
+    const patternPassed=result.state==="qualified" || pullbackOnly && patternQualified(result.long,result.short,result.minimal)
     const unknown=result.state==='unknown';
     const profit = result.long.gp + (blocks.lastRequiresPF ? result.short.gp + result.minimal.gp : 0)
     const loss = result.long.gl + (blocks.lastRequiresPF ? result.short.gl + result.minimal.gl : 0)
@@ -363,8 +361,8 @@ function evaluateWindow(lane: WindowEvidence | undefined, required: number, minP
     const next=blocks.next?{
       nextSignal:result.minimal.state==="qualified",
       nextEligible:!unknown && result.count===result.required && riskPass &&
-        result.short.state==="qualified" && result.long.state==="qualified" &&
-        (Boolean(pullbackOnly) || profit>0 && (loss===0 || profit/loss>=minPF)),
+        [result.short,result.long].every(part=>part.state==="qualified"||part.state==="excluded") &&
+        (pullbackOnly || profit>0 && (loss===0 || profit/loss>=minPF)),
     }:undefined
     const value={...next,profit:unknown?null:profit,loss:unknown?null:loss,pfSampleCount,count:result.count,required:result.required,minPF,enoughSamples:!unknown&&result.count===result.required,...pf,...drawdown,qualified:patternPassed&&riskPass,blockPolicyKey:result.key};
     if(lane&&cacheLane)blockWindowCache.set(lane,{closed:lane.closedCount,samples,head:samples[0],length:samples.length,key,value});
@@ -927,7 +925,7 @@ export class TradingEngine {
     const continuationWindow = this.branches?.exec && lane.stage === "live" && lane.config.branch?.windows
       ? Math.max(endSamples(s,lane.config,"live"),endEvidenceMinimum(s,lane.config,"live")) : 0
     const gateWindow = Math.max(this.minimumStageSamples(),lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
-      : blocks ? blockRequired(blocks) : required
+      : blocks ? evidenceRequired(blocks,this.minimumStageSamples()) : required
       , lane.stage === "exec" ? endSamples(s,lane.config,"exec") : 0, continuationWindow)
     const {axis,relate}=this.policies(lane.config)
     const axisWindow = !lane.config.execProfile && axis.enabled&&(
@@ -1042,7 +1040,7 @@ export class TradingEngine {
     }
     if(!lane||scope==="context")return ownWindow(direct ? Math.max(1,Math.min(required,context?.samples.length??0)) : required)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
-    const configEvidence=this.configWindows.evidence(lane,before,Math.max(blocks?blockRequired(blocks):required,required,minSamples)+autoHistory)
+    const configEvidence=this.configWindows.evidence(lane,before,Math.max(blocks?evidenceRequired(blocks,minSamples):minSamples,required)+autoHistory)
     const width=direct ? Math.max(1,Math.min(required,configEvidence?.samples.length??0,context?.samples.length??required)) : required
     const wide=windowMetrics(configEvidence,width,minPF,blocks,lane,minSamples)
     const own=ownWindow(width)
@@ -1127,7 +1125,7 @@ export class TradingEngine {
     // the parent admitted. Their effective width is recorded in the proof;
     // comparing it with the configured 20-close ceiling would reject every
     // valid direct lane that qualified after the minimum evidence count.
-    const expectedPfSamples=Math.max(direct?proof.required:Math.max(blocks?blockRequired(blocks):required,required),this.minimumStageSamples())
+    const expectedPfSamples=Math.max(direct?proof.required:required,blocks?evidenceRequired(blocks,this.minimumStageSamples()):this.minimumStageSamples())
     if (this.edgeEnabled() && !edgePasses(proof.edge,proof.minPF))return false
     if (proof.directAdmission!==undefined || !validAutoPfEvidence(config.autoPfPolicy,proof.autoPf)) return false
     const floor = Math.max(minPF,config.autoPfFloor??0,autoPfMinimum(config.autoPfPolicy,proof.autoPf))
@@ -1566,7 +1564,8 @@ export class TradingEngine {
 
   /** A run stays armed until a nonmatching settlement, even after its first close rolls out. */
   private skipPausedOpen(lane: LaneState, policy: BlockPolicy, before: number): boolean {
-    if (!policy.pause) return false
+    // Last 0 is not part of the policy, so there is no run of closes that could start a Pause.
+    if (!policy.pause || !policy.minimal) return false
     if (lane.pauseRun === undefined) {
       const { samples } = this.contextEvidence(lane, before)
       if (samples.length < policy.minimal) return false

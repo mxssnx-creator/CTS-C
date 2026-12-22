@@ -19,6 +19,17 @@ export function checkBlockPolicy(p:BlockPolicy):void {
     (p.pause!==undefined&&(!Number.isSafeInteger(p.pause)||p.pause<1||p.pause>5||p.minimal<1)))throw new Error(`Invalid disjoint Last-N policy: ${JSON.stringify(p)}`);
 }
 export const blockRequired=(p:BlockPolicy)=>p.long+p.short+p.minimal;
+/** Every range that is read asks for losing closes. Such a pattern has no PF of its own and needs older closes for it. */
+export const isPullbackOnly=(p:BlockPolicy)=>p.lastRequiresPF===true&&p.long===0&&blockRequired(p)>0&&
+  (p.short===0||p.shortPolarity==='negative')&&(p.minimal===0||p.minimalPolarity==='negative');
+/** Closes that decide the PF: the pattern itself, at least the configured minimum, and the minimum on top of a wide pullback. */
+export const evidenceRequired=(p:BlockPolicy,minimum:number)=>{
+  const required=blockRequired(p);
+  return isPullbackOnly(p)&&required>=minimum?required+minimum:Math.max(required,minimum);
+};
+/** All ranges that are included passed, and at least one was read. Excluded ranges neither pass nor fail. */
+export const patternQualified=(...parts:Pick<BlockResult,'state'>[])=>parts.some(part=>part.state==='qualified')&&
+  parts.every(part=>part.state==='qualified'||part.state==='excluded');
 const blockKeys = new WeakMap<BlockPolicy,string>();
 export function blockPolicyKey(p:BlockPolicy):string {
   const cached = blockKeys.get(p);
@@ -59,8 +70,11 @@ function directSum(values:Float64Array,start:number,end:number,kind:'gain'|'loss
 function needsRecovery(a:number,b:number,difference:number,count:number,n:number):boolean {
   return count>0&&Number.isFinite(a)&&Number.isFinite(b)&&difference<=Number.EPSILON*(Math.abs(a)+Math.abs(b))*(n+1);
 }
-export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; state:'qualified'|'failed'|'insufficient'|'unknown' }
+export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; 
+  /** `excluded`: the range has length 0. It is left out of the decision and is never evidence for it. */
+  state:'qualified'|'failed'|'insufficient'|'unknown'|'excluded' }
 export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,polarity:Polarity='positive',signOnly=false):BlockResult {
+  if(n===0)return {offset,requested:0,count:0,gp:0,gl:0,net:0,pf:null,state:'excluded'};
   const start=Math.min(pre.n,offset),end=Math.min(pre.n,offset+n),count=end-start;
   let gp=pre.gp[end]-pre.gp[start],gl=pre.gl[end]-pre.gl[start];
   if(needsRecovery(pre.gp[start],pre.gp[end],gp,pre.wins[end]-pre.wins[start],pre.n))gp=directSum(pre.values,start,end,'gain');
@@ -69,7 +83,7 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
   if(Number.isFinite(gp)&&Number.isFinite(gl)&&Math.abs(net)<=Number.EPSILON*(gp+gl)*(count+1))net=directSum(pre.values,start,end,'net');
   const unknown=pre.unknown[end]!==pre.unknown[start]||![gp,gl,net].every(Number.isFinite);
   const pf=unknown||count<n?null:gl>0?gp/gl:gp>0?Infinity:0;
-  const passed=n===0||(polarity==='negative'?net<0:net>0&&(signOnly||pf!==null&&pf>=minPf));
+  const passed=polarity==='negative'?net<0:net>0&&(signOnly||pf!==null&&pf>=minPf);
   return {offset,requested:n,count,gp,gl,net,pf,state:unknown?'unknown':count<n?'insufficient':passed?'qualified':'failed'};
 }
 /** One prefix per exact configuration can evaluate all 1,560 policies without copying position arrays. */
@@ -81,9 +95,9 @@ export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
 
   // A signed Exec block describes a pullback. The full window still needs positive evidence after costs.
-  const signed = p.lastRequiresPF && (p.shortPolarity==='negative'||p.minimalPolarity==='negative');
+  const signed = p.lastRequiresPF && (p.short>0&&p.shortPolarity==='negative'||p.minimal>0&&p.minimalPolarity==='negative');
   const profit = long.gp + short.gp + minimal.gp, loss = long.gl + short.gl + minimal.gl;
   const complete = !signed || profit > 0 && (loss===0 || profit/loss >= minPf);
-  const state:BlockResult["state"]=(long.state==='unknown'||short.state==='unknown'||minimal.state==='unknown')?'unknown':(long.state==='insufficient'||short.state==='insufficient'||minimal.state==='insufficient')?'insufficient':complete&&(long.state==='qualified'&&short.state==='qualified'&&minimal.state==='qualified')?'qualified':'failed';
+  const state:BlockResult["state"]=(long.state==='unknown'||short.state==='unknown'||minimal.state==='unknown')?'unknown':(long.state==='insufficient'||short.state==='insufficient'||minimal.state==='insufficient')?'insufficient':complete&&patternQualified(long,short,minimal)?'qualified':'failed';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
 }
