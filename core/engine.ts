@@ -1,5 +1,5 @@
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
-import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort} from "./tp-end"
+import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
@@ -746,8 +746,9 @@ export class TradingEngine {
     const settings=this.state.settings, counts=endCounts(settings,lane.config,lane.stage==="live"?"live":"exec")
     if(!counts.length)return undefined
     const short=lane.stage==="exec" ? endShort(settings,lane.config) : 0
-    const minPF=Math.max(this.stageMinimum(lane.config,"exec"),settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF)
-    const minSamples=this.minimumStageSamples()
+    const gateStage=lane.stage==="live"?"live":"exec"
+    const minPF=Math.max(this.stageMinimum(lane.config,"exec"),settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,tpEndFloor(settings,lane.config,gateStage))
+    const minSamples=endEvidenceMinimum(settings,lane.config,gateStage)
     const scope=this.stageScope(lane.config)
     const autoHistory=lane.config.autoPfPolicy?lane.config.autoPfPolicy.history+(lane.config.autoPfPolicy.recalcEvery??1)-1:0
     const exactEvidence=this.contextEvidence(lane,before)
@@ -858,8 +859,13 @@ export class TradingEngine {
   }
   private endIdentity(stage:Stage, config:StrategyConfig) {
     if(stage!=="exec"&&stage!=="live")return []
-    const short=endShort(this.state.settings,config)
-    return [...(short?["signed-end-v1",short]:[]),...(stage==="live" && endSamples(this.state.settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(this.state.settings,config,"exec"),endCounts(this.state.settings,config,"live")]
+    const settings=this.state.settings,short=endShort(settings,config)
+    const pair=config.tpStep?settings.tpEndWindows?.[config.tpStep]:undefined
+    // Both final books depend on the exact End and Live policy. Earlier Sets
+    // remain usable and other TP steps' identities are unchanged.
+    const ownEvidence=pair&&(pair.liveMinSamples!==undefined||pair.endMinPF!==undefined||pair.liveMinPF!==undefined)
+      ? ["tp-end-evidence-v1",pair.liveMinSamples??null,pair.endMinPF??null,pair.liveMinPF??null]:[]
+    return [...(short?["signed-end-v1",short]:[]),...(stage==="live" && endSamples(settings,config,"exec")>0?["long-only-v1"]:[]),endCounts(settings,config,"exec"),endCounts(settings,config,"live"),...ownEvidence]
   }
   private coordinationIdentity(coordination: Coordination,stage:Stage='base',config?:StrategyConfig,symbol?:string): string {
     if (this.branches && config?.branch && symbol) {
@@ -898,7 +904,7 @@ export class TradingEngine {
     // well as the stage block window, or Auto PF cannot be reconstructed at
     // its close-count boundary after a restart.
     const continuationWindow = this.branches?.exec && lane.stage === "live" && lane.config.branch?.windows
-      ? endSamples(s,lane.config,"live") : 0
+      ? Math.max(endSamples(s,lane.config,"live"),endEvidenceMinimum(s,lane.config,"live")) : 0
     const gateWindow = Math.max(this.minimumStageSamples(),lane.baseObservation && this.branches?.exec ? this.branches.baseSampleCounts(lane.config).at(-1)!
       : blocks ? blockRequired(blocks) : required
       , lane.stage === "exec" ? endSamples(s,lane.config,"exec") : 0, continuationWindow)
@@ -1044,12 +1050,12 @@ export class TradingEngine {
     const checks=proof.checks??(counts.length===1?[proof]:undefined)
     if(!checks||checks.length!==counts.length)return false
     const settings=this.state.settings,baseFloor=Math.max(this.stageMinimum(config,"exec"),
-      settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,config.autoPfFloor??0)
+      settings.execEndMinPF??settings.execMinPF??DEFAULT_EXEC_MIN_PF,config.autoPfFloor??0,tpEndFloor(settings,config,stage))
     const cap=config.maxWindowDrawdownPct
     const short=stage==="exec"?endShort(settings,config):0
     const validCheck=(check:EndGateCheck,long:number):boolean=>{
       const expected=long+Math.abs(short)
-      const pfTarget=Math.max(expected,this.minimumStageSamples())
+      const pfTarget=Math.max(expected,endEvidenceMinimum(settings,config,stage))
       if(!Number.isInteger(check.count)||check.count<0||check.count>expected||check.required!==expected||
           !Number.isInteger(check.pfSampleCount)||check.pfSampleCount!<0||check.pfSampleCount!>pfTarget||
           (check.qualified&&check.pfSampleCount!==pfTarget)||

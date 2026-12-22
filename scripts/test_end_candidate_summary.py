@@ -25,4 +25,13 @@ class EndSummary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Incompatible'):
                 list(summary.summarize(root,{1,2}))
 
+    def test_refuses_to_pool_different_live_sample_minima_or_floors(self):
+        with tempfile.TemporaryDirectory() as root:
+            data=dict(symbol='BTC-USDT',end=100,split=50,minimum=12,liveMinimum=5,liveFloor=1.6,profile='x',rows={})
+            Path(root,'BTC.json').write_text(json.dumps(data))
+            for change in (dict(liveMinimum=12),dict(liveFloor=1.4)):
+                Path(root,'ETH.json').write_text(json.dumps({**data,**change,'symbol':'ETH-USDT'}))
+                with self.assertRaisesRegex(ValueError,'Incompatible'):
+                    list(summary.summarize(root,{1}))
+
 if __name__=='__main__':unittest.main()

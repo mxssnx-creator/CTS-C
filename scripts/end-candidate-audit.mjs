@@ -10,6 +10,11 @@ import {execBlockPolicy} from '../core/last-n-grid.ts'
 
 const [input,output,index='0',shards='1']=process.argv.slice(2)
 assert(Number.isInteger(+index)&&+index>=0&&+index<+shards)
+// Research only: change the Live evidence minimum, never the upstream/End minimum.
+const liveMinimum=process.env.CTS_LIVE_MIN_SAMPLES===undefined?undefined:Number(process.env.CTS_LIVE_MIN_SAMPLES)
+assert(liveMinimum===undefined||(Number.isInteger(liveMinimum)&&liveMinimum>=5&&liveMinimum<=250))
+const liveFloor=process.env.CTS_LIVE_MIN_PF===undefined?undefined:Number(process.env.CTS_LIVE_MIN_PF)
+assert(liveFloor===undefined||(Number.isFinite(liveFloor)&&liveFloor>=1&&liveFloor<=999))
 const counts=[5,10,12,15,20,30]
 const shorts=[-8,-4,0,4,8]
 const floors=[1,1.1,1.2,1.4,1.6,2]
@@ -70,8 +75,8 @@ for(const file of readdirSync(input).filter(x=>x.endsWith('-USDT.json')).sort().
         if(!admitted){if(baseline)assert.equal(t[6],0);continue}
         const evidence=live.before(t[0])
         for(const n of counts){
-          const funded=passes(evidence,n,0,pf,min)
-          if(baseline&&n===5)assert.equal(funded,!!t[6],id+' '+t[0]+' Live')
+          const funded=passes(evidence,n,0,Math.max(floor,liveFloor??f),liveMinimum??min)
+          if(baseline&&n===5&&(liveMinimum===undefined||liveMinimum===min)&&(liveFloor===undefined||liveFloor===1))assert.equal(funded,!!t[6],id+' '+t[0]+' Live')
           if(include){
             const key=[tpStep,f,l,s,n,fold].join('|')
             add(rows,key,t,funded)
@@ -83,6 +88,6 @@ for(const file of readdirSync(input).filter(x=>x.endsWith('-USDT.json')).sort().
       base.add(t)
     }
   }
-  writeFileSync(join(output,file),JSON.stringify({symbol:run.symbol,end:run.end,split:run.split,minimum:min,profile:createHash('sha256').update(JSON.stringify(p)).digest('hex'),rows,...(Object.keys(bySource).length?{bySource}:{})}))
+  writeFileSync(join(output,file),JSON.stringify({symbol:run.symbol,end:run.end,split:run.split,minimum:min,liveMinimum:liveMinimum??min,liveFloor:liveFloor??null,profile:createHash('sha256').update(JSON.stringify(p)).digest('hex'),rows,...(Object.keys(bySource).length?{bySource}:{})}))
   console.log(run.symbol,Object.keys(run.endTapes).length,Object.keys(rows).length)
 }

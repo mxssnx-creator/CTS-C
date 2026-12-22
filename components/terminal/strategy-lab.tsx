@@ -7,6 +7,7 @@ import {PORTED_CATALOG,DEFAULT_TACTIC_SOURCES,DEFAULT_INVERSE_SOURCES} from "@/s
 import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES } from "@/shared/cts-indications/research-sources"
 import { INVERSE_CONTINUATION_SOURCES } from "@/shared/cts-indications/inverse-sources"
 import { EXEC_PROFILES } from "@/core/exec-profile"
+import type { TpEndWindows } from "@/core/tp-end"
 import execDcaTrendPreset from "@/research-data/exec-dca-trend-preset.json"
 import cash10 from "@/research-data/CTS-C-Cash-L10-S-2.json"
 import cash5 from "@/research-data/CTS-C-Cash-L5-S-1.json"
@@ -94,7 +95,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const [pfStep,setPfStep]=useState(1)
   const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
   const [endStep,setEndStep]=useState(1)
-  const endWindows=(draft.tpEndWindows??{}) as Record<string,{exec:number;live:number;short?:number}>
+  const endWindows=(draft.tpEndWindows??{}) as TpEndWindows
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -395,7 +396,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
               <summary className="cursor-pointer">Exec End and Live continuation by TP step</summary>
-              <p className="my-2">Unlisted steps evaluate every selected global count independently. Each TP can use its own Exec Long, signed Short and Live Long. Short 0 disables the extra block for this step. Global End 0 disables both gates.</p>
+              <p className="my-2">Unlisted steps evaluate every selected global count independently. Each TP can use its own Exec Long, signed Short and Live Long. Optional PF floors can only raise the effective minimum. The Live evidence minimum defaults to the stage minimum; the configured Long window is always required. Short 0 disables the extra block for this step. Global End 0 disables both gates.</p>
               <div className="flex items-center gap-2">
                 <label>TP step <input className="terminal-input w-20" type="number" min={1} step={1} value={endStep} onChange={e=>setEndStep(Number(e.target.value))}/></label>
                 <button type="button" className="underline" disabled={!Number.isSafeInteger(endStep)||endStep<1||!!endWindows[endStep]}
@@ -415,6 +416,13 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                   <option value="">Global</option>
                   {Array.from({length:17},(_,i)=>i-8).map(n=><option key={n} value={n}>{n>0?"+":""}{n}</option>)}
                 </select></label>
+                {([['endMinPF','End PF',1,999,.01],['liveMinPF','Live PF',1,999,.01],['liveMinSamples','Live evidence min.',5,250,1]] as const).map(([field,label,min,max,stepSize])=><label key={field}>{label} <input className="terminal-input w-24" type="number" min={min} max={max} step={stepSize}
+                  placeholder="Global" aria-label={`TP ${step} ${label}`} value={pair[field]??""} onChange={event=>{
+                    const next={...pair}
+                    if(event.target.value==="")delete next[field]
+                    else next[field]=Number(event.target.value)
+                    change("tpEndWindows",{...endWindows,[step]:next})
+                  }}/></label>)}
                 <button type="button" className="underline" onClick={()=>{const next={...endWindows};delete next[step];change("tpEndWindows",next)}}>Use global</button>
               </div>)}
             </details>}

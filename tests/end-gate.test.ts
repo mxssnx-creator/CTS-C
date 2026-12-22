@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, validateEngineSettings } from "../core/engine"
 import { DEFAULT_EXEC_END_WINDOW, checkExecWindows } from "../core/last-n-grid"
-import { DEFAULT_EXEC_END_COUNTS, endCounts, endSamples } from "../core/tp-end"
+import { DEFAULT_EXEC_END_COUNTS, endCounts, endSamples, endEvidenceMinimum, tpEndFloor } from "../core/tp-end"
 import { DEFAULTS, hydrate, validateConfiguration } from "../core/settings-schema"
 import { progressiveStagePfFloors } from "../core/stage-pf"
 import { blockPolicyKey } from "../shared/cts-lastn/blocks"
@@ -278,6 +278,57 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
   assert.equal(endSamples({...settings,execEndWindow:0},{tpStep:3},stage),0)
  }
  assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:12,live:251}}}),/retained history/)
+})
+
+test("each TP owns independent End and Live PF floors and a complete explicit Live evidence minimum",()=>{
+ const tpEndWindows={3:{exec:5,live:5,endMinPF:1.75,liveMinPF:1.6,liveMinSamples:5},4:{exec:5,live:5}}
+ const settings:Partial<EngineSettings>={...base,stageMinSamples:12,stageWindowScope:"context",tpEndWindows,
+   catalog:{...base.catalog,strategyTpSteps:[3,4],strategyExecWindows:Object.fromEntries(["base","main","real","exec"].map(stage=>[stage,{selected:[{long:0,short:0,last:0}]}]))}}
+ assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
+ assert.deepEqual(validateConfiguration({...DEFAULTS,tpEndWindows}).tpEndWindows,tpEndWindows)
+ for(const field of ["endMinPF","liveMinPF"]){
+  for(const bad of [0.99,NaN,Infinity,1000,"1.5",null])assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:5,live:5,[field]:bad}}}))
+ }
+ for(const bad of [4,251,5.2,"5",null])assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{3:{exec:5,live:5,liveMinSamples:bad}}}))
+ assert.equal(endEvidenceMinimum(settings,{tpStep:3},"exec"),12)
+ assert.equal(endEvidenceMinimum(settings,{tpStep:3},"live"),5)
+ assert.equal(endEvidenceMinimum(settings,{tpStep:4},"live"),12)
+ assert.equal(tpEndFloor(settings,{tpStep:3},"exec"),1.75)
+ assert.equal(tpEndFloor(settings,{tpStep:3},"live"),1.6)
+ const engine=new TradingEngine(settings)
+ engine.processCandles(symbol,bars.slice(0,125),{eventLimit:0})
+ const restored=TradingEngine.fromOwnedCheckpoint(engine.exportState())
+ restored.processCandles(symbol,bars.slice(125),{eventLimit:0})
+ const actual=restored.retainedLiveCloses().filter(t=>t.executed)
+ assert.ok(actual.length)
+ const state=restored.exportState()
+ for(const step of [3,4]){
+  const found=actual.filter(t=>state.lanes[t.laneId]?.config.tpStep===step)
+  assert.ok(found.length,`TP ${step} should fund`)
+  for(const t of found){
+   const proof=t.executionProof!
+   assert.equal(proof.endGate?.pfSampleCount,12)
+   assert.equal(proof.continuation?.pfSampleCount,step===3?5:12)
+   assert.ok(proof.endGate!.minPF>=(step===3?1.75:1))
+   assert.ok(proof.continuation!.minPF>=(step===3?1.6:1))
+  }
+ }
+ const exact=Object.values(state.lanes).find(l=>l.stage==="live"&&l.config.tpStep===3)!
+ const sibling=Object.values(state.lanes).find(l=>l.stage==="live"&&l.config.tpStep===4)!
+ const cutoff=1_000_000
+ const evidence=(l:LaneState,values:number[])=>({...l,samples:values,sampleTimes:values.map((_,i)=>cutoff-i-1),closedCount:values.length})
+ assert.equal(restored.endGate(evidence(exact,[1,1,1,1]),cutoff)!.enoughSamples,false)
+ assert.equal(restored.endGate(evidence(exact,[1,1,1,1,1]),cutoff)!.qualified,true)
+ assert.equal(restored.endGate(evidence(sibling,[1,1,1,1,1]),cutoff)!.enoughSamples,false)
+ assert.equal(restored.endGate(evidence(exact,[1,1,1,-1,-1]),cutoff)!.qualified,false,"explicit Live floor must still pass")
+ const sameClock=evidence(exact,[1,1,1,1,1]);sameClock.sampleTimes![0]=cutoff
+ assert.equal(restored.endGate(sameClock,cutoff)!.enoughSamples,false)
+ const nextSettings={...tpEndWindows,3:{...tpEndWindows[3],live:10}}
+ restored.updateSettings({tpEndWindows:nextSettings})
+ assert.equal(restored.endGate(evidence(exact,[1,1,1,1,1]),cutoff)!.enoughSamples,false,"requested Long 10 is not shortened by a lower evidence minimum")
+ const current=restored.snapshot().lanes
+ assert.ok(current.filter(l=>l.configId===exact.configId&&(l.stage==="exec"||l.stage==="live")).every(l=>!l.current),"changed final evidence cannot reuse old final books")
+ assert.ok(current.find(l=>l.id===sibling.id)?.current,"the unrelated TP retains its current evidence")
 })
 
 test("direct receivers collect immediately but each sending TP needs its own stage and End proofs",()=>{
