@@ -4,6 +4,8 @@ import type { EngineSettings, StrategyConfig } from "./types"
 const DEFAULT_STEP_UNIT_PCT = 0.1
 const DEFAULT_STEP_MULTIPLIER = 2
 const DEFAULT_STAGE_GROWTH_FACTOR = 1
+/** Same ceiling as CTS-K-N stage floors. A wider TP step must not demand an unreachable gate. */
+const STAGE_PF_CEILING = 10
 
 export function checkTpStepPfMultipliers(raw: unknown):Record<string,number>{
   if(!raw || typeof raw!=="object" || Array.isArray(raw) ||
@@ -42,13 +44,13 @@ export function progressiveStagePfFloors(
   // The slider stores 10% units: factor 2 means a 20% PF increase per percentage point of TP distance.
   const byTpStep = 1 + Math.max(0, tpStepPct) * multiplier / 10
   const rangeFloor = config?.range ? Number(settings.rangeMinPF?.[config.range] ?? 1) : 1
-  const floor = (configured: number, previous: number) => Math.max(
+  const floor = (configured: number, previous: number) => Math.min(STAGE_PF_CEILING, Math.max(
     Number(configured),
     rangeFloor,
     previous + Math.max(0, previous - 1) * growthRate,
-  )
+  ))
 
-  const base = Math.max(Number(settings.stageMinPF.base), rangeFloor, byTpStep)
+  const base = Math.min(STAGE_PF_CEILING, Math.max(Number(settings.stageMinPF.base), rangeFloor, byTpStep))
   const main = floor(Number(settings.stageMinPF.main), base)
   const real = floor(Number(settings.stageMinPF.real), main)
   const exec = floor(Number(settings.execMinPF ?? 1), real)

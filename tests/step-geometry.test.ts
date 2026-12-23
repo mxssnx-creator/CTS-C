@@ -22,7 +22,7 @@ test('the range grids are the static step ranges of the operator, one step = 0.1
   assert.deepEqual(STEP_DOMAIN.Normal.tp, range(12, 20))
   assert.deepEqual(STEP_DOMAIN.Long.tp, range(20, 30))
   assert.deepEqual(STEP_DOMAIN.Wide.tp, range(30, 40))
-  assert.deepEqual(STEP_DOMAIN['Low-Range'].tp, range(2, 6))
+  assert.deepEqual(STEP_DOMAIN['Low-Range'].tp, range(1, 6))
   assert.deepEqual(TRAIL_BASE_DOMAIN, [1, 2, 3, 4, 5, 6, 8, 10, 12])
   assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 3, 4, 5, 6, 8])
   assert.deepEqual(TRAIL_RATIO_DOMAIN, [0.2, 0.3, 0.4, 0.5, 0.6])
@@ -47,8 +47,8 @@ test('all TP preset retains every range step as its own cost-valid fixed bracket
   const catalog=generateStrategyCatalog('all-tp',{
     ...preset,strategyIndicationTypes:['MA_Cross'],strategySignalPeriods:[20],strategySignalTimeframes:[1],
   })
-  assert.equal(catalog.length,55)
-  assert.equal(new Set(catalog.map(config=>config.id)).size,55)
+  assert.equal(catalog.length,56)
+  assert.equal(new Set(catalog.map(config=>config.id)).size,56)
   assert.deepEqual(new Set(catalog.map(config=>`${config.range}:${config.tpStep}`)),new Set(STEP_RANGES.flatMap(name=>STEP_DOMAIN[name].tp.map(step=>`${name}:${step}`))))
 })
 
@@ -109,6 +109,18 @@ test('trailing variants exist only for the TP and SL pairs under the limit', () 
   const all = stepGeometries('Micro', steps, ['fixed', 'bracket-trail-fixed', 'bracket-trail-dynamic'], COST)
   assert.deepEqual([...new Set(all.map(geometry => geometry.slStep))], [2, 4])
   assert.ok(all.some(geometry => geometry.exitMode === 'bracket-trail-dynamic'))
+})
+
+test('take-profit step 1 is a real Micro set, with its own hold and a floor above 1', () => {
+  const configs = generateStrategyCatalog('bingx-x02', {
+    strategyGeometry: 'steps', strategyEnabledRanges: ['Micro'], strategyIndicationTypes: ['MA_Cross'],
+    strategyRangeTpSteps: {Micro: [1]}, strategyRangeSlSteps: {Micro: [2]}, strategyExitModes: ['fixed'], autoPfEnabled: true, autoPfMode: 'set-history',
+  })
+  assert.equal(configs.length, 1)
+  assert.equal(configs[0].tpStep, 1)
+  assert.equal(configs[0].maxHoldMinutes, 15)
+  assert.ok(configs[0].autoPfPolicy, 'each set keeps its own Auto PF policy')
+  assert.ok(configs[0].takeprofit > 0 && configs[0].stoploss <= configs[0].takeprofit * 2.5 * (1 + 1e-9))
 })
 
 test('the SL / TP limit is a 0.5 to 4 setting in steps of 0.1 that defaults to 2.5', () => {

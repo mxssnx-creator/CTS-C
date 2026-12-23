@@ -53,6 +53,10 @@ export interface EngineSettings {
   /** Minimum own closed outcomes required for each stage and Exec End PF check. */
   stageMinSamples?:number
   stageEdgeEnabled?:boolean
+  /** Lifetime edge, as in CTS-K-N. After this many closes, a lane keeps sampling but stops promoting and stops executing while its lifetime PF is below `edgeMinPF`. 0 disables. */
+  edgeMinSamples?: number
+  /** Lifetime PF required once `edgeMinSamples` is reached. Default 1: a net-losing lane takes no further promotion. */
+  edgeMinPF?: number
   /** Minimum PF per strategy range. A listed value can only raise the TP-step and progressive stage floors; Auto PF floors also apply. */
   rangeMinPF?: Partial<Record<StrategyRange, number>>
   stageWindowScope?: StageWindowScope
@@ -77,7 +81,7 @@ export interface RelateSettings {
   enabled: boolean
   /** N: most increases a relation can accumulate. */
   steps: number
-  /** X: volume added per step, as a fraction of the base allocation. */
+  /** X: volume multiplier per losing close when X ≥ 1 (minimum × X, × X², …). Below 1, the fraction of base added per step. */
   ratio: number
   /** "loss": every losing order raises the next one by X until a win, at most N rounds; a series that loses all N rounds restarts at base. "wins": the same ladder climbed by consecutive wins. Absent means "wins" (checkpoints from before this setting). */
   stepMode?: RelateStepMode
@@ -159,6 +163,8 @@ export interface LaneState {
   timing?: import("./set-timing").SetTiming
   /** One observation stream for Base policies that do not affect entries or exits. */
   baseObservation?:true
+  /** Samples the next stage so only a window that clears its own floor becomes a Set. */
+  stageProbe?:true
   /** Internal Normal reference, never funded or counted as active Live execution. */
   calculationOnly?: boolean;
   blockRound?: { closed:number; sum:number; net:number; level:number; pauseRemaining:number; rounds:number };
@@ -169,6 +175,8 @@ export interface LaneState {
   config: StrategyConfig; samples: number[]; closedCount: number; wins: number; netPnl: number; grossProfit: number; grossLoss: number
   /** Timestamped prefix of samples. Older checkpoints may have exact-lane returns only. */
   sampleTimes?: number[]
+  /** This Set's own Relate closes, newest first. Probe window samples are not this tape. */
+  relateTape?: number[]
   /** Upper bound for the untimed suffix of samples restored from an older checkpoint. */
   untimedSamplesThrough?: number
   open?: PaperPosition; admittedAt?: number; lastTimestamp: number; admissionCount: number

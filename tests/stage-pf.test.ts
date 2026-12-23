@@ -75,3 +75,12 @@ test("TP slopes round-trip, isolate sibling steps and preserve stronger range fl
   for(const bad of [{0:1},{3:2.25},{41:2},{3:"2"},[]])
     assert.throws(()=>applyFlatSettings(base,{tpStepPfMultipliers:bad},control))
 })
+
+test("a very wide TP step uses the CTS-K-N ceiling instead of an unreachable floor", () => {
+  const wide = { ...config, tpStep: 500 }
+  const settings = { ...DEFAULT_ENGINE_SETTINGS, stageMinPF: { base: 1, main: 1, real: 1 }, execMinPF: 1,
+    catalog: { ...DEFAULT_ENGINE_SETTINGS.catalog, stepUnitPct: .1, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1 } }
+  const floors = progressiveStagePfFloors(wide, settings)
+  assert.equal(floors.base, 10)
+  assert.equal(floors.exec, 10)
+})

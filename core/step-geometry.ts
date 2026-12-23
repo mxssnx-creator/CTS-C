@@ -43,7 +43,7 @@ export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: rea
   Normal: { tp: grid(12, 20), sl: grid(6, 30, 2) },
   Long: { tp: grid(20, 30), sl: grid(10, 40, 2) },
   Wide: { tp: grid(30, 40), sl: grid(15, 60, 5) },
-  "Low-Range": { tp: grid(2, 6), sl: grid(2, 12) },
+  "Low-Range": { tp: grid(1, 6), sl: grid(1, 12) },
 }
 /**
  * Selection used when nothing is saved: a balanced subset so a new runtime stays light. The focus ranges (Micro,

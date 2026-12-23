@@ -385,7 +385,7 @@ test("every fixed TP 1–40 reaches funded Live independently, including shared 
   const engine=new TradingEngine({...base,tpEndWindows,catalog:{...base.catalog,...preset,
     strategyExecWindows:checkExecWindows({base:direct,main:direct,real:direct,exec:direct})}})
   const expected=new Set(STEP_RANGES.flatMap(range=>STEP_DOMAIN[range].tp.map(tp=>range+":"+tp)))
-  assert.equal(expected.size,55)
+  assert.equal(expected.size,56)
   assert.deepEqual(new Set(Object.values(preset.strategyRangeTpSteps).flat()),new Set(Array.from({length:40},(_,i)=>i+1)))
   const funded=new Set<string>()
   engine.observeStageCloses(t=>{

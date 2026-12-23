@@ -34,7 +34,7 @@ const symbolCount = Number(countText)
 /* ---------- independent evaluator (newest first) ---------- */
 const close = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
 function blockState(samples: readonly number[], offset: number, n: number, minPf: number, polarity: Polarity, signOnly: boolean) {
-  if (n === 0) return { state: "qualified" as const, gp: 0, gl: 0, net: 0, count: 0, edge: false }
+  if (n === 0) return { state: "omitted" as const, gp: 0, gl: 0, net: 0, count: 0, edge: false }
   const slice = samples.slice(offset, offset + n)
   let gp = 0, gl = 0, net = 0
   for (const v of slice) { if (Number.isFinite(v)) { gp += Math.max(0, v); gl += Math.max(0, -v); net += v } }
@@ -53,10 +53,11 @@ function evaluate(samples: readonly number[], p: Policy, minPf: number) {
   const long = blockState(samples, p.minimal + p.short, p.long, minPf, "positive", false)
   const rows = [long, short, minimal]
   const profit = long.gp + short.gp + minimal.gp, loss = long.gl + short.gl + minimal.gl
-  const signed = Boolean(p.lastRequiresPF) && (p.shortPolarity === "negative" || p.minimalPolarity === "negative")
+  const active = rows.filter(r => r.state !== "omitted")
+  const signed = Boolean(p.lastRequiresPF) && (p.shortPolarity === "negative" && short.state !== "omitted" || p.minimalPolarity === "negative" && minimal.state !== "omitted")
   const complete = !signed || (profit > 0 && (loss === 0 || profit / loss >= minPf))
-  const state = rows.some(r => r.state === "unknown") ? "unknown" : rows.some(r => r.state === "insufficient") ? "insufficient"
-    : complete && rows.every(r => r.state === "qualified") ? "qualified" : "failed"
+  const state = active.length === 0 ? "insufficient" : active.some(r => r.state === "unknown") ? "unknown" : active.some(r => r.state === "insufficient") ? "insufficient"
+    : complete && active.every(r => r.state === "qualified") ? "qualified" : "failed"
   const required = p.long + p.short + p.minimal
   // The published PF covers the Long block, or the whole window when Last also needs PF.
   const pfProfit = p.lastRequiresPF ? profit : long.gp, pfLoss = p.lastRequiresPF ? loss : long.gl

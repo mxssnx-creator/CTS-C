@@ -67,6 +67,11 @@ function ladder(tape: readonly number[], limit: number, policy: RelateSettings):
   if (policy.stepMode === "loss") {
     let losses = 0
     while (losses < limit && tape[losses] < 0) losses++
+    // A ratio of at least 1 multiplies (2.5, then 6.25). A ratio below 1 keeps the additive ladder.
+    if (policy.ratio >= 1) {
+      if (losses === 0 || losses > policy.steps) return 1
+      return Math.min(policy.maxMultiplier, policy.ratio ** losses)
+    }
     return Math.min(policy.maxMultiplier, 1 + (losses % (policy.steps + 1)) * policy.ratio)
   }
   let wins = 0
@@ -97,7 +102,7 @@ function autoAllocation(own: readonly number[], inherited: readonly number[] | u
     const standardError = Math.sqrt(squares / (window - 1) / window)
     if (standardError > 0 && mean / standardError < auto.confidence) return 1
   }
-  return ladder(tape, window, policy)
+  return ladder(own, Math.min(own.length, auto.lastN), policy)
 }
 
 /** Match the exact next ladder state, using only earlier dated results of this
