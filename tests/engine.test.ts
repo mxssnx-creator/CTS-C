@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { TradingEngine, DEFAULT_ENGINE_SETTINGS, validateEngineSettings } from "../core/engine"
 import { generateStrategyCatalog } from "../core/catalog"
-import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_TACTIC_PICK, DEFAULT_TYPES, DEFAULT_WINNING_PAIRS } from "../core/default-selection"
+import { DEFAULT_RANGES, DEFAULT_WINNING_PAIRS } from "../core/default-selection"
+import { STEP_DOMAIN, slWithinCap } from "../core/step-geometry"
+import { resolveTradingCostPct } from "../core/metrics"
 import { aggregateCostNormalizedResults, describeProfitFactor } from "../core/metrics"
 import type { Candle, EngineSettings } from "../core/types"
 
@@ -22,15 +24,18 @@ const bar = (timestamp: number, price: number): Candle => ({ timestamp, open: pr
 
 test("default catalog is the screened pair book, the classic grid stays selectable, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
   const catalog = generateStrategyCatalog("bingx-x02")
-  assert.equal(catalog.length, 53, "23 screened pairs; take-profit step 1 is fixed only, every other pair has three exits")
-  assert.equal(new Set(catalog.map(c => c.id)).size, 53)
+  assert.equal(catalog.length, 4245, "1451 screened pairs; take-profit steps 1 and 2 are fixed only, every later pair has three exits")
+  assert.equal(new Set(catalog.map(c => c.id)).size, 4245)
   assert.deepEqual([...new Set(catalog.map(c => c.range))].sort(), [...DEFAULT_RANGES].sort())
-  assert.deepEqual([...new Set(catalog.map(c => c.type))].sort(), [...DEFAULT_TYPES].sort())
-  assert.deepEqual([...new Set(catalog.map(c => c.indicationSourceId))].sort(), [...DEFAULT_TACTIC_PICK, ...DEFAULT_INVERSE_PICK].sort())
+  assert.deepEqual([...new Set(catalog.map(c => c.type))].sort(), ["Low-Range", "Signals", "Tactic"])
+  assert.deepEqual([...new Set(catalog.map(c => c.indicationSourceId))].sort(), [...new Set(DEFAULT_WINNING_PAIRS.map(pair => pair.split("|")[0]))].sort())
   for (const mode of ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"]) assert.ok(catalog.some(c => c.exitMode === mode))
-  const stepOne = catalog.filter(c => c.tpStep === 1)
-  assert.ok(stepOne.length > 0 && stepOne.every(c => c.slStep === 2 && c.exitMode === "fixed"), "take-profit step 1 is the real stop-step-2 geometry")
-  assert.ok(catalog.filter(c => c.tpStep !== 1).every(c => c.stoploss <= c.takeprofit * 0.5 + 1e-9), "every other default stop stays at or under half the take-profit")
+  const shortTarget = catalog.filter(c => (c.tpStep ?? 0) <= 2)
+  assert.ok(shortTarget.length > 0 && shortTarget.every(c => c.exitMode === "fixed"), "take-profit steps 1 and 2 cannot start a trail")
+  assert.ok(catalog.some(c => c.tpStep === 1 && c.slStep === 1) && catalog.some(c => c.tpStep === 1 && c.slStep === 2), "step 1 keeps every stop that cleared the gate, including stop step 2")
+  const cost = resolveTradingCostPct({})
+  const halfPossible = (range: string, tp: number) => STEP_DOMAIN[range as keyof typeof STEP_DOMAIN].sl.some(sl => slWithinCap(tp * 0.1 + cost, sl * 0.1 + cost, 0.5))
+  assert.ok(catalog.every(c => !halfPossible(c.range, c.tpStep!) || c.stoploss <= c.takeprofit * 0.5 + 1e-9), "a stop stays at or under half the take-profit wherever a half stop exists")
   const kept = new Set(catalog.map(c => `${c.indicationSourceId}|${c.range}|${c.tpStep}|${c.slStep}`))
   assert.deepEqual([...kept].sort(), [...DEFAULT_WINNING_PAIRS].sort())
   // the classic crossover types over every range are one setting away and keep their size

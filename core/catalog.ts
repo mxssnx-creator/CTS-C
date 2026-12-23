@@ -2,7 +2,7 @@ import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs
 import { REVERSAL_BY_ID, REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
 import { PORTED_CATALOG, DEFAULT_TACTIC_SOURCES, DEFAULT_INVERSE_SOURCES } from "../shared/cts-indications/catalog.ts"
 import { DEFAULT_LOW_RANGE_SOURCES, LOW_RANGE_IDS, LOW_RANGE_STEPS, LOW_RANGE_TIMEFRAMES } from "../shared/cts-indications/low-range-catalog.ts"
-import {checkedSignalsSources} from '../shared/cts-indications/signals-catalog'
+import {checkedSignalsSources, SIGNALS_BY_ID} from '../shared/cts-indications/signals-catalog'
 import { strategyProcessing, validateProcessingByRange } from "./strategy-processing"
 import { relationalVolumeSettings } from "../shared/cts-volume/ratios"
 import { DEFAULT_EXIT_MODES, EXIT_MODES, LEGACY_EXIT_MODES, type EngineSettings, type ExitMode, type StrategyConfig } from "./types"
@@ -40,6 +40,7 @@ const distanceKey = (pct:number) => {
   return Math.abs(pct*10-tenths)<1e-9 ? String(tenths) : `${Math.round(pct*100)}bps`
 }
 const SCREEN_KEYS = ["strategyEnabledRanges", "strategyIndicationTypes", "strategyRangeTpSteps", "strategyRangeSlSteps", "strategyIndicationSources", "strategySignalsSources", "strategyLowRangeSources", "strategyWinningPairs"]
+const LOW_RANGE_ID_SET = new Set(LOW_RANGE_IDS)
 /** A new runtime, with no saved selection, trades only the screened pairs. An explicit selection keeps the cartesian grid. */
 function screenedBookSettings(settings: Record<string, unknown>): Record<string, unknown> {
   const parsed = DEFAULT_WINNING_PAIRS.map(pair => {
@@ -48,17 +49,26 @@ function screenedBookSettings(settings: Record<string, unknown>): Record<string,
   })
   const tp: Record<string, number[]> = {}
   const sl: Record<string, number[]> = {}
+  const tactics: string[] = []
+  const signals: string[] = []
+  const lowRange: string[] = []
   for (const row of parsed) {
     const takeProfits = tp[row.range] ??= []
     const stops = sl[row.range] ??= []
     if (!takeProfits.includes(row.tp)) takeProfits.push(row.tp)
     if (!stops.includes(row.sl)) stops.push(row.sl)
+    if (LOW_RANGE_ID_SET.has(row.source)) lowRange.push(row.source)
+    else if (SIGNALS_BY_ID.has(row.source)) signals.push(row.source)
+    else tactics.push(row.source)
   }
+  const types = ["Tactic", ...(signals.length ? ["Signals"] : []), ...(lowRange.length ? ["Low-Range"] : [])]
   return {
     ...settings,
     strategyEnabledRanges: [...new Set(parsed.map(row => row.range))],
-    strategyIndicationTypes: ["Tactic"],
-    strategyIndicationSources: [...new Set(parsed.map(row => row.source))],
+    strategyIndicationTypes: types,
+    strategyIndicationSources: [...new Set(tactics)],
+    ...(signals.length ? { strategySignalsSources: [...new Set(signals)] } : {}),
+    ...(lowRange.length ? { strategyLowRangeSources: [...new Set(lowRange)] } : {}),
     strategyRangeTpSteps: tp,
     strategyRangeSlSteps: sl,
     strategyWinningPairs: [...DEFAULT_WINNING_PAIRS],
@@ -126,6 +136,11 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   const lowRangeSources = selected(settings, "strategyLowRangeSources", LOW_RANGE_IDS, DEFAULT_LOW_RANGE_SOURCES)
   const winningPairs = values(settings, "strategyWinningPairs", [])
   const winningPairSet = winningPairs.length ? new Set(winningPairs.map(String)) : null
+  const lowRangePairRanges = new Set<string>()
+  if (winningPairSet) for (const pair of winningPairSet) {
+    const [source, pairRange] = pair.split("|")
+    if (source && LOW_RANGE_ID_SET.has(source)) lowRangePairRanges.add(pairRange)
+  }
   const maxWindowDrawdownPct=Number(settings.signalsMaxWindowDrawdownPct??3)
   if(!Number.isFinite(maxWindowDrawdownPct)||maxWindowDrawdownPct<0||maxWindowDrawdownPct>50)throw Error('Invalid Signals return drawdown limit')
   const sourceList=(type:string)=>type==='Signals'?signalsSources:type==='Low-Range'?lowRangeSources:type==='Relate'?selectedSources.filter(id=>sourceKinds.get(id)==='relate'):(["Tactic","Inverse","Trend-Reversal"].includes(type))?selectedSources.filter(id=>sourceKinds.get(id)===type.toLowerCase()):[undefined]
@@ -166,7 +181,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       return slWithinCap(tp, sl, maxSlTp)
     })
     if (!geometries.length) continue
-    const applicableTypes = range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)
+    const applicableTypes = ((range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)) || lowRangePairRanges.has(range))
       ? types : types.filter(type => type !== "Low-Range")
     for (const type of applicableTypes) for (const indicationSourceId of sourceList(type)) for (const geometry of geometries) {
      const exitMode = geometry.exitMode
