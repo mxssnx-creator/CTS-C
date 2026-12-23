@@ -89,8 +89,19 @@ test("Auto PF provenance survives checkpoint restart and children need fresh pro
     const afterDip = bar(111,dip*1.004)
     const events = engine.processCandles(symbol,[afterDip])
     assert.deepEqual(restored.processCandles(symbol,[afterDip]),events)
-    assert.ok(events.some(event=>event.type==="opened"&&event.stage==="base"))
-    assert.ok(!events.some(event=>event.type==="opened"&&event.stage!=="base"))
+    assert.ok(!events.some(event=>event.type==="opened"),"a failed positive-last window does not open a set")
+    let next = afterDip.close
+    let reopened = false
+    for (let i = 112; i < 130 && !reopened; i++) {
+      next *= 1.006
+      const barEvents = engine.processCandles(symbol,[bar(i,next)])
+      assert.deepEqual(restored.processCandles(symbol,[bar(i,next)]),barEvents)
+      const opened = barEvents.filter(event=>event.type==="opened")
+      if (!opened.length) continue
+      assert.ok(opened.every(event=>event.stage==="base"),"children stay shut until their own window qualifies")
+      reopened = true
+    }
+    assert.ok(reopened,"base opens again once its own window qualifies")
   } finally { store.close() }
 })
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { TradingEngine, DEFAULT_ENGINE_SETTINGS, validateEngineSettings } from "../core/engine"
 import { generateStrategyCatalog } from "../core/catalog"
-import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_SIGNALS_PICK, DEFAULT_TACTIC_PICK, DEFAULT_TYPES } from "../core/default-selection"
+import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_TACTIC_PICK, DEFAULT_TYPES, DEFAULT_WINNING_PAIRS } from "../core/default-selection"
 import { aggregateCostNormalizedResults, describeProfitFactor } from "../core/metrics"
 import type { Candle, EngineSettings } from "../core/types"
 
@@ -20,18 +20,23 @@ function settings(overrides: Partial<EngineSettings> = {}): EngineSettings {
 }
 const bar = (timestamp: number, price: number): Candle => ({ timestamp, open: price, close: price, high: price, low: price, volume: 100 })
 
-test("default catalog is the lean tight-range selection, the full step grid stays selectable, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
+test("default catalog is the screened pair book, the classic grid stays selectable, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
   const catalog = generateStrategyCatalog("bingx-x02")
-  assert.equal(catalog.length, 498, "six sources x the Micro, Minimal and Short step grids inside the default 2.5 stop limit")
-  assert.equal(new Set(catalog.map(c => c.id)).size, 498)
+  assert.equal(catalog.length, 53, "23 screened pairs; take-profit step 1 is fixed only, every other pair has three exits")
+  assert.equal(new Set(catalog.map(c => c.id)).size, 53)
   assert.deepEqual([...new Set(catalog.map(c => c.range))].sort(), [...DEFAULT_RANGES].sort())
   assert.deepEqual([...new Set(catalog.map(c => c.type))].sort(), [...DEFAULT_TYPES].sort())
-  assert.deepEqual([...new Set(catalog.map(c => c.indicationSourceId))].sort(), [...DEFAULT_TACTIC_PICK, ...DEFAULT_INVERSE_PICK, ...DEFAULT_SIGNALS_PICK].sort())
+  assert.deepEqual([...new Set(catalog.map(c => c.indicationSourceId))].sort(), [...DEFAULT_TACTIC_PICK, ...DEFAULT_INVERSE_PICK].sort())
   for (const mode of ["fixed", "bracket-trail-fixed", "bracket-trail-dynamic"]) assert.ok(catalog.some(c => c.exitMode === mode))
+  const stepOne = catalog.filter(c => c.tpStep === 1)
+  assert.ok(stepOne.length > 0 && stepOne.every(c => c.slStep === 2 && c.exitMode === "fixed"), "take-profit step 1 is the real stop-step-2 geometry")
+  assert.ok(catalog.filter(c => c.tpStep !== 1).every(c => c.stoploss <= c.takeprofit * 0.5 + 1e-9), "every other default stop stays at or under half the take-profit")
+  const kept = new Set(catalog.map(c => `${c.indicationSourceId}|${c.range}|${c.tpStep}|${c.slStep}`))
+  assert.deepEqual([...kept].sort(), [...DEFAULT_WINNING_PAIRS].sort())
   // the classic crossover types over every range are one setting away and keep their size
   const classic = generateStrategyCatalog("bingx-x02", { strategyEnabledRanges: ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"], strategyIndicationTypes: ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"] })
-  assert.equal(classic.length, 476, "119 step configurations per indication type: the default stop limit of 2.5 drops Micro TP 2 / SL 8")
-  assert.equal(new Set(classic.map(c => c.id)).size, 476)
+  assert.equal(classic.length, 156, "39 low-stop configurations per indication type across the six ranges and three exit modes")
+  assert.equal(new Set(classic.map(c => c.id)).size, 156)
   for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(classic.some(c => c.range === range))
   for (const type of ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"]) assert.ok(classic.some(c => c.type === type))
   const legacy = generateStrategyCatalog("bingx-x02", { strategyGeometry: "cost-ratio" })

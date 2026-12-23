@@ -5,7 +5,7 @@
  * configured step is the move beyond costs.
  *
  * Range grids (integers, in steps):
- *   Micro    TP 2-6   SL 2-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
+ *   Micro    TP 1-6   SL 1-12     Minimal  TP 5-10  SL 3-16     Short  TP 8-14  SL 4-20
  * Trailing (every range): base distance 2-12 step 2, start 2-8 step 2, dynamic ratio 0.2-0.6 step 0.1 (default 0.5).
  *
  * Trailing keeps TP and SL in force ("bracket"). It arms once the peak move reaches the start distance:
@@ -37,26 +37,27 @@ const grid = (from: number, to: number, by = 1): number[] => {
 export const STEP_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const satisfies readonly StrategyRange[]
 /** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the others keep a coarser ladder. */
 export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
-  Micro: { tp: grid(2, 6), sl: grid(2, 12) },
+  Micro: { tp: grid(1, 6), sl: grid(1, 12) },
   Minimal: { tp: grid(5, 10), sl: grid(3, 16) },
   Short: { tp: grid(8, 14), sl: grid(4, 20) },
   Normal: { tp: grid(12, 20, 2), sl: grid(6, 30, 2) },
   Long: { tp: grid(20, 30, 2), sl: grid(10, 40, 2) },
   Wide: { tp: grid(30, 40, 2), sl: grid(15, 60, 5) },
-  "Low-Range": { tp: grid(2, 6), sl: grid(2, 12) },
+  "Low-Range": { tp: grid(1, 6), sl: grid(1, 12) },
 }
 /**
  * Selection used when nothing is saved: a balanced subset so a new runtime stays light. The focus ranges (Micro,
  * Minimal, Short) get three or four take-profits and stops each, the wider ranges two.
  */
 export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
-  Micro: { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
-  Minimal: { tp: [5, 7, 10], sl: [3, 6, 10] },
-  Short: { tp: [8, 11, 14], sl: [4, 8, 12] },
-  Normal: { tp: [12, 16], sl: [6, 12] },
-  Long: { tp: [20, 26], sl: [10, 20] },
-  Wide: { tp: [30, 36], sl: [15, 30] },
-  "Low-Range": { tp: [2, 3, 4, 6], sl: [2, 4, 8] },
+  // Stops stay at or under half the take-profit so a Relate series is not financing a wide loss.
+  Micro: { tp: [4, 6], sl: [2] },
+  Minimal: { tp: [8, 10], sl: [3, 4] },
+  Short: { tp: [12, 14], sl: [4, 6] },
+  Normal: { tp: [16], sl: [6] },
+  Long: { tp: [26], sl: [10] },
+  Wide: { tp: [36], sl: [15] },
+  "Low-Range": { tp: [4, 6], sl: [2] },
 }
 
 export const TRAIL_BASE_DOMAIN = grid(2, 12, 2)

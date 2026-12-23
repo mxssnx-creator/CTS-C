@@ -3,8 +3,8 @@ import { autoPfEvidence, autoPfMinimum } from "./auto-pf"
 import type { RelateAutoSettings, RelateSettings, StrategyConfig } from "./types"
 
 export const DEFAULT_RELATE: RelateSettings = {
-  enabled: false, steps: 5, ratio: .2, stepMode: "loss", lastN: 250, minTrades: 60,
-  minPF: 1.1, maxMultiplier: 2, maxSlRatio: .5,
+  enabled: false, steps: 5, ratio: 2.5, stepMode: "loss", lastN: 250, minTrades: 60,
+  minPF: 1.1, maxMultiplier: 97.65625, maxSlRatio: .5,
 }
 /**
  * Judge the newest 30 returns once 12 exist, and only with a positive mean 2.33 standard errors above zero (99%,
@@ -33,18 +33,18 @@ function eligible(config: StrategyConfig, policy: RelateSettings): boolean {
 }
 
 /**
- * Ladder sizing for one specific relation (a Set's consecutive positions). With `stepMode` "loss" every losing order
- * raises the next order of that relation by `ratio` (X) of the base allocation until a win ends the series, for at
- * most `steps` (N) rounds, never above `maxMultiplier`; a series that loses all N rounds ends and restarts at base.
- * "wins" climbs the same ladder on consecutive wins instead, and a policy without `stepMode` keeps that older behavior.
- *
+ * Ladder sizing for one Set. Loss mode with a ratio of at least 1 starts at minimum volume and multiplies
+ * by that ratio after every losing close, then returns to the minimum after a win or after more losses
+ * than `steps`. A ratio below 1 keeps the older additive series. Win mode still adds `ratio` per win.
+ * Volume is raised only while the Set's own evidence clears its PF floor.
  * Volume is only raised while the relation's own evidence qualifies, so a relation that has stopped working is never
  * averaged into. Returns are net per-position percentages, newest first.
  *
  * Manual mode judges the Set's own 60+ returns. Auto mode needs only a handful: the newest `lastN` returns (own,
  * then older non-overlapping returns of the same trade stream in ancestor Sets) must have PF above the larger of
  * its own floor, the config floor and the Auto PF floor, and a positive mean that clears `confidence` standard
- * errors, so a few lucky trades cannot raise volume.
+ * errors, so a few lucky trades cannot raise volume. Ancestor returns can qualify that gate. They never
+ * climb the ladder: every Set starts at minimum volume and steps only on its own closes.
  */
 export function relateAllocation(samples: readonly number[], config: StrategyConfig, policy: RelateSettings, timedCount = 0, inherited?: readonly number[]): number {
   if (!policy.enabled || !eligible(config, policy)) return 1
@@ -58,14 +58,21 @@ export function relateAllocation(samples: readonly number[], config: StrategyCon
 }
 
 /**
- * "loss": a series. Every losing order raises the next one by X until a win ends the series; after N losing rounds
- * without a win the series is over and the next order restarts at base, so the exposure of one series is bounded.
- * "wins": consecutive winning orders climb the same ladder, at most N steps.
+ * "loss": every losing close multiplies the next order. A ratio of at least 1 multiplies the
+ * minimum volume by `ratio` once per loss (default 2.5), for at most `steps` losses, and never
+ * above `maxMultiplier`. The order after that streak, and the order after any win, is the minimum
+ * again. A ratio below 1 keeps the older additive ladder (`1 + losses × ratio`) so a saved
+ * fractional step still means the same thing. "wins" climbs the additive ladder on consecutive wins.
  */
 function ladder(tape: readonly number[], limit: number, policy: RelateSettings): number {
   if (policy.stepMode === "loss") {
     let losses = 0
     while (losses < limit && tape[losses] < 0) losses++
+    if (policy.ratio >= 1) {
+      // One series only. A longer losing run goes back to the minimum instead of starting another raised series.
+      if (losses === 0 || losses > policy.steps) return 1
+      return Math.min(policy.maxMultiplier, policy.ratio ** losses)
+    }
     return Math.min(policy.maxMultiplier, 1 + (losses % (policy.steps + 1)) * policy.ratio)
   }
   let wins = 0
@@ -96,5 +103,5 @@ function autoAllocation(own: readonly number[], inherited: readonly number[] | u
     const standardError = Math.sqrt(squares / (window - 1) / window)
     if (standardError > 0 && mean / standardError < auto.confidence) return 1
   }
-  return ladder(tape, window, policy)
+  return ladder(own, Math.min(own.length, auto.lastN), policy)
 }

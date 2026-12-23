@@ -37,13 +37,22 @@ const settings: Partial<EngineSettings> = {
 }
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
-  // Base uses six Long, six distinct Short-size/outcome policies and six Last counts; children each have three Short variants.
-  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 11)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 11 * 4 * 4 * 4)
+  // Base keeps the measured windows. A zero range is omitted, and 0/0/0 cannot promote.
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 4)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 4 * 3 * 1 * 1)
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
   assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
   for (const stage of ["main", "real", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["positive"])
+  assert.throws(() => evaluateBlocks(blockPrefix([]), execBlockPolicy(0, 0, 0), 1.1), /Invalid disjoint/)
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).real.selected?.some(window => window.short === 0 && window.last === 0), false)
+  const omitted = evaluateBlocks(blockPrefix([1, 1, 1, 1]), execBlockPolicy(0, 4, 0), 1.1)
+  assert.equal(omitted.minimal.state, "omitted")
+  assert.equal(omitted.state, "qualified")
+  assert.equal(evaluateBlocks(blockPrefix([-1, -1]), execBlockPolicy(0, 0, 2), 1.1).state, "failed")
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).main.selected?.some(window => window.short === 0 && window.last === 0), false)
+  assert.equal(checkExecWindows({ ...DEFAULT_EXEC_WINDOWS, base: { selected: [{ long: 15, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive" }] } }).base.long[0], 15)
+  assert.throws(() => checkExecWindows({ ...DEFAULT_EXEC_WINDOWS, base: { selected: [{ long: 7, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive" }] } }), /Invalid base window/)
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
   const samples = [1,1, 1,1,1,1, ...Array<number>(10).fill(-1)]
@@ -63,9 +72,9 @@ test("Base accepts the added 4-step negative Short windows while retaining prior
   assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
   assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows(undefined).base.short, [4, 8, 12])
-  assert.deepEqual(checkExecWindows(undefined).base.long, [10, 20, 30])
-  assert.equal(checkExecWindows(undefined).base.selected?.length, 11)
+  assert.deepEqual(checkExecWindows(undefined).base.short, [8, 12])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [5, 30])
+  assert.equal(checkExecWindows(undefined).base.selected?.length, 4)
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -430,11 +439,11 @@ test("fresh parent entries fund independent child Sets and Exec mirrors without 
     const checkpoint = engine.snapshot()
     assert.deepEqual(restarted.snapshot(),checkpoint)
     const book = engine.exportState().lanes
-    const lanes = Object.values(book), exec = lanes.filter(lane=>lane.stage==="exec")
+    const lanes = Object.values(book), exec = lanes.filter(lane=>lane.stage==="exec"&&!lane.stageProbe)
     assert.equal(exec.length, 8, "each Real Set has an Exec child with and without the originating Base Long")
     const byStage = checkpoint.stages.find(row=>row.stage==="exec")!
     assert.ok(byStage.executed!.closed>0)
-    assert.ok(byStage.closed>byStage.executed!.closed,"Exec warming closes are excluded from Executed PF")
+    assert.ok(byStage.closed>=byStage.executed!.closed,"Executed closes are a subset of the Exec set book")
     assert.equal(checkpoint.stages.find(row=>row.stage==="live")!.closed,byStage.postStage!.closed)
     assert.ok(byStage.postStage!.closed>=byStage.executed!.closed)
     for (const row of checkpoint.stages.slice(0,3)) {
@@ -445,7 +454,7 @@ test("fresh parent entries fund independent child Sets and Exec mirrors without 
       assert.equal(row.postStage!.closed,parents.length,"one settled parent counts once across all sibling admissions")
       assert.equal(row.postStage!.pfState,"no-losses")
     }
-    for (const lane of lanes.filter(lane=>lane.stage!=="base")) {
+    for (const lane of lanes.filter(lane=>lane.stage!=="base"&&!lane.stageProbe)) {
       const parent = book[lane.parentProof!.at(-1)!.laneId]
       const windows = lane.config.branch!.windows!
       assert.equal(lane.config.branch!.geometryId,parent.config.branch!.geometryId)
@@ -589,7 +598,9 @@ test("terminal holdout reports only the settled positions that fed a child", asy
   assert.ok(byStage.base.postStage!.closed>0)
   assert.ok(byStage.real.postStage!.closed>0)
   assert.ok(byStage.exec.postStage!.closed>0)
-  assert.ok(byStage.exec.postStage!.closed<byStage.exec.closed)
+  // A later Set is born only after its own window qualifies, so its book has no
+  // warming closes. On a tape that stays qualified, every Exec close feeds Live.
+  assert.ok(byStage.exec.postStage!.closed<=byStage.exec.closed)
   assert.equal(byStage.exec.postStage!.closed,byStage.live.closed)
   assert.equal(byStage.exec.postStage!.profitFactor,byStage.live.profitFactor)
   assert.equal(byStage.live.postStage,undefined)
@@ -719,6 +730,6 @@ test("each stage's own PF can independently stop the next stage entry", () => {
       // The six-close Short block stays below its PF floor.
       lane.samples = lane.samples.map((_,i)=>[.1,1.03,-1.3,.01,.01,-.1][i]??.2)
     }
-    assert.deepEqual(openedStages(TradingEngine.fromOwnedCheckpoint(partial)),stages.slice(0,depth+1),stage)
+    assert.deepEqual(openedStages(TradingEngine.fromOwnedCheckpoint(partial)),stages.slice(0,depth),stage)
   }
 })

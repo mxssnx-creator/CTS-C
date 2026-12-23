@@ -56,8 +56,10 @@ function directSum(values:Float64Array,start:number,end:number,kind:'gain'|'loss
 function needsRecovery(a:number,b:number,difference:number,count:number,n:number):boolean {
   return count>0&&Number.isFinite(a)&&Number.isFinite(b)&&difference<=Number.EPSILON*(Math.abs(a)+Math.abs(b))*(n+1);
 }
-export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; state:'qualified'|'failed'|'insufficient'|'unknown' }
+export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; state:'qualified'|'failed'|'insufficient'|'unknown'|'omitted' }
 export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,polarity:Polarity='positive',signOnly=false):BlockResult {
+  // A zero count is not a pass. That range is not part of this gate; the other ranges still have to clear.
+  if (n === 0) return { offset, requested: 0, count: 0, gp: 0, gl: 0, net: 0, pf: null, state: 'omitted' }
   const start=Math.min(pre.n,offset),end=Math.min(pre.n,offset+n),count=end-start;
   let gp=pre.gp[end]-pre.gp[start],gl=pre.gl[end]-pre.gl[start];
   if(needsRecovery(pre.gp[start],pre.gp[end],gp,pre.wins[end]-pre.wins[start],pre.n))gp=directSum(pre.values,start,end,'gain');
@@ -66,7 +68,7 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
   if(Number.isFinite(gp)&&Number.isFinite(gl)&&Math.abs(net)<=Number.EPSILON*(gp+gl)*(count+1))net=directSum(pre.values,start,end,'net');
   const unknown=pre.unknown[end]!==pre.unknown[start]||![gp,gl,net].every(Number.isFinite);
   const pf=unknown||count<n?null:gl>0?gp/gl:gp>0?Infinity:0;
-  const passed=n===0||(polarity==='negative'?net<0:net>0&&(signOnly||pf!==null&&pf>=minPf));
+  const passed=polarity==='negative'?net<0:net>0&&(signOnly||pf!==null&&pf>=minPf);
   return {offset,requested:n,count,gp,gl,net,pf,state:unknown?'unknown':count<n?'insufficient':passed?'qualified':'failed'};
 }
 /** One prefix per exact configuration can evaluate all 1,560 policies without copying position arrays. */
@@ -77,10 +79,11 @@ export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   if(p.shortMinWins&&short.state==='qualified'&&pre.wins[Math.min(pre.n,p.minimal+p.short)]-pre.wins[Math.min(pre.n,p.minimal)]<p.shortMinWins)short={...short,state:'failed'};
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
   const rows=[long,short,minimal];
-  // A signed Exec block describes a pullback. The full window still needs positive evidence after costs.
-  const signed = p.lastRequiresPF && (p.shortPolarity==='negative'||p.minimalPolarity==='negative');
+  const active=rows.filter(w=>w.state!=='omitted');
+  // A signed block describes a pullback. The ranges that are actually included still need positive evidence after costs.
+  const signed = p.lastRequiresPF && (p.shortPolarity==='negative'&&short.state!=='omitted'||p.minimalPolarity==='negative'&&minimal.state!=='omitted');
   const profit = long.gp + short.gp + minimal.gp, loss = long.gl + short.gl + minimal.gl;
   const complete = !signed || profit > 0 && (loss===0 || profit/loss >= minPf);
-  const state:BlockResult["state"]=rows.some(w=>w.state==='unknown')?'unknown':rows.some(w=>w.state==='insufficient')?'insufficient':complete&&rows.every(w=>w.state==='qualified')?'qualified':'failed';
+  const state:BlockResult["state"]=active.length===0?'insufficient':active.some(w=>w.state==='unknown')?'unknown':active.some(w=>w.state==='insufficient')?'insufficient':complete&&active.every(w=>w.state==='qualified')?'qualified':'failed';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
 }

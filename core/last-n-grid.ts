@@ -9,6 +9,9 @@ export type LastNGrid = Partial<Record<LegacyEvaluationStage, readonly number[]>
 export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
+/** Extra Base long widths to measure. 0 is a disabled long block. Kept out of the exhaustive grid. */
+export const RESEARCH_LONG_COUNTS = [0, 5, 10, 15, 20, 25] as const
+const BASE_LONG_CHOICES = [...new Set<number>([...RESEARCH_LONG_COUNTS, ...EXEC_LONG_COUNTS])].sort((a, b) => a - b)
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
 const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 15] as const
 const BASE_SHORT_MIGRATION: Record<number, number> = { 16: 15 }
@@ -100,16 +103,34 @@ export const BEST_PROCESS_WINDOWS: readonly SelectedWindow[] = [
   { long: 20, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive", pause: 1 },
   { long: 10, short: 4, last: 4, shortPolarity: "positive", minimalPolarity: "positive" },
 ]
-/** Child stages process the same winning short/last/pause patterns, with long none, so each stage decides on its own last-N. */
+/** Measured child copies from the Base book. Not the processing default: putting them on Main, Real and Exec pulled later PF down. */
 export const BEST_CHILD_WINDOWS: readonly SelectedWindow[] = [
   { long: 0, short: 4, last: 3, shortPolarity: "positive", minimalPolarity: "positive", pause: 1 },
   { long: 0, short: 4, last: 4, shortPolarity: "positive", minimalPolarity: "positive" },
   { long: 0, short: 8, last: 1, shortPolarity: "negative", minimalPolarity: "positive", pause: 2 },
   { long: 0, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive", pause: 2 },
 ]
+/** Five-day windows that still cleared later PF 1.6 after the tape shift, plus Long 5 of the same short-12 / last-1 shape. On eight symbols and 15 days, Long 5 beat Long 30 on every symbol. Long 0, 10, 15, 20 and 25 did not. */
+export const HIGH_LATER_WINDOWS: readonly SelectedWindow[] = [
+  { long: 5, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 30, short: 12, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 30, short: 12, last: 2, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 30, short: 8, last: 1, shortPolarity: "negative", minimalPolarity: "positive" },
+]
+/** Main keeps several own last-N windows. Each lane re-evaluates its own. */
+export const MAIN_STAGE_WINDOWS: readonly SelectedWindow[] = [
+  { long: 0, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 0, short: 8, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+  { long: 0, short: 4, last: 2, shortPolarity: "positive", minimalPolarity: "positive" },
+]
+/** After Main, the short-4 / last-1 filter is the measured child. A 0/0/0 window is not a pass: a range of 0 is left out, and a window with every range left out cannot promote. */
+export const DIRECT_STAGE_WINDOWS: readonly SelectedWindow[] = [
+  { long: 0, short: 4, last: 1, shortPolarity: "positive", minimalPolarity: "positive" },
+]
 const selectedCounts = (windows: readonly SelectedWindow[], field: "long" | "short" | "last") => [...new Set(windows.map(window => window[field]))].sort((a, b) => a - b)
-const bestBase = { long: selectedCounts(BEST_PROCESS_WINDOWS, "long"), short: selectedCounts(BEST_PROCESS_WINDOWS, "short"), last: selectedCounts(BEST_PROCESS_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: BEST_PROCESS_WINDOWS }
-const bestChild = { long: ["none"] as readonly typeof EXEC_LONG_MODES[number][], short: selectedCounts(BEST_CHILD_WINDOWS, "short"), last: selectedCounts(BEST_CHILD_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: BEST_CHILD_WINDOWS }
+const highBase = { long: selectedCounts(HIGH_LATER_WINDOWS, "long"), short: selectedCounts(HIGH_LATER_WINDOWS, "short"), last: selectedCounts(HIGH_LATER_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: HIGH_LATER_WINDOWS }
+const mainStage = { long: ["none"] as readonly typeof EXEC_LONG_MODES[number][], short: selectedCounts(MAIN_STAGE_WINDOWS, "short"), last: selectedCounts(MAIN_STAGE_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: MAIN_STAGE_WINDOWS }
+const directStage = { long: ["none"] as readonly typeof EXEC_LONG_MODES[number][], short: selectedCounts(DIRECT_STAGE_WINDOWS, "short"), last: selectedCounts(DIRECT_STAGE_WINDOWS, "last"), lastOutcomes: POSITIVE_EXEC_OUTCOME, selected: DIRECT_STAGE_WINDOWS }
 export const SPEC_EXEC_WINDOWS: ExecWindows = {
   base: specBase, main: specChild, real: specChild,
   exec: { ...specChild },
@@ -119,9 +140,8 @@ export const EXEC_SHORT_MIN_WINS = 2
 const COMPACT_SHORT_COUNTS = [4, 8] as const
 const COMPACT_LAST_COUNTS = [1, 2, 3] as const
 const COMPACT_LONG_COUNTS = [10, 30] as const
-/** New connections process the 10-day windows that cleared later PF 1.10 with at least 3 validated sets.
- * A later 12-symbol, 15-day replay did not keep that bar. Each stage still re-evaluates its own last-N; lanes are not frozen. */
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: bestBase, main: bestChild, real: bestChild, exec: bestChild }
+/** Base keeps the windows whose later PF stayed high. Main has its own last-N. Real and Exec keep a filter that still has to read a close. */
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = { base: highBase, main: mainStage, real: directStage, exec: directStage }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
 const compactInherited = { ...compactShortLast, long: ["none"] as readonly typeof EXEC_LONG_MODES[number][] }
@@ -184,10 +204,11 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const shortPolarity = (item.shortPolarity ?? "positive") as Polarity
         const minimalPolarity = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
-        const legalLong = stage === "base" ? (EXEC_LONG_COUNTS as readonly number[]).includes(long) : long === 0
+        const legalLong = stage === "base" ? (BASE_LONG_CHOICES as readonly number[]).includes(long) : long === 0
         if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(minimalPolarity) || (short === 0 && shortPolarity !== "positive") ||
-            (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1 || minimalPolarity !== "positive"))) {
+            (pause !== undefined && (!Number.isInteger(pause) || pause < 1 || pause > 5 || last < 1 || minimalPolarity !== "positive")) ||
+            long + short + last === 0) {
           throw new Error(`Invalid ${stage} window ${long}/${short}/${last}`)
         }
         const key = `${long}/${short}/${last}/${shortPolarity}/${minimalPolarity}/${pause ?? 0}`
@@ -237,7 +258,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       ...(lastOutcomesByCount&&{lastOutcomesByCount}),
       ...(selected&&{selected}),
     }
-    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_COUNTS) }
+    if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, BASE_LONG_CHOICES) }
     else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
     const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
     if (baseLong + short.at(-1)! + Math.max(...last) > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)

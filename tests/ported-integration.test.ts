@@ -66,7 +66,10 @@ test('every indication source, range, exit, ratio, period and supported timefram
 test('all imported sources have distinct identities across supported timeframes and match the Settings count',()=>{
  const values={...DEFAULTS,strategyGeometry:'cost-ratio',strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Tactic','Inverse'],strategyIndicationSources:PORTED_CATALOG.map(s=>s.id),strategySignalTimeframes:[1,5,15,30]}
  const configs=generateStrategyCatalog('bingx-x02',values)
- assert.equal(configs.length,2314*4+604*3)
+ const historical=configs.filter(c=>c.range!=='Low-Range')
+ assert.equal(historical.length,2314*4+604*3)
+ assert.equal(configs.filter(c=>c.range==='Low-Range').length,historical.length,'step 3 also runs on Low-Range')
+ assert.equal(configs.length,historical.length*2)
  assert.equal(new Set(configs.map(c=>c.id)).size,configs.length)
  assert.equal(configurationCount(values),configs.length)
  assert.equal(configs.filter(c=>c.type==='Inverse'&&c.signalTimeframeMinutes===30).length,0)

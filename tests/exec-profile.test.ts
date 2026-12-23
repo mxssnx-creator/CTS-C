@@ -63,15 +63,15 @@ test("recovery profiles retain signed Last-N branches across saved settings and 
     assert.deepEqual(geometries.map(config=>[config.type,config.position_cost_step,config.tpStep,config.slStep]),[["Trend_Efficiency",10,8,6]],"the research Minimal TP 8 / SL 0.8 x TP as static steps")
     const plan=new ParentBranches(settings.catalog,true)
     const roots=plan.variants(geometries[0],undefined,"base")
-    assert.equal(roots.length,11,"every profile inherits the validated Base windows")
-    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([10,20,30]))
-    assert.ok(roots.some(config=>config.branch!.windows!.base!.short===4&&config.branch!.windows!.base!.shortPolarity==="positive"))
+    assert.equal(roots.length,4,"every profile inherits the high later-PF Base windows")
+    assert.deepEqual(new Set(roots.map(config=>config.branch!.windows!.base!.long)),new Set([5,30]))
     assert.ok(roots.some(config=>config.branch!.windows!.base!.short===8&&config.branch!.windows!.base!.shortPolarity==="negative"))
     assert.ok(roots.some(config=>config.branch!.windows!.base!.short===12&&config.branch!.windows!.base!.shortPolarity==="positive"))
     const negative=roots.find(config=>config.branch!.windows!.base!.shortPolarity==="negative")!
     const main=plan.variants(negative,"dca","main"),real=plan.variants(main[0],"dca","real")
     const exec=plan.variants(real[0],"dca","exec")
-    assert.equal(exec.length,4)
+    assert.equal(exec.length,1,"Real and Exec keep one filter that still has to read a close")
+    assert.ok(exec.some(branch=>branch.branch!.windows!.exec!.long===0&&branch.branch!.windows!.exec!.short===4&&branch.branch!.windows!.exec!.minimal===1))
     assert.ok(exec.every(branch=>plan.restore(branch,geometries[0],coordination=>coordination==="dca")===branch))
     const sibling=generateEngineCatalog(settings).find(config=>config.execProfile===trend.id)!
     assert.ok(exec.every(branch=>plan.restore(branch,sibling,()=>true)===undefined))
@@ -87,7 +87,7 @@ test("the shared Base grid applies to profile strategies while researched child 
   const profileSettings={...configured,catalog:{...configured.catalog,strategyTrendDcaEnabled:true,strategyExecWindows:DEFAULT_EXEC_WINDOWS}}
   const geometry=generateEngineCatalog(profileSettings).find(config=>config.execProfile===trend.id)!
   const defaultPlan=new ParentBranches({strategyExecWindows:DEFAULT_EXEC_WINDOWS},true)
-  assert.equal(defaultPlan.baseWindows(geometry).length,11,"the validated Base windows are shared by ordinary and profile configurations")
+  assert.equal(defaultPlan.baseWindows(geometry).length,4,"the high later-PF Base windows are shared by ordinary and profile configurations")
   const plan=new ParentBranches({strategyExecWindows:REQUESTED_EXEC_WINDOWS},true)
   const base=plan.variants(geometry,undefined,"base")
   assert.equal(base.length,210,"the explicit expanded Base grid reaches every profile strategy")
@@ -116,7 +116,7 @@ test("new and old Exec connections enable validated profiles and save independen
   const defaults=fresh.snapshot().settings
   assert.equal(defaults.strategyExecSingleEntry,"false")
   for(const profile of EXEC_PROFILES)assert.equal(defaults[profile.setting],String(profile.enabledByDefault))
-  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,507,'498 lean default configurations (six sources x Micro, Minimal, Short; the 2.5 stop limit drops Micro TP 2 / SL 8) plus the nine Exec profile geometries')
+  assert.equal(fresh.engine.snapshot({laneLimit:0}).catalogCount,62,'53 screened configurations plus the nine Exec profile geometries')
   const sarGeometries=generateEngineCatalog(fresh.engine.settings).filter(config=>config.execProfile===sar.id)
   assert.deepEqual(sarGeometries.map(config=>config.indicationSourceId),[...sar.catalogs[0].strategyIndicationSources])
   assert.equal(new Set(sarGeometries.map(config=>config.id)).size,2)

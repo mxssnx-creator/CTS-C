@@ -60,3 +60,12 @@ test("older engine catalogs that stored stage growth as a percentage keep their 
     catalog: { stepUnitPct: .1, tpStepMinPfMultiplier: 2, stageMinPfGrowthPct: 20 } }
   assert.equal(progressiveStagePfFloors(config, legacySettings).main, 1.072)
 })
+
+test("a very wide TP step uses the CTS-K-N ceiling instead of an unreachable floor", () => {
+  const wide = { ...config, tpStep: 500 }
+  const settings = { ...DEFAULT_ENGINE_SETTINGS, stageMinPF: { base: 1, main: 1, real: 1 }, execMinPF: 1,
+    catalog: { ...DEFAULT_ENGINE_SETTINGS.catalog, stepUnitPct: .1, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1 } }
+  const floors = progressiveStagePfFloors(wide, settings)
+  assert.equal(floors.base, 10)
+  assert.equal(floors.exec, 10)
+})

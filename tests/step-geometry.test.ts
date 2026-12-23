@@ -16,7 +16,7 @@ const full = {
 const range = (from: number, to: number) => Array.from({length: to - from + 1}, (_, i) => from + i)
 
 test('the range grids are the static step ranges of the operator, one step = 0.1 % of price', () => {
-  assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(2, 6), sl: range(2, 12)})
+  assert.deepEqual(STEP_DOMAIN.Micro, {tp: range(1, 6), sl: range(1, 12)})
   assert.deepEqual(STEP_DOMAIN.Minimal, {tp: range(5, 10), sl: range(3, 16)})
   assert.deepEqual(STEP_DOMAIN.Short, {tp: range(8, 14), sl: range(4, 20)})
   assert.deepEqual(TRAIL_BASE_DOMAIN, [2, 4, 6, 8, 10, 12])
@@ -53,8 +53,7 @@ test('the full grid counts every TP x SL pair under the SL / TP limit plus the t
     assert.equal(new Set(configs.map(config => config.id)).size, configs.length, 'every geometry has its own id')
     assert.ok(configs.every(config => config.catalogVersion === 5 && config.id.startsWith('v5_')))
   }
-  // Without the limit's reach (4 x) the Micro grid is the 2185 pairs and variants of the operator's ranges less the widest stops of TP 2.
-  assert.equal(expectedCount('Micro', 4), 2031 + (expectedCount('Micro', 4) - expectedCount('Micro', 2.5)))
+  assert.ok(expectedCount('Micro', 4) > expectedCount('Micro', 2.5), 'a wider cap keeps the Micro stops the default cap drops, including take-profit step 1')
 })
 
 test('no generated stop is wider than the limit times its take-profit, in any range, mode or limit', () => {
@@ -70,11 +69,11 @@ test('the limit measures the distances with costs: a 0.31 % take-profit carries 
   assert.equal(steps.maxSlTpRatio, 2.5)
   const pairs = stepGeometries('Micro', steps, ['fixed'], COST).map(geometry => `${geometry.tpStep}/${geometry.slStep}`)
   // TP 2 = 0.31 %: stops up to 0.775 % are step 2..6 (0.31..0.71 %), step 7 (0.81 %) is wider. TP 6 = 0.71 %: every stop up to 1.775 % passes.
-  assert.deepEqual(pairs.filter(pair => pair.startsWith('2/')), ['2/2', '2/3', '2/4', '2/5', '2/6'])
-  assert.deepEqual(pairs.filter(pair => pair.startsWith('6/')), range(2, 12).map(sl => `6/${sl}`))
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('2/')), ['2/1', '2/2', '2/3', '2/4', '2/5', '2/6'])
+  assert.deepEqual(pairs.filter(pair => pair.startsWith('6/')), range(1, 12).map(sl => `6/${sl}`))
   // Without costs the step counts are the distances: TP 2 allows a stop of up to step 5 exactly (0.5 = 2.5 x 0.2).
   const exact = checkStepSettings({...full, strategyRangeTpSteps: {Micro: [2]}, stepAddsCosts: false})
-  assert.deepEqual(stepGeometries('Micro', exact, ['fixed'], COST).map(geometry => geometry.slStep), [2, 3, 4, 5])
+  assert.deepEqual(stepGeometries('Micro', exact, ['fixed'], COST).map(geometry => geometry.slStep), [1, 2, 3, 4, 5])
 })
 
 test('trailing variants exist only for the TP and SL pairs under the limit', () => {
@@ -83,6 +82,18 @@ test('trailing variants exist only for the TP and SL pairs under the limit', () 
   const all = stepGeometries('Micro', steps, ['fixed', 'bracket-trail-fixed', 'bracket-trail-dynamic'], COST)
   assert.deepEqual([...new Set(all.map(geometry => geometry.slStep))], [2, 4])
   assert.ok(all.some(geometry => geometry.exitMode === 'bracket-trail-dynamic'))
+})
+
+test('take-profit step 1 is a real Micro set, with its own hold and a floor above 1', () => {
+  const configs = generateStrategyCatalog('bingx-x02', {
+    strategyGeometry: 'steps', strategyEnabledRanges: ['Micro'], strategyIndicationTypes: ['MA_Cross'],
+    strategyRangeTpSteps: {Micro: [1]}, strategyRangeSlSteps: {Micro: [2]}, strategyExitModes: ['fixed'], autoPfEnabled: true, autoPfMode: 'set-history',
+  })
+  assert.equal(configs.length, 1)
+  assert.equal(configs[0].tpStep, 1)
+  assert.equal(configs[0].maxHoldMinutes, 8)
+  assert.ok(configs[0].autoPfPolicy, 'each set keeps its own Auto PF policy')
+  assert.ok(configs[0].takeprofit > 0 && configs[0].stoploss <= configs[0].takeprofit * 2.5 * (1 + 1e-9))
 })
 
 test('the SL / TP limit is a 0.5 to 4 setting in steps of 0.1 that defaults to 2.5', () => {

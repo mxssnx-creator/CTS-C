@@ -1,4 +1,5 @@
 import { REVERSAL_BY_ID, trendReversalAt, trendReversalSeries } from "../cts-reversal/reversal.ts";
+import { directionFor, observeMinute, trendBreakoutProfile } from "../cts-trend-breakout/signals.mjs";
 import {StreamMath} from "./origin/indications/stream-math.ts";
 export {StreamMath};
 import {INDICATIONS,indicationState} from "./origin/indications/registry.ts";
@@ -12,8 +13,13 @@ import { oscillatorContinuationBase } from "./oscillator-sources.ts";
 import { inverseContinuationBase } from "./inverse-sources.ts";
 import { RANGE_COMPRESSION_BY_ID, rangeCompressionState } from "./range-compression.ts";
 import { MICRO_ADX_PULLBACK, microAdxPullbackState } from "./adx-pullback.ts";
-
 import { STRUCTURE_IDS, structureState } from "./structure-sources.ts";
+import { isRelateInd } from "./origin/indications/relate-ids.ts";
+import { isBreakRelInd } from "./origin/indications/break-config.ts";
+import { RANGE_FAMILY_PREFIXES } from "./origin/indications/range-families.ts";
+
+const TREND_BREAKOUT_PREFIX = "trend-breakout-v1/";
+const registryFamily = (id: string) => isRelateInd(id) || isBreakRelInd(id) || RANGE_FAMILY_PREFIXES.some((prefix) => id.startsWith(prefix));
 
 export type PortedBar={timestamp:number;open:number;high:number;low:number;close:number;volume:number};
 export const PORTED_INDICATIONS=INDICATIONS.filter(s=>s.kind==="inverse"||s.kind==="tactic");
@@ -38,7 +44,30 @@ export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[
  for(const peer of peers){if(!peer.bars.length)continue;if(unique.has(peer.symbol))throw new Error("Duplicate market reference symbol");unique.add(peer.symbol);marketBars.push(portedBars(peer.symbol,tfMin,peer.bars));}
  k.setMarket(new MarketSource(marketBars));
  const states:Record<string,Int8Array>={},available:Record<string,boolean>={};
- for(const id of new Set(ids)){
+ const requested = [...new Set(ids)];
+ const breakoutIds = requested.filter((id) => id.startsWith(TREND_BREAKOUT_PREFIX));
+ if (breakoutIds.length && tfMin === 1) {
+   const tape = { frames: {} as Record<number, unknown>, lastTimestamp: undefined as number | undefined };
+   const profiles = breakoutIds.map((id) => [id, trendBreakoutProfile(id.slice(TREND_BREAKOUT_PREFIX.length))] as const);
+   const dirs = new Map(breakoutIds.map((id) => [id, new Int8Array(b.n)]));
+   for (let i = 0; i < b.n; i++) {
+     observeMinute(tape, { timestamp: b.t[i], open: b.o[i], high: b.h[i], low: b.l[i], close: b.c[i], volume: b.v[i] });
+     for (const [id, profile] of profiles) if (profile) dirs.get(id)![i] = directionFor(tape, profile);
+   }
+   for (const id of breakoutIds) { available[id] = true; states[id] = dirs.get(id)!; }
+ }
+ for(const id of requested){
+   if (states[id]) continue;
+   if (id.startsWith(TREND_BREAKOUT_PREFIX)) {
+     available[id] = false;
+     states[id] = new Int8Array(b.n);
+     continue;
+   }
+   if (registryFamily(id)) {
+     available[id] = tfMin === 1 || tfMin === 5 || tfMin === 15;
+     states[id] = available[id] ? indicationState(id, k) ?? new Int8Array(b.n) : new Int8Array(b.n);
+     continue;
+   }
    if (id === MICRO_ADX_PULLBACK.id) {
      available[id] = supportsTacticTimeframe(id, tfMin);
      states[id] = microAdxPullbackState(k);

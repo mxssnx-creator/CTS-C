@@ -1,7 +1,8 @@
-/** Paper replay of the default last-N book. No exchange orders.
- * One symbol per process. Every coordination stays enabled. Lanes keep
- * processing after a memory-guard spawn block; only a hard heap cap stops
- * the file so the process can still write its report.
+/** Paper replay of the Relate book. No exchange orders.
+ * One symbol per process. Relate is the only coordination. Exec still passes
+ * End, then Live is funded with no second Last-N. Lanes keep processing after
+ * a memory-guard spawn block; only a hard heap cap stops the file so the
+ * process can still write its report.
  */
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
@@ -91,26 +92,19 @@ async function prepare() {
 
 function engineSettings(symbol) {
   const preset = JSON.parse(readFileSync(presetPath, 'utf8'))
-  const windows = DEFAULT_EXEC_WINDOWS
   const flat = {
     ...preset.settings,
-    strategyExecWindows: windows,
     stageGateMode: 'exec-branches',
-    stageWindowScope: 'context',
-    microStageWindowScope: 'inherit',
-    liveEntryMode: 'independent',
-    execEndWindow: 0,
+    stageWindowScope: preset.settings.stageWindowScope ?? 'context',
+    microStageWindowScope: preset.settings.microStageWindowScope ?? 'inherit',
+    liveEntryMode: preset.settings.liveEntryMode ?? 'independent',
     symbolCount: 1,
     historyCandles: bars,
   }
-  delete flat.strategyStageCoordinations
   const { settings } = applyFlatSettings(structuredClone(DEFAULT_ENGINE_SETTINGS), flat, { symbolCount: 1, historyCandles: bars })
   settings.symbols = [symbol]
   settings.connectionId = 'bingx-x01'
   settings.stageGateMode = 'exec-branches'
-  settings.stageWindowScope = 'context'
-  settings.catalog.strategyExecWindows = windows
-  settings.execEndWindow = 0
   return settings
 }
 
@@ -148,7 +142,7 @@ async function runOne() {
   }))
   const report = {
     job, symbol, bars: candles.length, wanted: bars, complete: stopped === null, stopped,
-    ordersSubmitted: 0, paths: execPathCount(DEFAULT_EXEC_WINDOWS), catalog,
+    ordersSubmitted: 0, paths: execPathCount(settings.catalog.strategyExecWindows), catalog,
     fetchMs: Date.now() - t0, processMs: Date.now() - p0,
     heapMB: Math.round(process.memoryUsage().heapUsed / 1e6),
     guard: engine.laneGuardStatus() ?? null,
@@ -224,10 +218,11 @@ async function merge() {
     }, { lanes: 0, closed: 0, profit: 0, loss: 0, laterClosed: 0, laterProfit: 0, laterLoss: 0, laterNet: 0, validSets: 0 })
     return { stage, symbols: usable.length, ...totals, ownPF: pfOf(totals.profit, totals.loss, totals.closed), laterPF: pfOf(totals.laterProfit, totals.laterLoss, totals.laterClosed) }
   }).filter(row => row.lanes || row.closed || row.stage !== 'live')
+  const windows = JSON.parse(readFileSync(presetPath, 'utf8')).settings.strategyExecWindows ?? DEFAULT_EXEC_WINDOWS
   const report = {
     job, generatedAt: new Date().toISOString(),
-    bars: parts[0]?.bars ?? bars, ordersSubmitted: 0, paths: execPathCount(DEFAULT_EXEC_WINDOWS),
-    windows: DEFAULT_EXEC_WINDOWS,
+    bars: parts[0]?.bars ?? bars, ordersSubmitted: 0, paths: execPathCount(windows),
+    windows,
     files: parts.map(part => ({ symbol: part.symbol, complete: part.complete, stopped: part.stopped, processMs: part.processMs, heapMB: part.heapMB, catalog: part.catalog, bars: part.bars, stages: part.stages })),
     incomplete: parts.filter(part => !part.complete).map(part => `${part.symbol} ${part.stopped ?? 'incomplete'}`),
     stages, policies, winners,
@@ -273,7 +268,7 @@ function htmlReport(report, bySymbol) {
   .low{color:#9b1c1c;font-weight:600} .ok{color:#166534;font-weight:600}
 </style></head><body>
 <h1>Default last-N book</h1>
-<p class="meta">Paper replay of the processing defaults: 11 base windows and 4 child windows at main, real, and exec (${report.paths} window paths). ${esc(report.files.length)} symbols, ${report.bars} one-minute bars (${days} days). All coordinations stay on. No exchange orders. A lane is not frozen after it qualifies: the next open is the current last-N once that window has its samples. Pause 1–5 only skips the next eligible opens on that lane after a new positive last streak.</p>
+<p class="meta">Paper replay of the preset. Relate is the only coordination: each set starts at minimum volume, multiplies by 2.5 after each of its own losses (at most five steps), and returns to minimum after a win. Stops stay at or under half the take-profit. ${esc(report.files.length)} symbols, ${report.bars} one-minute bars (${days} days). No exchange orders. A lane is not frozen after it qualifies. Last 0 is not a base window. Pause is unchanged: 1–5 eligible opens after a new positive last streak, and the same streak does not rearm.</p>
 <ul>
   <li>Incomplete runs (hard heap cap; their rows are still listed because existing lanes kept processing): ${esc(report.incomplete.join(', ') || 'none')}.</li>
   <li>Window rows at later PF ≥ 1.1 with at least 30 later closes: ${report.winners.length} of ${report.policies.length}.</li>

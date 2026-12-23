@@ -5,63 +5,30 @@ import type { Bars, IndicationKind } from "../domain/types.ts";
 import type { IndicationSpec } from "./registry.ts";
 import { SeriesCache } from "./cache.ts";
 import type { MarketRef } from "./market.ts";
+import {
+  RELATE_MODES,
+  RELATE_PROFILES,
+  RELATE_SUBSETS,
+  relateId,
+  subsetCode,
+  type RelateMode,
+  type RelateProfile,
+} from "./relate-ids.ts";
 
-export const RELATE_TIMEFRAMES = [1, 5, 15] as const;
-export const RELATE_SUBSETS = [
-  [1],
-  [5],
-  [15],
-  [1, 5],
-  [1, 15],
-  [5, 15],
-  [1, 5, 15],
-] as const;
+export {
+  RELATE_CONFIG_IDS,
+  RELATE_MODES,
+  RELATE_PROFILES,
+  RELATE_SUBSETS,
+  RELATE_TIMEFRAMES,
+  isRelateInd,
+  isRelateMicroInd,
+  relateAnchorTf,
+  relateId,
+  subsetCode,
+} from "./relate-ids.ts";
+export type { RelateMode, RelateProfile } from "./relate-ids.ts";
 
-export const RELATE_MODES = [
-  { id: "trend", label: "Trend", description: "Established EMA, ADX and directional-movement trend." },
-  { id: "adaptive", label: "Adaptive", description: "Trend, pullback, range turn or confirmed breakout by regime." },
-] as const;
-export type RelateMode = (typeof RELATE_MODES)[number]["id"];
-
-export const RELATE_PROFILES = [
-  {
-    id: "guarded",
-    label: "Guarded",
-    priceDrawdownMax: 0.9,
-    marketDrawdownMax: 0.9,
-    lastActivityMin: 0.55,
-    lastActivityMax: 2.25,
-    activityPartMin: 0.65,
-    activityChangeMin: 0.65,
-    marketActivityMax: 3.0,
-  },
-  {
-    id: "balanced",
-    label: "Balanced",
-    priceDrawdownMax: 1.7,
-    marketDrawdownMax: 1.5,
-    lastActivityMin: 0.8,
-    lastActivityMax: 3.25,
-    activityPartMin: 0.5,
-    activityChangeMin: 0.5,
-    marketActivityMax: 4.0,
-  },
-] as const;
-export type RelateProfile = (typeof RELATE_PROFILES)[number]["id"];
-
-const subsetCode = (tfs: readonly number[]) => tfs.join("x");
-const relateId = (tfs: readonly number[], mode: RelateMode, profile: RelateProfile, micro: boolean) =>
-  `relate-${micro ? "mc-" : ""}${subsetCode(tfs)}-${mode}-${profile}`;
-
-/** Stable exact identities shared by Settings focus and the runtime registry. */
-export const RELATE_CONFIG_IDS = RELATE_SUBSETS.flatMap((tfs) =>
-  RELATE_MODES.flatMap((mode) =>
-    RELATE_PROFILES.flatMap((profile) => [
-      relateId(tfs, mode.id, profile.id, false),
-      ...(Math.min(...tfs) >= 5 ? [relateId(tfs, mode.id, profile.id, true)] : []),
-    ]),
-  ),
-);
 
 type Trend = { ready: Uint8Array; dir: Int8Array };
 type Context = Trend & {
@@ -86,17 +53,6 @@ const finite6 = (a: number, b: number, c: number, d: number, e: number, f: numbe
 const finite5 = (a: number, b: number, c: number, d: number, e: number) =>
   Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c) && Number.isFinite(d) && Number.isFinite(e);
 const clamp = (x: number) => (x > 0 ? x : 0);
-
-export const isRelateInd = (base: string) => base.startsWith("relate-");
-export const isRelateMicroInd = (base: string) => base.startsWith("relate-mc-");
-
-/** The exact anchor lane for this relation: the smallest (fastest) timeframe in its subset. */
-export function relateAnchorTf(base: string): number | null {
-  if (!isRelateInd(base)) return null;
-  const match = /^relate-(?:mc-)?(1|5|15)(?:x(5|15))?(?:x(15))?-(?:trend|adaptive)-(?:guarded|balanced)$/.exec(base);
-  if (!match) return null;
-  return Number(match[1]);
-}
 
 function valid(b: Bars, i: number): boolean {
   return (
