@@ -60,7 +60,7 @@ At the requested low factor and current 4 USDT wallet reference, no Block add re
 ## Previously measured load and cycle times at 50 symbols
 
 - [ ] Dispatch cycle p95 under 1 ms.
-- [ ] A kline cycle completes within the minute for all 50 symbols (`CTS_KLINE_INTERVAL_MS` paces it).
+- [ ] A kline cycle completes within 15 s for all symbols; entry signals expire after 30 s (`CTS_KLINE_INTERVAL_MS` overrides the pace).
 - [ ] `laneGuard.engaged` stays false (`/api/terminal`, `engine.laneGuard`); heap and CPU are flat after warm-up.
 - [ ] Increase beyond 50 symbols only after the lines above hold for a full day at 50.
 

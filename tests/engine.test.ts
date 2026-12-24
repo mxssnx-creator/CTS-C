@@ -35,7 +35,7 @@ test("default catalog is the screened pair book, the classic grid stays selectab
   assert.ok(catalog.some(c => c.tpStep === 1 && c.slStep === 1) && catalog.some(c => c.tpStep === 1 && c.slStep === 2), "step 1 keeps every stop that cleared the gate, including stop step 2")
   const cost = resolveTradingCostPct({})
   const halfPossible = (range: string, tp: number) => STEP_DOMAIN[range as keyof typeof STEP_DOMAIN].sl.some(sl => slWithinCap(tp * 0.1 + cost, sl * 0.1 + cost, 0.5))
-  assert.ok(catalog.every(c => !halfPossible(c.range, c.tpStep!) || c.stoploss <= c.takeprofit * 0.5 + 1e-9), "a stop stays at or under half the take-profit wherever a half stop exists")
+  assert.ok(catalog.every(c => !halfPossible(c.range!, c.tpStep!) || c.stoploss <= c.takeprofit * 0.5 + 1e-9), "a stop stays at or under half the take-profit wherever a half stop exists")
   const kept = new Set(catalog.map(c => `${c.indicationSourceId}|${c.range}|${c.tpStep}|${c.slStep}`))
   assert.deepEqual([...kept].sort(), [...DEFAULT_WINNING_PAIRS].sort())
   // the classic crossover types over every range are one setting away and keep their size

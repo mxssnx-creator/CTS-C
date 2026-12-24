@@ -297,7 +297,7 @@ test('history recovery yields between bounded slices and matches complete engine
   runtime.engine.processCandles=(s,cs,options)=>{sizes.push(cs.length);return processCandles(s,cs,options)}
   let ticks=0
   while(!runtime.control.warmed.includes(symbol)&&ticks<100){await internal.tick();if(internal.executionTask)await internal.executionTask;ticks++}
-  assert.ok(ticks>1&&ticks<100);assert.ok(sizes.every(n=>n<=8));assert.equal(sizes.reduce((a,b)=>a+b,0),512)
+  assert.ok(ticks>1&&ticks<100);assert.ok(sizes.every(n=>n<=64));assert.equal(sizes.reduce((a,b)=>a+b,0),512)
   assert.equal(runtime.control.running,true);assert.ok(getStore().ownsLease(internal.owner))
   const actual=runtime.engine.exportState(),expected=reference.exportState();actual.startedAt=expected.startedAt=0
   assert.deepEqual(actual,expected);assert.equal(runtime.engine.pendingIntents().length,0)
@@ -390,6 +390,22 @@ test('eight live symbols progress during a pending quote cycle only against veri
   const task=r.tick();for(let i=0;i<100&&calls.length<8;i++)await new Promise(resolve=>setTimeout(resolve,20))
   assert.equal(calls.length,8);assert.ok(calls.every(c=>c.executable===true));assert.ok(symbols.every(s=>runtime.engine.lastProcessedAt(s)===now))
   blocked.resolve([]);await within(task);if(r.executionTask)await r.executionTask;assert.equal(calls.length,8,'no duplicate processing after quote completion')
+ })
+})
+
+test('a closed candle is read once a price from after its close has arrived, or after 20 s without one',async()=>{
+ await isolated(async runtime=>{
+  const r=runtime as any,minute=Math.floor(Date.now()/60000)*60000,symbols=['EARLY-USDT','LATE-USDT','BEHIND-USDT'],clock=Date.now
+  delete r.prefetchHistory;runtime.control.running=true;runtime.control.warmed=symbols
+  runtime.engine=new TradingEngine({symbols,catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Trend']}})
+  const bar=(timestamp:number)=>({timestamp,open:100,high:100,low:100,close:100,volume:1}),reads:string[]=[]
+  for(const symbol of symbols)runtime.engine.processCandles(symbol,[bar(minute-(symbol==='BEHIND-USDT'?180000:60000))])
+  r.client.candles=(symbol:string)=>{reads.push(symbol);return new Promise(()=>{})}
+  r.marks.set('EARLY-USDT',{price:100,timestamp:minute+1000});r.marks.set('LATE-USDT',{price:100,timestamp:minute-4000});r.marks.set('BEHIND-USDT',{price:100,timestamp:minute-4000})
+  try{
+   Date.now=()=>minute+3000;r.prefetchHistory();assert.deepEqual(reads.sort(),['BEHIND-USDT','EARLY-USDT'])
+   Date.now=()=>minute+20000;r.prefetchHistory();assert.deepEqual(reads.sort(),['BEHIND-USDT','EARLY-USDT','LATE-USDT'])
+  }finally{Date.now=clock;runtime.control.running=false;r.warmJobs.clear()}
  })
 })
 

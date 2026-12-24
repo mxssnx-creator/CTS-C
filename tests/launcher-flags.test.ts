@@ -39,7 +39,7 @@ test('a preset file supplies the settings object and nothing else', () => {
 test('--warm-fast sets the history pacing for both launchers and an explicit variable wins', () => {
   assert.deepEqual(warmPacingFromArgs(args('--execute'), {}), {}, 'no flag, no pacing: the runtime keeps its own')
   assert.deepEqual(warmPacingFromArgs(args('--warm-fast'), {}), {
-    CTS_HISTORY_SLICE_MS: '300', CTS_HISTORY_BATCH_MAX: '64', CTS_HISTORY_BATCH_TARGET_MS: '40', CTS_HISTORY_SEQUENTIAL: '1',
+    CTS_HISTORY_SLICE_MS: '300', CTS_HISTORY_BATCH_MAX: '64', CTS_HISTORY_BATCH_TARGET_MS: '100', CTS_HISTORY_SEQUENTIAL: '1',
   })
   assert.equal(warmPacingFromArgs(args('--warm-fast'), {CTS_HISTORY_BATCH_MAX: '16'}).CTS_HISTORY_BATCH_MAX, '16')
   assert.equal(warmPacingFromArgs(args('--warm-fast'), {CTS_HISTORY_SEQUENTIAL: '0'}).CTS_HISTORY_SEQUENTIAL, '0')
