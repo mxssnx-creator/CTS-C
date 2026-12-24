@@ -71,10 +71,13 @@ export function StepGeometryControls({ draft, change }: { draft: Record<string, 
         </div>
       )})}
       <div className="space-y-5 rounded-lg border border-[var(--terminal-border)] p-4">
-        <MultiChoice title="Trailing · base distance" description="The distance the trailing stop keeps from the peak. Every range uses the same trailing steps."
+        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={draft.strategyTrailFit === true} onChange={event => change("strategyTrailFit", event.target.checked)} />
+          <span><span className="block font-semibold">Fit trailing to each take-profit and stop</span>
+            <span className="terminal-muted">The trailing stop starts at half of the Set&apos;s own take-profit and keeps its own stop distance. Turn this off to choose fixed steps for every range.</span></span></label>
+        {draft.strategyTrailFit !== true && <><MultiChoice title="Trailing · base distance" description="The distance the trailing stop keeps from the peak. Every range uses the same trailing steps."
           values={TRAIL_BASE_DOMAIN} selected={list("strategyTrailBaseSteps")} onChange={value => change("strategyTrailBaseSteps", value)} format={value => `${value} · ${distance(value)}`} />
         <MultiChoice title="Trailing · start" description="The favourable move that arms the trailing stop. A start at or above a take-profit never produces a variant for that take-profit."
-          values={TRAIL_START_DOMAIN} selected={list("strategyTrailStartSteps")} onChange={value => change("strategyTrailStartSteps", value)} format={value => `${value} · ${distance(value)}`} />
+          values={TRAIL_START_DOMAIN} selected={list("strategyTrailStartSteps")} onChange={value => change("strategyTrailStartSteps", value)} format={value => `${value} · ${distance(value)}`} /></>}
         <MultiChoice title="Dynamic trailing · ratio" description="The stop moves only after price advanced this share of the distance between peak and stop beyond its last update; the same share of the move from the open sets the minimum range. 0.5 is the default."
           values={TRAIL_RATIO_DOMAIN} selected={list("strategyTrailRatios")} onChange={value => change("strategyTrailRatios", value)} format={value => `${Math.round(Number(value) * 100)}%`} />
       </div>
@@ -172,7 +175,7 @@ export function HoldByTpControls({ draft, change }: { draft: Record<string, unkn
   return (
     <fieldset className="mt-5 space-y-3 text-xs" aria-label="Hold times by TP step">
       <legend className="font-semibold">Hold times by range and TP step</legend>
-      <p className="terminal-muted">The minimum hold delays only the take-profit. Stop loss and trailing stop act from the first bar. With Automatic, every Set picks 0, 5, 10, 20 or 30 minutes from its own closed trades, up to half the maximum. On an account the engine closes such a take-profit itself. Only the stop rests on the exchange.</p>
+      <p className="terminal-muted">The minimum hold delays only the take-profit. Stop loss and trailing stop act from the first bar. With Automatic, every Set picks 0, 5, 10, 20 or 30 minutes from its own closed trades, up to half the maximum. An automatic maximum lets every Set pick one, two or four times the native hold of its range. On an account the engine closes such a take-profit itself. Only the stop rests on the exchange.</p>
       <div className="flex flex-wrap items-center gap-3">
         <label>Range <select className="terminal-input" aria-label="Hold range" value={range} onChange={event => setRange(event.target.value)}>
           {STEP_RANGES.map(value => <option key={value} value={value}>{value}</option>)}
@@ -184,8 +187,11 @@ export function HoldByTpControls({ draft, change }: { draft: Record<string, unkn
       {Object.entries(rows).map(([row, values]) => <div key={row} className="flex flex-wrap items-end gap-3">
         <span className="font-semibold">{row.replace(":", " TP ")}</span>
         <label><span className="block terminal-muted">Maximum (minutes)</span>
-          <input className="terminal-input w-24" aria-label={`${row} maximum hold`} type="number" min={1} max={10080} step={1} placeholder="Range" value={values.max ?? ""}
+          <input className="terminal-input w-24" aria-label={`${row} maximum hold`} type="number" min={1} max={10080} step={1} disabled={values.max === "auto"}
+            placeholder={values.max === "auto" ? "Auto" : "Range"} value={typeof values.max === "number" ? values.max : ""}
             onChange={event => { const { max: _max, ...rest } = values; set(row, event.target.value === "" ? rest : { ...rest, max: Number(event.target.value) }) }} /></label>
+        <label className="flex items-center gap-1 pb-1"><input type="checkbox" aria-label={`${row} automatic maximum hold`} checked={values.max === "auto"}
+          onChange={event => { const { max: _max, ...rest } = values; set(row, event.target.checked ? { ...rest, max: "auto" } : rest) }} />Automatic per Set</label>
         <label><span className="block terminal-muted">Minimum</span>
           <select className="terminal-input" aria-label={`${row} minimum hold`} value={values.min === undefined ? "" : String(values.min)}
             onChange={event => { const { min: _min, ...rest } = values, raw = event.target.value; set(row, raw === "" ? rest : { ...rest, min: raw === "auto" ? "auto" : Number(raw) }) }}>

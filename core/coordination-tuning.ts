@@ -1,5 +1,5 @@
 import { STEP_DOMAIN } from "./step-geometry"
-import { DEFAULT_RELATE, validateRelateAuto } from "./relate"
+import { checkRelateStarts, DEFAULT_RELATE, validateRelateAuto } from "./relate"
 import { validateStepAuto } from "./step-evidence"
 import type { StageCoordinations } from "./stage-branches"
 import type { EngineSettings, StrategyConfig, StrategyRange } from "./types"
@@ -11,7 +11,7 @@ const fallback:Policies={axis:{enabled:true,previous:8,last:3,outcome:"any",refe
 const finite=(value:number,name:string,min:number,max:number,integer=false)=>{
   if(!Number.isFinite(value)||value<min||value>max||integer&&!Number.isInteger(value))throw new Error("Invalid "+name)
 }
-const fields={axis:["previous","last","outcome","reference"],block:["steps","ratio","mode","behavior","size","pauseRounds","maxMultiplier","triggerTpRatio","pyramidBudgetCap","addBasis","auto"],dca:["steps","distancePct","multiplier","distanceSlRatio","budgetMode","addBasis","auto"],relate:["steps","ratio","stepMode","evidenceMode","lastN","minTrades","minPF","maxMultiplier","maxSlRatio","auto"]} as const
+const fields={axis:["previous","last","outcome","reference"],block:["steps","ratio","mode","behavior","size","pauseRounds","maxMultiplier","triggerTpRatio","pyramidBudgetCap","addBasis","auto"],dca:["steps","distancePct","multiplier","distanceSlRatio","budgetMode","addBasis","auto"],relate:["steps","ratio","stepMode","startAfterLosses","evidenceMode","lastN","minTrades","minPF","maxMultiplier","maxSlRatio","auto"]} as const
 const keys=Object.keys(fields) as (keyof Policies)[]
 const plain=(x:unknown):x is Record<string,unknown>=>Boolean(x&&typeof x==="object"&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x)))
 export const tuningKey=(config:Pick<StrategyConfig,"range"|"tpStep">)=>config.range+":"+config.tpStep
@@ -89,6 +89,7 @@ export function validateCoordinationPolicies(policies:Policies,maxSamples:number
   finite(relate.maxSlRatio, "Relate maximum SL-to-TP ratio", .01, .5)
   if (relate.enabled && relate.lastN > maxSamples) throw new Error("Relate window exceeds retained samples")
   if (relate.stepMode !== undefined && relate.stepMode !== "loss" && relate.stepMode !== "wins") throw new Error("Invalid Relate step mode")
+  if(relate.startAfterLosses!==undefined)relate.startAfterLosses=checkRelateStarts(relate.startAfterLosses)
   if(relate.evidenceMode!==undefined&&!["overall","level"].includes(relate.evidenceMode))throw new Error("Invalid Relate evidence mode")
   if (relate.auto !== undefined) relate.auto = validateRelateAuto(relate.auto)
   if (relate.auto?.enabled && relate.auto.lastN > maxSamples) throw new Error("Relate Auto window exceeds retained samples")

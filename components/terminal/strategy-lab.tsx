@@ -1,6 +1,9 @@
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
+import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "@/shared/cts-indications/family-catalog"
+import { completeBook, editSelection } from "@/core/pair-book"
+import { RELATE_START_LOSSES } from "@/core/relate"
 import {BlockPolicyFields} from "../../shared/cts-lastn/fields";
 import type {BlockPolicy} from "../../shared/cts-lastn/blocks";
 import {PORTED_CATALOG,DEFAULT_TACTIC_SOURCES,DEFAULT_INVERSE_SOURCES} from "@/shared/cts-indications/catalog"
@@ -48,7 +51,7 @@ const EXIT_LABELS: Record<ExitMode, string> = {
 }
 /** Controls of the cost-ratio geometry. Static steps ignore them and reject changed factors. */
 const STEP_ONLY_HIDDEN = new Set(["strategyTpFactor", "strategySlFactor", "strategyTrailRatio", "microMinSlDistancePct", "microMinTrailDistancePct", "microTrailRatio"])
-const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES]
+const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES,...[...RELATE_SOURCES,...FAMILY_TACTIC_SOURCES].map(source=>({...source,label:source.id}))]
 const OSCILLATOR_FAMILIES = [["RSI configurations",[...RSI_VARIANTS,...RSI_CONTINUATION_SOURCES]],["Parabolic SAR configurations",[...PARABOLIC_SAR_VARIANTS,...SAR_CONTINUATION_SOURCES]]] as const
 const OSCILLATOR_IDS = new Set<string>(OSCILLATOR_FAMILIES.flatMap(([,sources])=>sources.map(source=>source.id)))
 
@@ -106,7 +109,10 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
 }
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
-  const [draft, setDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  const [draft, storeDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  // Every edit and preset passes here, so a hidden pair book never blocks a source or step that was just added.
+  const setDraft = (next: Record<string, unknown> | ((current: Record<string, unknown>) => Record<string, unknown>)) =>
+    storeDraft(current => editSelection(current, typeof next === "function" ? next(current) : next))
   const [pfStep,setPfStep]=useState(1)
   const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
   const [endStep,setEndStep]=useState(1)
@@ -122,7 +128,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const importInput = useRef<HTMLInputElement>(null)
   const serverFingerprint = JSON.stringify(settings)
   useEffect(() => {
-    if (!dirtyRef.current) setDraft(hydrate(JSON.parse(serverFingerprint) as Record<string, string>))
+    if (!dirtyRef.current) storeDraft(hydrate(JSON.parse(serverFingerprint) as Record<string, string>))
   }, [serverFingerprint])
   const change = (key: string, value: unknown) => {
     dirtyRef.current = true; setDirty(true); setMessage(null); setError(null)
@@ -163,7 +169,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     if (sources.length && !selected("strategyIndicationTypes").includes("Tactic")) change("strategyIndicationTypes",[...selected("strategyIndicationTypes"),"Tactic"])
   }
   const reset = () => {
-    dirtyRef.current = false; setDirty(false); setDraft(hydrate(settings)); setError(null); setMessage(null)
+    dirtyRef.current = false; setDirty(false); storeDraft(hydrate(settings)); setError(null); setMessage(null)
   }
   const stepGeometry = draft.strategyGeometry !== "cost-ratio"
   const changeGeometry = (value: string) => {
@@ -214,9 +220,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
       let parsed: unknown
       try { parsed = JSON.parse(await file.text()) }
       catch { throw new Error("Could not read valid JSON from this configuration file.") }
-      const imported = validateConfiguration(parsed, { partial: true })
-      const next = validateConfiguration({ ...draft, ...imported }, { formNumbers: true })
-      dirtyRef.current = true; setDirty(true); setDraft(next)
+      const imported = completeBook(validateConfiguration(parsed, { partial: true }))
+      const next = validateConfiguration(editSelection(draft, { ...draft, ...imported }), { formNumbers: true })
+      dirtyRef.current = true; setDirty(true); storeDraft(next)
       setMessage(`Imported ${Object.keys(imported).length} settings into the draft. Review the unsaved configuration, then choose Save configuration to apply it.`)
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import configuration.") }
     finally { input.value = ""; setImporting(false) }
@@ -235,6 +241,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     { value: "context", label: "Exact symbol and side" },
     { value: "config", label: "Same configuration and side across symbols" },
     { value: "both", label: "Require both windows" },
+    { value: "shared", label: "All symbols until the Set has enough closes of its own" },
   ]
   return (
     <>
@@ -386,7 +393,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
             </div>
-            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration and Both also check all symbols with the same configuration, coordination, stage and direction. Each market must still qualify on its own. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
+            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration and Both also check all symbols with the same configuration, coordination, stage and direction. Each market must still qualify on its own. The last option lets a new Set move up to Exec on the closes of all symbols until it has enough of its own, then only its own count. Such a Set is simulated; a real order still needs its own closes at every stage. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
             {!execEnabled&&<><div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -611,6 +618,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <h3 className="text-sm font-semibold">Relate allocation</h3>
             <p className="terminal-muted text-xs leading-relaxed">Loss series: after every losing order a relation (one Set's consecutive positions) raises its next order by the volume factor X until a win ends the series, for at most N rounds and never above the maximum multiplier. A series that loses all N rounds restarts at base volume. Raising happens only while the relation's own recent returns still qualify. Win run: the same ladder climbed by consecutive wins.</p>
             {enumField("relateStepMode", "Step rule", [{ value: "loss", label: "Loss series: raise after each loss until a win, N rounds at most" }, { value: "wins", label: "Win run: raise after each consecutive win, N steps at most" }])}
+            <MultiChoice title="Start after losses in a row" description="Each count runs as its own independent Relate Set. It skips entries until its parent Set has closed this many losses in a row, then opens every entry until the parent closes a trade that is not a loss. 0 opens every entry. Main, Real and Exec only; Base keeps trading so skipped positions still settle." values={RELATE_START_LOSSES} selected={selected("relateStartAfterLosses")} onChange={value => change("relateStartAfterLosses", value)} />
             <div className="grid gap-4 sm:grid-cols-2">{COORDINATION_FIELDS.filter(field => field.key.startsWith("relate") && !field.key.startsWith("relateAuto")).map(numberField)}</div>
             <div className="space-y-4 border-t border-[var(--terminal-border)] pt-5">
               <label className="flex items-center justify-between gap-4">

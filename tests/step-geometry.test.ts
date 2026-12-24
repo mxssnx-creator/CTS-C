@@ -283,3 +283,16 @@ test('a new runtime evaluates Micro from TP 1; saved settings without a step lis
   const lowest = generateStrategyCatalog('bingx-x02', { strategyGeometry: 'steps', strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Low-Range'], strategyRangeTpSteps: { Micro: [1], 'Low-Range': [1] }, strategyExitModes: ['fixed'] })
   for (const range of ['Micro', 'Low-Range']) assert.ok(lowest.some(c => c.range === range && c.tpStep === 1), range)
 })
+
+test('trailing fits each take-profit and stop by default; listed steps stay as listed', () => {
+  const range = {strategyRangeTpSteps: {Micro: [1, 2, 6], Wide: [40]}, strategyRangeSlSteps: {Micro: [4], Wide: [30]}, strategyMaxSlTpRatio: 4}
+  const trails = (settings: Record<string, unknown>) => (['Micro', 'Wide'] as const).flatMap(name =>
+    stepGeometries(name, checkStepSettings({...range, ...settings}), ['bracket-trail-fixed'], .11).map(g => [g.tpStep, g.trail!.startStep, g.trail!.baseStep]))
+  assert.deepEqual(trails({}), [[2, 1, 4], [6, 3, 4], [40, 20, 30]])
+  assert.deepEqual(trails({strategyTrailBaseSteps: [4], strategyTrailStartSteps: [2]}), [[6, 2, 4], [40, 2, 4]])
+  assert.deepEqual(trails({strategyTrailBaseSteps: [4], strategyTrailStartSteps: [2], strategyTrailFit: true}), trails({}))
+  assert.throws(() => checkStepSettings({strategyTrailFit: 'yes'}), /boolean/)
+  // Settings saved before the option exists keep the steps they list; a new runtime is fitted.
+  assert.equal(hydrate({}).strategyTrailFit, true)
+  assert.equal(hydrate({strategyTrailBaseSteps: '[4]'}).strategyTrailFit, false)
+})

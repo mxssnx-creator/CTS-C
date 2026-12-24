@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
 import { observedExit } from "../core/exits"
 import { generateStrategyCatalog } from "../core/catalog"
-import { checkHoldByTp, holdPolicies, MIN_HOLD_BATCH, MIN_HOLD_STEPS, newMinHold, noteTakeProfit, settleMinHold } from "../core/min-hold"
+import { checkHoldByTp, holdPolicies, maxHoldSteps, newMaxHold, noteOpen, settleMaxHold, MIN_HOLD_BATCH, MIN_HOLD_STEPS, newMinHold, noteTakeProfit, settleMinHold } from "../core/min-hold"
 import { hydrate, validateConfiguration } from "../core/settings-schema"
 import type { Candle } from "../core/types"
 
@@ -71,10 +71,10 @@ function tape(bars: number): Candle[] {
     return { timestamp: 1_790_000_040_000 + i * minute, open: price, high: price, low: price, close: price, volume: 100 }
   })
 }
-function build() {
+function build(holdByTp: object = { Micro: { max: 60, min: "auto" } }) {
   const d = structuredClone(DEFAULT_ENGINE_SETTINGS)
   return new TradingEngine({ ...d, symbols: ["BTC-USDT"], stageGateMode: "exec-branches", catalog: { ...d.catalog, strategyGeometry: "steps", strategyIndicationTypes: ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"], strategyIndicationSources: [], strategyEnabledRanges: ["Micro"],
-    strategyExitModes: ["fixed"], strategyRangeTpSteps: { Micro: [1, 2] }, strategyRangeSlSteps: { Micro: [2] }, holdByTp: { Micro: { max: 60, min: "auto" } } } } as never)
+    strategyExitModes: ["fixed"], strategyRangeTpSteps: { Micro: [1, 2] }, strategyRangeSlSteps: { Micro: [2] }, holdByTp } } as never)
 }
 
 test("the engine keeps one hold per Set, honours it on every take-profit and restores it exactly", () => {
@@ -105,4 +105,37 @@ test("the setting survives saving and old settings keep their native hold", () =
   assert.deepEqual(hydrate({ holdByTp: JSON.stringify(value) }).holdByTp, value)
   assert.deepEqual(hydrate({ holdTimeFactor: "1" }).holdByTp, {})
   assert.throws(() => validateConfiguration({ holdByTp: { Micro: { min: "soon" } } }, { partial: true }))
+})
+
+test("an automatic maximum hold is chosen per Set among one, two and four times the native hold", () => {
+  const policy = holdPolicies({ Micro: { max: "auto" }, "Micro:2": { max: "auto", min: "auto" } })
+  assert.deepEqual(policy("Micro", 1, 15), { max: 60, autoMax: true })
+  assert.deepEqual(policy("Micro", 2, 15), { max: 60, autoMax: true, min: 5, auto: true }, "the shortest maximum bounds the minimum")
+  assert.deepEqual(maxHoldSteps(60), [15, 30, 60])
+  const trial: (number | null)[] = []
+  for (let age = 1; age < 40; age++) noteOpen(trial, maxHoldSteps(60), 60, age, age / 100)
+  assert.deepEqual(trial, [.15, .3])
+  const state = newMaxHold(60), batch = () => { for (let i = 0; i < MIN_HOLD_BATCH; i++) settleMaxHold(state, 60, state.hold, i % 2 ? undefined : [1, 2], i % 2 ? -1 : .5) }
+  batch()
+  assert.equal(state.hold, 30)
+  batch(); batch(); batch()
+  assert.equal(state.hold, 60, "the longest is observed again")
+})
+
+test("the engine closes at the maximum its Set chose, and a restart keeps the choice", () => {
+  const bars = tape(6000), engine = build({ Micro: { max: "auto" } }), held = new Set<number>()
+  engine.observeStageCloses(trade => { if (trade.reason === "max_hold") held.add((trade.closedAt - trade.openedAt) / minute) })
+  engine.processCandles("BTC-USDT", bars.slice(0, 4000))
+  const resumed = TradingEngine.fromSerialized(engine.serializeState())
+  for (const target of [engine, resumed]) target.processCandles("BTC-USDT", bars.slice(4000))
+  const live = Object.values((engine as any).state.lanes) as any[], again = (resumed as any).state.lanes
+  assert.ok(live.filter(lane => lane.maxHold?.batches).length > 3)
+  for (const minutes of held) assert.ok(maxHoldSteps(60).includes(minutes), `${minutes}`)
+  assert.ok(held.size > 1, "Sets decide independently")
+  for (const lane of live) {
+    assert.deepEqual(again[lane.id]?.maxHold, lane.maxHold)
+    assert.deepEqual(again[lane.id]?.samples, lane.samples)
+  }
+  const saved = { Micro: { max: "auto" as const } }
+  assert.deepEqual(validateConfiguration({ holdByTp: saved }, { partial: true }).holdByTp, saved)
 })

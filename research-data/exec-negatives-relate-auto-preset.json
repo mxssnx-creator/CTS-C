@@ -1,5 +1,7 @@
 {
   "stageGateMode": "exec-branches",
+  "stageWindowScope": "context",
+  "holdByTp": {},
   "autoPfEnabled": true,
   "autoPfMode": "set-history",
   "autoPfFallback": 1.1,

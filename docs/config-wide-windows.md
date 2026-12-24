@@ -58,11 +58,12 @@ The replay follows a rolling decision clock and only uses completed evidence. Pa
 
 ## Measurement in the step-geometry engine (December 2026)
 
-**The scope setting does not apply to the default engine.** `stageWindowScope` and `microStageWindowScope` work in the legacy gate modes
-(`parent-branches`, `processed-sets`); in `exec-branches`, the mode of every new connection, `core/engine.ts` (`stageScope`) always
-judges a lane on its own closes. A walk-forward over 21 days (8 symbols, 6 windows of 72 h prehistory and 72 h trading, 154
+**The scope setting applies in every gate mode**, `exec-branches` included. It changed nothing in the first measurement of that mode,
+because `config` and `both` always need the exact market lane to pass as well, and a lane was not evaluated at all before twelve closes of
+its own. The fourth scope, `shared`, removes that wait for the simulated stages; see the section at the end of this page.
+A walk-forward over 21 days (8 symbols, 6 windows of 72 h prehistory and 72 h trading, 154
 configurations per symbol) with `stageWindowScope=config` and with `=both` produced the same tables as the baseline to the last close:
-13,747 Real closes at PF 0.688 and 220 Exec closes at PF 0.689 in all three runs. The strategy lab hides the two fields in this mode.
+13,747 Real closes at PF 0.688 and 220 Exec closes at PF 0.689 in all three runs.
 
 **Offline causal check.** The question the sibling project raised is whether a pooled window is the better judge, so it was answered
 without the engine: `scripts/fast-sim.ts --dump-ndjson` wrote the 224,040 closes of the Base stage (Normal coordination, 154 geometries,
@@ -94,3 +95,52 @@ node --import tsx scripts/fast-sim.ts --data <candles> --symbols 8 --windows 1 -
   --preset <lean preset> --dump-ndjson base.tsv --dump-stage base --dump-coord normal
 node --import tsx scripts/pooled-window-check.ts base.tsv
 ```
+
+## `shared`: closes of all symbols until the Set has its own (24 December 2026)
+
+The fourth value of both scope settings. It answers one problem of `exec-branches`: a Set needs twelve closes on its own symbol and side,
+and a pair book with hundreds of narrow Sets almost never gets there. On 28 markets and 60 days only 4 to 9 % of the entries of the default
+book had such a history, so nearly the whole book stopped at Base.
+
+How it works:
+
+- While a Set has fewer than twelve closes of its own, its stage window reads the newest closes of the **same configuration, stage,
+  coordination and direction on all symbols**, and only closes that settled before the entry. The window pattern, PF floor, Auto PF and drawdown limit
+  are the same as for own closes.
+- From the twelfth own close on, only its own closes count. A losing Set can therefore not hide behind the others.
+- Every Set keeps its own trades, windows, exits and children. The pool answers only "may this entry move up".
+- Base windows read the observation stream of the geometry, so window variants of one trade never count twice.
+- A proof passed this way carries `shared: true`. **Such an entry is simulated only.** The Live continuation reads its own closes, a funded entry
+  needs own closes at every stage, and the check before an exchange order repeats that. The stage decision counter reports it as `own-evidence`.
+
+**Default for new connections since 24 December 2026**, together with the automatic maximum hold. Saved connections keep the scope they had.
+
+Later PF, return / cash (closes). Groups A and B are six symbols each (A: NEAR ENA JUP WLD ZEC TAO; B: OP RENDER ONDO HYPE INJ UNI), 4 days of warm-up and
+4 scored days per row. "Before" is own closes only with the native holds; everything else is equal.
+
+| Period | Real before | Exec before | Real now | Exec now |
+|---|---|---|---|---|
+| Oct–Dec A | 1.03 / 0.70 (5,808) | 0.90 / 0.64 (573) | 1.46 / 1.03 (9,807) | **1.54** / 1.08 (2,615) |
+| Oct–Dec B | 0.75 / 0.52 (2,699) | 0.51 / 0.32 (74) | 0.84 / 0.63 (4,612) | **0.86** / 0.65 (937) |
+| Aug–Oct A | 1.18 / 0.82 (9,087) | 1.00 / 0.69 (1,202) | 1.33 / 0.97 (15,275) | **1.31** / 0.97 (4,751) |
+| Aug–Oct B | 0.79 / 0.56 (3,503) | **0.86** / 0.61 (183) | 0.75 / 0.56 (6,992) | 0.68 / 0.50 (823) |
+| Jun–Aug A | 0.84 / 0.54 (3,397) | 0.80 / 0.48 (209) | 0.88 / 0.63 (8,095) | **0.88** / 0.65 (2,157) |
+| Jun–Aug B | 0.71 / 0.48 (2,385) | 0.53 / 0.42 (78) | 0.95 / 0.67 (6,199) | **0.95** / 0.68 (1,138) |
+| Apr–Jun A | 1.24 / 0.89 (7,417) | **1.39** / 1.05 (1,367) | 1.33 / 1.01 (15,477) | 1.36 / 1.04 (6,750) |
+| Apr–Jun B | 0.99 / 0.69 (8,344) | 0.78 / 0.53 (965) | 1.06 / 0.80 (14,124) | **0.95** / 0.70 (3,430) |
+| Feb–Apr A | 0.96 / 0.65 (6,550) | 0.93 / 0.61 (721) | 1.07 / 0.78 (9,003) | **0.98** / 0.70 (2,705) |
+| Feb–Apr B | 0.89 / 0.59 (2,505) | **0.78** / 0.50 (163) | 0.70 / 0.52 (2,713) | 0.46 / 0.35 (249) |
+| Dec–Feb A | 1.16 / 0.78 (8,314) | 1.02 / 0.69 (1,228) | 1.85 / 1.35 (17,344) | **1.34** / 0.97 (8,740) |
+| Dec–Feb B | 1.83 / 1.33 (5,620) | **2.47** / 1.83 (1,776) | 1.30 / 0.98 (7,806) | 1.53 / 1.14 (2,242) |
+
+| All twelve | Base | Main | Real | Exec | funded |
+|---|---|---|---|---|---|
+| Before | 0.99 / 0.75 (127,338) | 1.10 / 0.76 (103,789) | 1.10 / 0.77 (65,629) | 1.26 / 0.90 (8,539) | 1.18 / 0.92 (458) |
+| Now | 1.10 / 0.86 (106,090) | 1.15 / 0.85 (113,651) | 1.20 / 0.88 (117,447) | 1.21 / 0.89 (36,537) | 1.06 / 0.80 (609) |
+
+- What it brings: 4.3 times as many Exec closes at about the same PF, and a PF that rises from stage to stage. Exec is better in 8 of 12 rows.
+- What it does not bring: a higher PF at Exec over all rows, or profit in cash. The two rows of the last two periods were run after the choice; A improved
+  in both, B fell in both. Funded positions, which still need own closes, returned less.
+- Cost: 14 % more CPU time on NEAR and ENA (52 to 60 s for 8 days) and up to 60 MB more memory, because more Sets are open.
+
+`tests/shared-evidence.test.ts` recomputes every shared proof from the recorded closes, and checks the funding rule and a restart.

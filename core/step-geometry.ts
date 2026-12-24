@@ -68,6 +68,15 @@ export const TRAIL_BASE_DEFAULT = [4]
 export const TRAIL_START_DEFAULT = [2]
 
 /**
+ * Fitted trailing: a trailing Set starts at half of its own take-profit and keeps its own stop distance. One fixed start and
+ * distance for every target cut the wide ranges short: PF .75 -> .91 and .88 -> 1.04 on two periods and 28 markets with the
+ * same entries (`docs/trend-break-research.md`). Explicit start or distance lists keep the listed steps.
+ */
+export const fittedTrail = (tpStep: number, slStep: number) => ({ startStep: Math.max(1, Math.round(tpStep / 2)), baseStep: slStep })
+export const usesFittedTrail = (settings: Record<string, unknown>): boolean =>
+  (settings.strategyTrailFit ?? (settings.strategyTrailBaseSteps === undefined && settings.strategyTrailStartSteps === undefined)) === true
+
+/**
  * Overall limit on how wide a stop may be next to its take-profit: SL distance <= ratio x TP distance, both measured in
  * percent of the price with the round-trip cost already added. With a ratio of 2.5 a 1 % take-profit never carries a stop
  * wider than 2.5 %. It applies to every geometry and every range; a pair above the limit is never generated.
@@ -93,6 +102,8 @@ export interface StepSettings {
   trailBase: readonly number[]
   trailStart: readonly number[]
   trailRatios: readonly number[]
+  /** Start and distance follow each take-profit and stop instead of the two lists. */
+  trailFit: boolean
   /** Overall limit: SL distance <= maxSlTpRatio x TP distance (see `MAX_SL_TP_RATIO`). */
   maxSlTpRatio: number
 }
@@ -133,6 +144,7 @@ export function checkRangeSteps(raw: unknown, name: string, key: "tp" | "sl"): R
 export function checkStepSettings(settings: Record<string, unknown>): StepSettings {
   const unitPct = STEP_UNIT_DEFAULT_PCT
   if (settings.stepAddsCosts !== undefined && typeof settings.stepAddsCosts !== "boolean") throw new Error("stepAddsCosts must be boolean")
+  if (settings.strategyTrailFit !== undefined && typeof settings.strategyTrailFit !== "boolean") throw new Error("strategyTrailFit must be boolean")
   const ratios = pick(settings.strategyTrailRatios, "strategyTrailRatios", TRAIL_RATIO_DOMAIN, [TRAIL_RATIO_DEFAULT])
   return {
     unitPct, addsCosts: true,
@@ -141,6 +153,7 @@ export function checkStepSettings(settings: Record<string, unknown>): StepSettin
     trailBase: pick(settings.strategyTrailBaseSteps, "strategyTrailBaseSteps", TRAIL_BASE_DOMAIN, TRAIL_BASE_DEFAULT),
     trailStart: pick(settings.strategyTrailStartSteps, "strategyTrailStartSteps", TRAIL_START_DOMAIN, TRAIL_START_DEFAULT),
     trailRatios: ratios,
+    trailFit: usesFittedTrail(settings),
     maxSlTpRatio: checkMaxSlTpRatio(settings.strategyMaxSlTpRatio),
   }
 }
@@ -167,9 +180,10 @@ export function stepGeometries(range: StrategyRange, steps: StepSettings, modes:
   for (const tpStep of steps.tp[range]) for (const slStep of steps.sl[range]) {
     if (!slWithinCap(distance(tpStep), distance(slStep), steps.maxSlTpRatio)) continue
     if (modes.includes("fixed")) out.push({ range, tpStep, slStep, exitMode: "fixed" })
-    for (const startStep of steps.trailStart) {
+    const fitted = steps.trailFit ? fittedTrail(tpStep, slStep) : undefined
+    for (const startStep of fitted ? [fitted.startStep] : steps.trailStart) {
       if (!(startStep < tpStep)) continue
-      for (const baseStep of steps.trailBase) {
+      for (const baseStep of fitted ? [fitted.baseStep] : steps.trailBase) {
         if (!trailCanAct(tpStep, slStep, baseStep, STEP_UNIT_DEFAULT_PCT, extra)) continue
         if (modes.includes("bracket-trail-fixed")) out.push({ range, tpStep, slStep, exitMode: "bracket-trail-fixed", trail: { startStep, baseStep } })
         if (modes.includes("bracket-trail-dynamic")) for (const ratio of steps.trailRatios) {

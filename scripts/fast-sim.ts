@@ -14,9 +14,10 @@ import {appendFileSync, readFileSync, writeFileSync} from 'node:fs'
 import {getHeapStatistics} from 'node:v8'
 import {readFile, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
-import {TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG} from '../core/engine'
+import {TradingEngine, DEFAULT_ENGINE_SETTINGS, NEW_RUNTIME_STAGES, STEP_ENGINE_CATALOG} from '../core/engine'
 import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
+import {maxHoldSteps} from '../core/min-hold'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
 import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomesForCount, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
@@ -186,7 +187,7 @@ async function main() {
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
-    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', stageWindowScope: DEFAULT_ENGINE_SETTINGS.stageWindowScope, catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
+    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, ...NEW_RUNTIME_STAGES, catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
     engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting
@@ -263,7 +264,11 @@ async function main() {
               if (t.reason === 'take_profit') check('take-profit exits reached the take-profit distance', move >= cfg.takeprofit * 100 - 1e-9, () => `${t.id} move ${move} tp ${cfg.takeprofit * 100}`)
               if (t.reason === 'stop_loss') check('stop-loss exits reached the stop-loss distance', move <= -cfg.stoploss * 100 + 1e-9, () => `${t.id} move ${move} sl ${cfg.stoploss * 100}`)
               if (t.reason === 'trailing_stop') check('trailing exits only in trailing modes', cfg.exitMode !== 'fixed', () => `${t.id} ${cfg.exitMode}`)
-              if (t.reason === 'max_hold') check('max-hold exits waited the hold limit', (t.closedAt - t.openedAt) / 60000 >= (cfg.maxHoldMinutes ?? 240) - 1, () => `${t.id}`)
+              if (t.reason === 'max_hold') {
+                // An automatic maximum is one of its candidates, so the exit must fall on one of them and not merely after the shortest.
+                const held = (t.closedAt - t.openedAt) / 60000, limit = cfg.maxHoldMinutes ?? 240
+                check('max-hold exits waited the hold limit', cfg.autoMaxHold ? maxHoldSteps(limit).some(step => held >= step - 1 && held <= step + 1) : held >= limit - 1, () => `${t.id} held ${held} of ${limit}`)
+              }
               if (cfg.exitMode === 'bracket-trail-fixed' || cfg.exitMode === 'bracket-trail-dynamic') {
                 // The trailing stop is never looser than the initial stop. Exits are judged on candle closes, so a position can lose more than its stop only by the move of the closing candle itself
                 // (the previous close was still inside the stop). A one-minute spike of 2 % is real data, not a defect.

@@ -16,6 +16,7 @@ import { MICRO_ADX_PULLBACK, microAdxPullbackState } from "./adx-pullback.ts";
 
 import { ENSEMBLE_IDS, ensembleState, ensembleUsesBtc } from "./ensemble-sources.ts";
 import { STRUCTURE_IDS, structureState } from "./structure-sources.ts";
+import { FLOW_IDS, flowState, flowUsesBtc } from "./flow-sources.ts";
 import { isRelateInd } from "./origin/indications/relate-ids.ts";
 import { isBreakRelInd } from "./origin/indications/break-config.ts";
 import { RANGE_FAMILY_PREFIXES } from "./origin/indications/range-families.ts";
@@ -79,6 +80,12 @@ export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[
      const btc=marketBars.find(peer=>peer.sym==="BTC-USDT"&&peer.sym!==symbol);
      available[id]=supportsTacticTimeframe(id,tfMin)&&(!ensembleUsesBtc(id)||!!btc);
      states[id]=available[id]?ensembleState(id,k,btc,stream):new Int8Array(b.n);
+     continue;
+   }
+   if (FLOW_IDS.has(id)) {
+     const btc = flowUsesBtc(id) ? marketBars.find(peer => peer.sym === "BTC-USDT" && peer.sym !== symbol) : undefined;
+     available[id] = supportsTacticTimeframe(id, tfMin) && (!flowUsesBtc(id) || !!btc);
+     states[id] = available[id] ? flowState(id, k, btc, stream) : new Int8Array(b.n);
      continue;
    }
    if (STRUCTURE_IDS.has(id)) {
