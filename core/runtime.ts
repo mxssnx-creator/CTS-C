@@ -1,3 +1,4 @@
+import { pollPause } from './poll-pause.mjs'
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
 import { getHeapStatistics } from 'node:v8'
@@ -22,21 +23,18 @@ interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:
 const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,symbolSelection:UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:UNIVERSE_DEFAULTS.minQuoteVolume,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
-const KLINE_INTERVAL_FLOOR_MS = 250
-const KLINE_INTERVAL_DEFAULT_MS = 1050
-/** Leave slack inside the minute so every symbol still gets its closed candle when one read is slow. */
-const KLINE_CYCLE_BUDGET_MS = 55_000
+/** BingX answers kline reads with `x-ratelimit-requests-remain: 499` and `x-ratelimit-requests-expire: 10000` (VST and mainnet, 24 Dec
+ * 2026): 500 reads in ten seconds. The fastest pace here is a fifth of that. */
+const KLINE_INTERVAL_FLOOR_MS = 100
+/** An entry signal expires 30 s after its candle closed, so every symbol must be read well inside that time, not just inside the minute. */
+const KLINE_CYCLE_BUDGET_MS = 15_000
+const KLINE_INTERVAL_MAX_MS = 1050
 const explicitKlineInterval = Number(process.env.CTS_KLINE_INTERVAL_MS)
-/**
- * Public klines default to one request per second. That pace cannot refresh more than about 52 symbols inside the
- * budget, so a larger book (including the 80-symbol x01 run) tightens only the kline queue. An explicit
- * CTS_KLINE_INTERVAL_MS of at least 250 ms still wins. The ticker stays on the documented one-per-second schedule.
- */
+/** Spacing of the public kline reads. An explicit CTS_KLINE_INTERVAL_MS of at least 100 ms wins. The ticker keeps one read per second. */
 export function klineIntervalForSymbolCount(symbolCount: number, explicit = explicitKlineInterval): number {
   if (Number.isFinite(explicit) && explicit >= KLINE_INTERVAL_FLOOR_MS) return explicit
   const count = Number.isInteger(symbolCount) && symbolCount > 0 ? symbolCount : 1
-  if (count * KLINE_INTERVAL_DEFAULT_MS <= KLINE_CYCLE_BUDGET_MS) return KLINE_INTERVAL_DEFAULT_MS
-  return Math.max(KLINE_INTERVAL_FLOOR_MS, Math.floor(KLINE_CYCLE_BUDGET_MS / count))
+  return Math.min(KLINE_INTERVAL_MAX_MS, Math.max(KLINE_INTERVAL_FLOOR_MS, Math.floor(KLINE_CYCLE_BUDGET_MS / count)))
 }
 export function marketClientOptions(symbolCount: number): ClientOptions {
   return {minRequestIntervalMs:45,pacePublicMarket:true,klineIntervalMs:klineIntervalForSymbolCount(symbolCount)}
@@ -195,19 +193,22 @@ export class TerminalRuntime {
   }
   shutdown(){this.stopTradeStream();clearInterval(this.heartbeat);if(this.leased&&!this.leaseLost&&this.store.ownsLease(this.owner)){this.persist();this.store.releaseLease(this.owner)}clearTimeout(this.timer);clearTimeout(this.executionTimer);this.leased=false;this.leaseLost=true;this.control.running=false}
   serial<T>(operation:()=>Promise<T>): Promise<T> { const next=this.sequence.catch(()=>{}).then(operation); this.sequence=next; return next }
+  private checkpointMs=0
   private persist(events: EngineEvent[] = [],force=true) {
     this.ensureLease();retainEvents(this.bufferedEvents,events)
     if(!force&&this.engine.intentRevision===this.checkpointIntentRevision){
       const elapsed=Date.now()-this.checkpointAt
-      if(elapsed<5000)return
+      // A checkpoint blocks trading while it is written: space it by its own cost.
+      if(elapsed<pollPause(this.checkpointMs,15_000))return
       const cold=this.control.warmed.length<this.engine.managedSymbols().length
       if(elapsed<30000&&cold&&!this.executor.lots?.().some(lot=>lot.quantity>1e-10))return
     }
+    const began=performance.now()
     const metadata=this.engine.checkpointPayload(),settings=this.engine.settings
     if(this.store.hasLaneCheckpoint())this.store.saveLaneCheckpoint(metadata,this.engine.checkpointLanes(),this.bufferedEvents,settings,()=>this.ensureLease())
     else this.store.migrateLaneCheckpoint(metadata,this.engine.checkpointLanes(true),this.bufferedEvents,settings,()=>this.ensureLease())
     this.engine.checkpointSaved();this.store.set('control',this.control)
-    this.bufferedEvents=[];this.checkpointAt=Date.now();this.checkpointIntentRevision=this.engine.intentRevision
+    this.bufferedEvents=[];this.checkpointAt=Date.now();this.checkpointMs=performance.now()-began;this.checkpointIntentRevision=this.engine.intentRevision
   }
   async start(options:{symbols?:string[]}={}) {
     this.ensureLease()

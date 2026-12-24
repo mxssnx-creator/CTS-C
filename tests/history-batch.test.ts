@@ -18,12 +18,13 @@ test('history batches default to the 64-candle cap and grow, shrink and cap with
 })
 
 test('kline pacing stays at one per second until the book cannot finish inside the minute', () => {
-  assert.equal(klineIntervalForSymbolCount(50), 1050)
-  assert.equal(klineIntervalForSymbolCount(80), 687, '80 reads at 687 ms finish inside the 55 s budget')
-  assert.equal(klineIntervalForSymbolCount(80) * 80 <= 55_000, true)
-  assert.equal(klineIntervalForSymbolCount(500), 250, 'the queue never goes below the 250 ms floor')
-  assert.equal(klineIntervalForSymbolCount(80, 400), 400, 'an explicit interval of at least 250 ms wins')
-  assert.equal(klineIntervalForSymbolCount(80, 100), 687, 'a value under 250 ms is ignored')
+  assert.equal(klineIntervalForSymbolCount(50), 300, '50 symbols are read in 15 s, inside the 30 s life of an entry signal')
+  assert.equal(klineIntervalForSymbolCount(5), 1050)
+  assert.equal(klineIntervalForSymbolCount(100), 150)
+  assert.equal(klineIntervalForSymbolCount(80) * 80 <= 15_000, true)
+  assert.equal(klineIntervalForSymbolCount(500), 100, 'the queue never goes below the 100 ms floor')
+  assert.equal(klineIntervalForSymbolCount(80, 400), 400, 'an explicit interval of at least 100 ms wins')
+  assert.equal(klineIntervalForSymbolCount(80, 50), 187, 'a value under 100 ms is ignored')
 })
 
 test('the default batch grows although every engine call has a fixed cost', () => {

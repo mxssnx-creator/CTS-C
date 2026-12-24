@@ -59,6 +59,14 @@ function quantityAtPrecision(value: number, precision: number, round: "up" | "do
 }
 // Choose entry lot units that can also express the configured relative add.
 // Rounding each addition independently changes Block/DCA volume ratios.
+/** An addition is sized by value, so its quantity follows the price and rarely falls on an exchange lot step. It may be rounded by this
+ * share; a contract too coarse for that still refuses the addition, because its intended ratio cannot be placed. */
+const ADD_ROUNDING=.025
+/** The nearest lot step, or the next one up when the nearest is below the exchange minimum. */
+function addedQuantity(requested:number,price:number,contract:Pick<Contract,'quantityPrecision'|'minQuantity'|'minNotional'>):number{
+  const up=quantityAtPrecision(requested,contract.quantityPrecision,'up'),down=quantityAtPrecision(requested,contract.quantityPrecision,'down')
+  return requested-down<=up-requested&&down+EPSILON>=contract.minQuantity&&down*price+EPSILON>=contract.minNotional?down:up
+}
 function relativeLotQuantum(...ratios:number[]):number {
   const gcd=(a:number,b:number):number=>b?gcd(b,a%b):a
   let quantum=1
@@ -430,9 +438,9 @@ export class DemoExecutor {
     const requested=intent.requestedQuantity*(intent.kind==='add'?(owned?.entryQuantityScale??1):1)
     const quantum=intent.kind==='entry'?relativeLotQuantum(allocation,allocation*(intent.minimumAddRatio??1)):1
     const baseMinimum=Math.max(requested/allocation,contract.minQuantity/minimumRatio,contract.minNotional/intent.price/minimumRatio)
-    const openingQuantity=intent.kind==='close'?0:intent.kind==='add'?quantityAtPrecision(requested,contract.quantityPrecision,'up'):
+    const openingQuantity=intent.kind==='close'?0:intent.kind==='add'?addedQuantity(requested,intent.price,contract):
       quantityAtPrecision(Math.ceil(baseMinimum*10**contract.quantityPrecision/quantum-1e-9)*quantum/10**contract.quantityPrecision*allocation,contract.quantityPrecision,'up')
-    if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,Math.abs(requested)*1e-9))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
+    if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,requested*ADD_ROUNDING))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
     if(intent.kind==='add'&&(openingQuantity+EPSILON<contract.minQuantity||openingQuantity*intent.price+EPSILON<contract.minNotional))throw new Error('Scaled addition is below the exchange minimum; its intended ratio cannot be placed')
     if(intent.kind!=='close'){
       const tick=10**-contract.pricePrecision

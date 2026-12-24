@@ -70,6 +70,8 @@ test('status requests keep five seconds apart and back off when the answer is sl
   assert.equal(pollPause(20), 5000)
   assert.equal(pollPause(1500), 15_000)
   assert.equal(pollPause(30_000), 60_000)
+  assert.equal(pollPause(1300, 15_000), 13_000, 'checkpoints')
+  assert.equal(pollPause(9000, 15_000), 15_000)
 })
 
 test('observation stops when the owned server exits instead of retrying forever', async () => {

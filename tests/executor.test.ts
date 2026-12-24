@@ -241,6 +241,21 @@ test('relative sizing stays exact when the exchange minimum falls between lot st
  assert.equal(venue.canceled.length,canceled);assert.equal(executor.lots()[0].protection,'active')
 })
 
+test('an addition sized by value is placed at the nearest lot step instead of being refused',async t=>{
+ const store=new StateStore(':memory:');t.after(()=>store.close())
+ const venue=new Venue(),executor=new DemoExecutor(store,venue)
+ const entry=intent({requestedQuantity:2,minimumAddRatio:.5})
+ assert.equal(status(await executor.process([entry]),entry.id),'acknowledged')
+ // Half the entry value after a price fall of 0.25 percent, as the x02 run asked for on ZIL.
+ for(const [id,requestedQuantity] of [['add-down',1.0022],['add-up',1.0078]] as const){
+  const add={...entry,id,kind:'add' as const,requestedQuantity}
+  assert.equal(status(await executor.process([add]),add.id),'acknowledged')
+ }
+ assert.deepEqual(venue.markets().slice(1).map(order=>Number(order.quantity)),[1.002,1.008])
+ assert.ok(Math.abs(executor.lots()[0].quantity-4.01)<1e-12)
+ assert.equal(executor.lots()[0].protection,'active')
+})
+
 test("actual fills create owned lots and native brackets exactly once", async (t) => {
   const store = new StateStore(":memory:"); t.after(() => store.close())
   const venue = new Venue(), executor = new DemoExecutor(store, venue)

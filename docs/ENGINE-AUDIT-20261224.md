@@ -49,6 +49,18 @@ Status queries: on the x02 demo with about 420,000 Sets the launcher's query eve
 trading for over a second each time (an open dashboard adds the same again). Both now wait ten times as long as the last answer took,
 five seconds at least and one minute at most. The content of the answer is unchanged.
 
+Orders on the x02 demo, 24 Dec 2026 (50 symbols, two closed trades, both ZIL):
+
+- **Every scaled addition of an owned lot was refused** (three of three; a fourth, on PUMP, had no filled entry). An addition is sized by
+  value, so its quantity follows the price and rarely falls on a lot step, while the check allowed one part in a billion. The exchange
+  held 58% of the simulated quantity and missed the averaged entry price. Additions now go to the nearest lot step, at most 2.5% off.
+- **Entries came too late.** Candles were read once per second, so 50 symbols took 52 s, while an entry signal expires after 30 s: only 5
+  to 26 of 50 symbols were current at a time, one of three entries expired, and the other two were sent 18 and 26 s after the candle
+  closed. BingX reports a limit of 500 reads in ten seconds on both servers (`x-ratelimit-requests-remain`). A pass over all symbols now
+  takes 15 s, with 100 ms between reads at the fastest.
+- **Checkpoints took 25% of the server's time** once warm, more than a second every five seconds. They are now spaced by ten times their
+  own duration, 15 s at most. A checkpoint is still written at once when an order intent changes.
+
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
 ```
