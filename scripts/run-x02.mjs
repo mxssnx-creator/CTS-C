@@ -6,6 +6,7 @@ import { loadEnvFile } from 'node:process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES, validWarmupCount } from '../core/history-policy.mjs'
+import { pollPause } from '../core/poll-pause.mjs'
 import { restrictionFromArgs, universeFromArgs, presetFromArgs, warmPacingFromArgs, flagIn } from './launcher-flags.mjs'
 
 /** 120 s; a large checkpoint restores slower (1.8 GB took 231 s), so `CTS_STARTUP_TIMEOUT_MS` may raise it, never lower it. */
@@ -130,6 +131,7 @@ export function writeObservation(directory, status) {
 export async function observeRuntime({ request, isRunning, isStopping, publish, sleep, warn }) {
   while (!isStopping()) {
     if (!isRunning()) throw new Error('Server stopped unexpectedly; inspect runtime-server.log')
+    const began = performance.now()
     try {
       const { result } = await request('/api/terminal')
       if (!isStopping()) publish(result)
@@ -137,9 +139,9 @@ export async function observeRuntime({ request, isRunning, isStopping, publish, 
       if (isStopping()) break
       if (!isRunning()) throw new Error('Server stopped unexpectedly; inspect runtime-server.log')
       // Observation/auth/network failures must not terminate the trading server.
-      warn('Status observation unavailable; retrying in 5 seconds')
+      warn('Status observation unavailable; retrying')
     }
-    if (!isStopping()) await sleep(5000)
+    if (!isStopping()) await sleep(pollPause(performance.now() - began))
   }
 }
 

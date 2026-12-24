@@ -45,6 +45,10 @@ size, but the rule aimed at 10 ms per batch and therefore shrank to one or two c
 same trap (7,200 candles: 80.6 s, now 5.9 s). Batches now double up to 64 candles as long as they stay within the 100 ms slice. Engine
 state and lanes are identical for every batch size tried (hashes 07cb69463cb55cbd and cf4c8bbc847ca72c for 2,400 and 7,200 candles).
 
+Status queries: on the x02 demo with about 420,000 Sets the launcher's query every five seconds took 32% of the server's time and blocked
+trading for over a second each time (an open dashboard adds the same again). Both now wait ten times as long as the last answer took,
+five seconds at least and one minute at most. The content of the answer is unchanged.
+
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
 ```
