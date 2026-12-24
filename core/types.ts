@@ -20,14 +20,18 @@ export interface StrategyConfig {
   range?: StrategyRange; tpStep?: number; slRatio?: number; exitMode?: ExitMode
   /** Static step geometry (catalog version 5): one step is `stepUnitPct` percent of the entry price. */
   slStep?: number; stepUnitPct?: number; trailStartPct?: number; trailRatio?: number
-  roundTripCostPct?: number; maxHoldMinutes?: number; trailDistancePct?:number
+  roundTripCostPct?: number; maxHoldMinutes?: number;
+  /** The take-profit waits this long; with `autoMinHold` it is the longest wait a Set may choose. */
+  minHoldMinutes?: number; autoMinHold?: true;
+  /** `maxHoldMinutes` is the longest maximum hold; the Set chooses among it, half and a quarter of it from its own closes. */
+  autoMaxHold?: true; trailDistancePct?:number
   indicationSourceId?:string
   autoPfFloor?:number
   cashPfGates?:boolean
   adaptiveTiming?: boolean
   autoPfPolicy?: AutoPfPolicy
   execProfile?: ExecProfile["id"]
-  branch?: { geometryId: string; ancestors: readonly { configId: string; coordination: Coordination }[]; windows?: Partial<Record<EvaluationStage, BlockPolicy>> }
+  branch?: { geometryId: string; ancestors: readonly { configId: string; coordination: Coordination }[]; windows?: Partial<Record<EvaluationStage, BlockPolicy>>; relateStart?: RelateStart }
   stageLastN?: ConfigLastN
   /** Maximum peak-to-trough sum of net-return percentage points in this lane's gate window. Not account drawdown. */
   maxWindowDrawdownPct?:number
@@ -38,7 +42,12 @@ export interface PseudoPosition {
   status: "open" | "closed"; result?: number; exit_time?: string; exit_price?: number
   direction?: Direction; indication_type?: string
 }
-export type StageWindowScope = "context" | "config" | "both"
+/**
+ * Which closes a stage window reads. `context`: this symbol's own. `config`, `both`: its own and those of all symbols, both must
+ * pass. `shared`: its own once it has enough of them, before that those of the same configuration, stage, coordination and
+ * direction on all symbols. A shared proof moves a Set up to Exec in simulation; it never funds a real order.
+ */
+export type StageWindowScope = "context" | "config" | "both" | "shared"
 export interface EngineSettings {
   stageBlocks?: Partial<Record<"base"|"main"|"real",BlockPolicy>>;
   liveEntryMode?:'independent'|'real-mirror'
@@ -53,7 +62,7 @@ export interface EngineSettings {
   /** Minimum own closed outcomes required for each stage and Exec End PF check. */
   stageMinSamples?:number
   stageEdgeEnabled?:boolean
-  /** Lifetime edge, as in CTS-K-N. After this many closes, a lane keeps sampling but stops promoting and stops executing while its lifetime PF is below `edgeMinPF`. 0 disables. */
+  /** Lifetime edge, as in CTS-K-N. After this many closes, a lane keeps sampling but stops promoting (and so stops executing) while its lifetime return PF is below `edgeMinPF`. 0 or absent disables. */
   edgeMinSamples?: number
   /** Lifetime PF required once `edgeMinSamples` is reached. Default 1: a net-losing lane takes no further promotion. */
   edgeMinPF?: number
@@ -77,6 +86,8 @@ export interface EngineSettings {
   maxSamples: number
 }
 export type RelateStepMode = "loss" | "wins"
+/** The stage where a path entered Relate, and the parent losses it waits for. Later stages follow their own parent. */
+export type RelateStart = Readonly<{ stage: EvaluationStage; losses: number }>
 export interface RelateSettings {
   enabled: boolean
   /** N: most increases a relation can accumulate. */
@@ -85,6 +96,11 @@ export interface RelateSettings {
   ratio: number
   /** "loss": every losing order raises the next one by X until a win, at most N rounds; a series that loses all N rounds restarts at base. "wins": the same ladder climbed by consecutive wins. Absent means "wins" (checkpoints from before this setting). */
   stepMode?: RelateStepMode
+  /**
+   * Independent Relate Sets, one per listed count: skip entries until the parent Set has lost this many closes in a row,
+   * then open every entry until the parent closes a trade that is not a loss. 0 never waits. Exec branches only.
+   */
+  startAfterLosses?: number[]
   /** Evaluate only historical outcomes following the exact same ladder level. */
   evidenceMode?: "overall" | "level"
   lastN: number
@@ -107,10 +123,10 @@ export interface StepVerdict {
   step: number; samples: number; required: number; profitFactor: number | null; state: "warming" | "unknown" | "held" | "qualified"
 }
 export interface EntryFill { price: number; quantity: number; timestamp: number; kind: "entry" | "block" | "dca" }
-export interface EndGateCheck {count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;blockPolicyKey?:string;windowScope?:StageWindowScope;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
+export interface EndGateCheck {count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;blockPolicyKey?:string;windowScope?:StageWindowScope;shared?:true;configWindow?:GateProof["configWindow"];autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number}
 export interface EndGateProof extends EndGateCheck {checkedAt:number;checks?:EndGateCheck[]}
 export type EdgeEvidence = Readonly<{count:number; profit:number; loss:number}>
-export interface GateProof {edge?:EdgeEvidence;directAdmission?:true;stage:Stage;laneId:string;count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof;continuation?:EndGateProof}
+export interface GateProof {edge?:EdgeEvidence;directAdmission?:true;stage:Stage;laneId:string;count:number;required:number;pfSampleCount?:number;minPF:number;profitFactor:number|null;pfState:ProfitFactorState;qualified:boolean;checkedAt:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;windowScope?:StageWindowScope;/** Passed on closes of all symbols because this Set has too few of its own. */shared?:true;configWindow?:{count:number;pfSampleCount?:number;profitFactor:number|null;pfState?:ProfitFactorState;qualified:boolean;minPF?:number;profit?:number|null;loss?:number|null;autoPf?:AutoPfEvidence;drawdownPct?:number;maxDrawdownPct?:number};autoPf?:AutoPfEvidence;endGate?:EndGateProof;continuation?:EndGateProof}
 interface SettledCohort {
   closed:number;profit:number;loss:number;netPnl:number
   /** Optional because earlier checkpoints only kept net cash, not gross cash gains and losses. */
@@ -133,6 +149,8 @@ export interface PaperPosition {
   /** Base, Main or Real entry that actually opened at least one qualifying child. */
   progressionProof?: GateProof
   parentPositionId?:string
+  /** Entry taken from a parent that was not promoting at that moment: evidence for this Set only, never validated or funded. */
+  observation?:true
   admission?:GateProof[]
   sizing?: { baseBudget: number; block: EngineSettings["coordinations"]["block"]; dca: EngineSettings["coordinations"]["dca"] }
   /** Prices at the successive causal shadow triggers, indexed by step. */
@@ -141,6 +159,11 @@ export interface PaperPosition {
   blockRoundLevel?: number
   peak: number; lastAddPrice: number; addedSteps: number; costPct: number; takeProfitPct: number; stopLossPct: number
   exitMode: ExitMode; maxHoldMinutes: number; notional: number
+  minHoldMinutes?: number
+  /** Net return at the take-profit for every shorter minimum hold (automatic minimum hold only). */
+  holdTrial?: (number | null)[]
+  /** Net return when every shorter maximum hold would have ended (automatic maximum hold only). */
+  maxHoldTrial?: (number | null)[]
   trailingBasis?: "peak" | "entry"
   trailingReferencePrice?: number
   trailDistancePct?:number;trailingActive?:boolean;trailingStopPrice?:number;/** Price of the last dynamic bracket-trailing stop update. */trailingAnchor?:number;exitPolicyVersion?:number
@@ -157,14 +180,16 @@ export interface ClosedTrade {
   progressionProof?: GateProof
   admission?:GateProof[]
   parentPositionId?:string
+  /** Entry taken from a parent that was not promoting at that moment: evidence for this Set only, never validated or funded. */
+  observation?:true
 }
 export interface LaneState {
   cashPfBudget?:number
   timing?: import("./set-timing").SetTiming
+  minHold?: import("./min-hold").MinHoldState
+  maxHold?: import("./min-hold").MinHoldState
   /** One observation stream for Base policies that do not affect entries or exits. */
   baseObservation?:true
-  /** Samples the next stage so only a window that clears its own floor becomes a Set. */
-  stageProbe?:true
   /** Internal Normal reference, never funded or counted as active Live execution. */
   calculationOnly?: boolean;
   blockRound?: { closed:number; sum:number; net:number; level:number; pauseRemaining:number; rounds:number };
@@ -175,8 +200,6 @@ export interface LaneState {
   config: StrategyConfig; samples: number[]; closedCount: number; wins: number; netPnl: number; grossProfit: number; grossLoss: number
   /** Timestamped prefix of samples. Older checkpoints may have exact-lane returns only. */
   sampleTimes?: number[]
-  /** This Set's own Relate closes, newest first. Probe window samples are not this tape. */
-  relateTape?: number[]
   /** Upper bound for the untimed suffix of samples restored from an older checkpoint. */
   untimedSamplesThrough?: number
   open?: PaperPosition; admittedAt?: number; lastTimestamp: number; admissionCount: number
@@ -213,6 +236,8 @@ export interface ExecutionIntent {
   id: string; connectionId: string; laneId: string; configId: string; symbol: string; direction: Direction
   kind: "entry" | "add" | "close"; positionId: string; requestedQuantity: number
   timestamp: number; price: number; notional: number; takeProfitPct: number; stopLossPct: number; exitMode: ExitMode
+  /** A minimum hold is set: no resting take-profit order, the engine closes it. */
+  engineTakeProfit?: true
   source: "real-qualified" | "exec-qualified"; status: "pending" | "acknowledged" | "rejected"
   exchangeOrderId?: string; error?: string
   qualificationId?:string

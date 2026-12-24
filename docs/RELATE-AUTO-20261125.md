@@ -116,3 +116,15 @@ node --import tsx scripts/relate-sweep.ts DAYS_DIR DAYS_SCENARIO WIDE_DIR WIDE_S
 The harness records each relation's trade sequence once at neutral volume and the ancestor tape inherited at every
 entry, then re-prices every variant offline with the engine's own `relateAllocation`. Variants are fitted on the early
 days and judged on later days of the same symbols and on other symbols.
+
+## Start after N losses (`relateStartAfterLosses`, 24 December 2026)
+
+A list from 0 to 5; default `[0]`, which opens every entry as before. Each count is its own Relate Set at Main, Real and Exec, with its own
+identity, trades and evidence, so adding a count never restarts a sibling.
+
+- The Set counts the losses its **parent** Set has just closed in a row. The parent trades every entry, so skipped positions are still observed.
+- With N reached it opens every entry until the parent closes a trade that is not a loss. Then it waits again.
+- It does not raise volume. The loss or win ladder above is separate.
+- The run is read from saved closes, so it survives a restart. The decision counter reports the wait as `relate-wait`.
+
+Which sources earn after losses was screened for all start counts at once; the result is in `trend-break-research.md`.

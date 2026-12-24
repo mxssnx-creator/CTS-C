@@ -1,5 +1,9 @@
 "use client"
+import { MIN_HOLD_STEPS, type HoldByTp } from "../../core/min-hold"
+import { useState } from "react"
 import { MultiChoice } from "./multi-choice"
+import { AUTO_PF_DEFAULTS, AUTO_PF_STEP_FIELDS, type AutoPfByTp } from "@/core/auto-pf"
+import { AUTO_PF_FIELDS } from "@/core/settings-schema"
 import { resolveTradingCostPct } from "@/core/metrics"
 import { MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_RANGES, STEP_UNIT_DEFAULT_PCT, TRAIL_BASE_DOMAIN, TRAIL_RATIO_DOMAIN, TRAIL_START_DOMAIN, slWithinCap } from "@/core/step-geometry"
 
@@ -67,10 +71,13 @@ export function StepGeometryControls({ draft, change }: { draft: Record<string, 
         </div>
       )})}
       <div className="space-y-5 rounded-lg border border-[var(--terminal-border)] p-4">
-        <MultiChoice title="Trailing · base distance" description="The distance the trailing stop keeps from the peak. Every range uses the same trailing steps."
+        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={draft.strategyTrailFit === true} onChange={event => change("strategyTrailFit", event.target.checked)} />
+          <span><span className="block font-semibold">Fit trailing to each take-profit and stop</span>
+            <span className="terminal-muted">The trailing stop starts at half of the Set&apos;s own take-profit and keeps its own stop distance. Turn this off to choose fixed steps for every range.</span></span></label>
+        {draft.strategyTrailFit !== true && <><MultiChoice title="Trailing · base distance" description="The distance the trailing stop keeps from the peak. Every range uses the same trailing steps."
           values={TRAIL_BASE_DOMAIN} selected={list("strategyTrailBaseSteps")} onChange={value => change("strategyTrailBaseSteps", value)} format={value => `${value} · ${distance(value)}`} />
         <MultiChoice title="Trailing · start" description="The favourable move that arms the trailing stop. A start at or above a take-profit never produces a variant for that take-profit."
-          values={TRAIL_START_DOMAIN} selected={list("strategyTrailStartSteps")} onChange={value => change("strategyTrailStartSteps", value)} format={value => `${value} · ${distance(value)}`} />
+          values={TRAIL_START_DOMAIN} selected={list("strategyTrailStartSteps")} onChange={value => change("strategyTrailStartSteps", value)} format={value => `${value} · ${distance(value)}`} /></>}
         <MultiChoice title="Dynamic trailing · ratio" description="The stop moves only after price advanced this share of the distance between peak and stop beyond its last update; the same share of the move from the open sets the minimum range. 0.5 is the default."
           values={TRAIL_RATIO_DOMAIN} selected={list("strategyTrailRatios")} onChange={value => change("strategyTrailRatios", value)} format={value => `${Math.round(Number(value) * 100)}%`} />
       </div>
@@ -105,6 +112,94 @@ export function RangeMinPFControls({ draft, change }: { draft: Record<string, un
           </label>
         ))}
       </div>
+    </fieldset>
+  )
+}
+
+const AUTO_PF_LABELS: Record<keyof typeof AUTO_PF_STEP_FIELDS, string> = {
+  fallback: "Floor", adjustment: "Adjustment", minSamples: "Minimum closes", history: "Closes used", recalcEvery: "Recalculate every", max: "Maximum",
+}
+/**
+ * Auto PF of one range or one TP step. An empty value uses the range's own value and then the global one. Every Set keeps
+ * calculating from its own closes: a row changes the calculation of its own range and step only.
+ */
+export function AutoPfByTpControls({ draft, change }: { draft: Record<string, unknown>; change: Change }) {
+  const [range, setRange] = useState<string>(STEP_RANGES[0])
+  const [step, setStep] = useState("")
+  const rows = (draft.autoPfByTp ?? {}) as AutoPfByTp
+  const key = step.trim() === "" ? range : `${range}:${Number(step)}`
+  const set = (row: string, field: string, raw: string) => {
+    const next: Record<string, number> = { ...rows[row] }
+    if (raw.trim() === "") delete next[field]; else next[field] = Number(raw)
+    const all: AutoPfByTp = { ...rows }
+    if (Object.keys(next).length) all[row] = next; else delete all[row]
+    change("autoPfByTp", all)
+  }
+  return (
+    <fieldset className="space-y-3 text-xs" aria-label="Auto PF by TP step">
+      <legend className="font-semibold">Auto PF by range and TP step</legend>
+      <p className="terminal-muted">Each range and TP step can use its own Auto PF. Leave a value empty to use the range value, then the global one.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label>Range <select className="terminal-input" aria-label="Auto PF range" value={range} onChange={event => setRange(event.target.value)}>
+          {STEP_RANGES.map(value => <option key={value} value={value}>{value}</option>)}
+        </select></label>
+        <label>TP step <input className="terminal-input w-20" aria-label="Auto PF TP step" type="number" min={1} step={1} placeholder="All" value={step} onChange={event => setStep(event.target.value)} /></label>
+        <button type="button" className="underline disabled:opacity-50" disabled={key in rows || step.trim() !== "" && (!Number.isInteger(Number(step)) || Number(step) < 1)}
+          onClick={() => change("autoPfByTp", { ...rows, [key]: { adjustment: Number(draft.autoPfAdjustment ?? AUTO_PF_DEFAULTS.autoPfAdjustment) } })}>Add</button>
+      </div>
+      {Object.entries(rows).map(([row, values]) => <div key={row} className="flex flex-wrap items-end gap-3">
+        <span className="font-semibold">{row.replace(":", " TP ")}</span>
+        {(Object.keys(AUTO_PF_LABELS) as (keyof typeof AUTO_PF_LABELS)[]).map(field => {
+          const bounds = AUTO_PF_FIELDS.find(item => item.key === AUTO_PF_STEP_FIELDS[field])!
+          return <label key={field}><span className="block terminal-muted">{AUTO_PF_LABELS[field]}</span>
+            <input className="terminal-input w-24" aria-label={`${row} Auto PF ${AUTO_PF_LABELS[field].toLowerCase()}`} type="number" min={bounds.min} max={bounds.max} step={bounds.step}
+              placeholder="Global" value={values[field] ?? ""} onChange={event => set(row, field, event.target.value)} /></label>
+        })}
+        <button type="button" className="underline" onClick={() => { const next = { ...rows }; delete next[row]; change("autoPfByTp", next) }}>Remove</button>
+      </div>)}
+    </fieldset>
+  )
+}
+
+/** Maximum and minimum hold for one range or TP step. */
+export function HoldByTpControls({ draft, change }: { draft: Record<string, unknown>; change: Change }) {
+  const [range, setRange] = useState<string>(STEP_RANGES[0])
+  const [step, setStep] = useState("")
+  const rows = (draft.holdByTp ?? {}) as HoldByTp
+  const key = step.trim() === "" ? range : `${range}:${Number(step)}`
+  const set = (row: string, value: HoldByTp[string]) => {
+    const next = { ...rows }
+    if (Object.keys(value).length) next[row] = value; else delete next[row]
+    change("holdByTp", next)
+  }
+  return (
+    <fieldset className="mt-5 space-y-3 text-xs" aria-label="Hold times by TP step">
+      <legend className="font-semibold">Hold times by range and TP step</legend>
+      <p className="terminal-muted">The minimum hold delays only the take-profit. Stop loss and trailing stop act from the first bar. With Automatic, every Set picks 0, 5, 10, 20 or 30 minutes from its own closed trades, up to half the maximum. An automatic maximum lets every Set pick one, two or four times the native hold of its range. On an account the engine closes such a take-profit itself. Only the stop rests on the exchange.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label>Range <select className="terminal-input" aria-label="Hold range" value={range} onChange={event => setRange(event.target.value)}>
+          {STEP_RANGES.map(value => <option key={value} value={value}>{value}</option>)}
+        </select></label>
+        <label>TP step <input className="terminal-input w-20" aria-label="Hold TP step" type="number" min={1} step={1} placeholder="All" value={step} onChange={event => setStep(event.target.value)} /></label>
+        <button type="button" className="underline disabled:opacity-50" disabled={key in rows || step.trim() !== "" && (!Number.isInteger(Number(step)) || Number(step) < 1)}
+          onClick={() => set(key, { min: "auto" })}>Add hold times</button>
+      </div>
+      {Object.entries(rows).map(([row, values]) => <div key={row} className="flex flex-wrap items-end gap-3">
+        <span className="font-semibold">{row.replace(":", " TP ")}</span>
+        <label><span className="block terminal-muted">Maximum (minutes)</span>
+          <input className="terminal-input w-24" aria-label={`${row} maximum hold`} type="number" min={1} max={10080} step={1} disabled={values.max === "auto"}
+            placeholder={values.max === "auto" ? "Auto" : "Range"} value={typeof values.max === "number" ? values.max : ""}
+            onChange={event => { const { max: _max, ...rest } = values; set(row, event.target.value === "" ? rest : { ...rest, max: Number(event.target.value) }) }} /></label>
+        <label className="flex items-center gap-1 pb-1"><input type="checkbox" aria-label={`${row} automatic maximum hold`} checked={values.max === "auto"}
+          onChange={event => { const { max: _max, ...rest } = values; set(row, event.target.checked ? { ...rest, max: "auto" } : rest) }} />Automatic per Set</label>
+        <label><span className="block terminal-muted">Minimum</span>
+          <select className="terminal-input" aria-label={`${row} minimum hold`} value={values.min === undefined ? "" : String(values.min)}
+            onChange={event => { const { min: _min, ...rest } = values, raw = event.target.value; set(row, raw === "" ? rest : { ...rest, min: raw === "auto" ? "auto" : Number(raw) }) }}>
+            <option value="">{row.includes(":") ? "Same as range" : "None"}</option><option value="auto">Automatic per Set</option>
+            {[...new Set([...MIN_HOLD_STEPS, ...(typeof values.min === "number" ? [values.min] : [])])].sort((a, b) => a - b).map(minutes => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
+          </select></label>
+        <button type="button" className="underline" onClick={() => set(row, {})}>Remove</button>
+      </div>)}
     </fieldset>
   )
 }

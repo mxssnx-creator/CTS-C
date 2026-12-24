@@ -9,15 +9,23 @@ export type LastNGrid = Partial<Record<LegacyEvaluationStage, readonly number[]>
 export type ConfigLastN = Partial<Record<LegacyEvaluationStage, number>>
 
 export const EXEC_LONG_COUNTS = [10, 20, 30, 40, 50, 60] as const
-/** Additional fine option for selected child-stage windows; it does not change Base or Exec End counts. */
-const CHILD_LONG_COUNTS = [...EXEC_LONG_COUNTS,12] as const
+/** Long of selected windows by stage. 0 leaves the range out; Main and Real also have a short Long of 5, Main one of 12. */
+export function stageLongCounts(stage: EvaluationStage): readonly number[] {
+  return stage === "main" ? [0, 5, 10, 12, 20, 30, 40, 50, 60] : stage === "real" ? [0, 5, ...EXEC_LONG_COUNTS] : [0, ...EXEC_LONG_COUNTS]
+}
 const DEFAULT_SHORT_COUNTS = [4, 8, 12, 16] as const
 const BASE_SHORT_COUNTS = [4, 6, 8, 9, 12, 15] as const
 const BASE_SHORT_MIGRATION: Record<number, number> = { 16: 15 }
 const EXTENDED_SHORT_COUNTS = [...DEFAULT_SHORT_COUNTS, 20, 24, 28, 30] as const
 export const EXEC_LAST_COUNTS = [0, 1, 2, 3, 4, 5] as const
 const NONZERO_EXEC_LAST_COUNTS = [1, 2, 3, 4, 5] as const
+/** `qualified`: a child Set collects only while its parent passes. `continuous`: it also observes every other entry of its own parent. */
+export const STAGE_FEEDS = ["qualified", "direct", "continuous"] as const
 export const EXEC_LONG_MODES = ["none", "inherit"] as const
+/** Long choices of a child-stage grid: "none" is Long 0, a number is that Long, "inherit" is the Long of the originating Base Set. */
+export type ExecLongChoice = typeof EXEC_LONG_MODES[number] | 5
+export const childLongChoices = (stage: Exclude<EvaluationStage, "base">): readonly ExecLongChoice[] => stage === "exec" ? EXEC_LONG_MODES : ["none", 5, "inherit"]
+export const childLong = (choice: ExecLongChoice, baseLong: number) => choice === "none" ? 0 : choice === "inherit" ? baseLong : choice
 export const EXEC_OUTCOMES = ["positive", "negative"] as const
 export const POSITIVE_EXEC_OUTCOME = ["positive"] as const
 export const NEGATIVE_EXEC_OUTCOME = ["negative"] as const
@@ -27,7 +35,7 @@ export const DEFAULT_EXEC_END_WINDOW = 20
 export type SelectedWindow = { tpStep?: number; long: number; short: number; last: number; shortPolarity: Polarity; minimalPolarity: Polarity; pause?: number; next?: number }
 type ShortLast = { short: readonly number[]; last: readonly number[]; shortOutcomes?: readonly Polarity[]; shortOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; lastOutcomes?: readonly Polarity[]; lastOutcomesByCount?: Partial<Record<number, readonly Polarity[]>>; selected?: readonly SelectedWindow[] }
 export type ExecWindows = { base: ShortLast & { long: readonly number[]; preferTpWindows?: boolean } } &
-  Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly typeof EXEC_LONG_MODES[number][] }>
+  Record<Exclude<EvaluationStage, "base">, ShortLast & { long: readonly ExecLongChoice[] }>
 /** Base keeps positive Short 6/9/12 and adds independent negative Short 4/8/12 Sets. */
 const SPEC_LONG = [10, 20, 30, 40, 50, 60] as const
 const specLast = { last: EXEC_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
@@ -118,9 +126,10 @@ function selectedStage(...selected: SelectedWindow[]) {
 
 // Stage-specific paper shortlist. The selected Pause routes remain separate
 // lanes; all lengths 1–5 stay valid without multiplying every stage combination.
-const baseSelection = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
-export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
-  base: {...baseSelection,long:selectedCounts(baseSelection.selected,"long")},
+const priorBase = selectedStage(signedWindow(0,0,0), signedWindow(50,-4,4,1), signedWindow(30,4,1), signedWindow(10,4,1,4))
+/** The new-runtime windows until 22 Dec 2026, still selectable. Saved settings keep their own windows. */
+export const PRIOR_DEFAULT_EXEC_WINDOWS: ExecWindows = {
+  base: {...priorBase,long:selectedCounts(priorBase.selected,"long")},
   // Explicit step tags apply only to matching static TP geometries. The
   // untagged lane continues collecting independent samples for every step.
   main: selectedStage(signedWindow(0,0,0), signedWindow(0,0,1),
@@ -133,6 +142,25 @@ export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
     {...signedWindow(20,-4,-2,2),tpStep:1}, {...signedWindow(0,0,3,3),tpStep:10},
     // Preserve the existing TP 8 recovery route outside the measured cohort.
     {...signedWindow(0,12,2),tpStep:8}),
+}
+/**
+ * A good longer record whose newest close lost. On 2.1 million closes in two periods these Base windows had the best later PF of
+ * 462 signed windows (0.69-0.82, against 0.52-0.65 for the former positive-Last choices). Through the whole pipeline they raised the
+ * later PF of Main and Real with more closes: `docs/STAGE-FEED-AUTO-PF-20261222.md`.
+ */
+const defaultBase = selectedStage(signedWindow(0,0,0), signedWindow(50,0,-1), signedWindow(50,8,-1), signedWindow(40,12,-1), signedWindow(30,12,-1),
+  // The strongest former Pause window keeps a separate Base Pause lane.
+  signedWindow(50,-4,4,1))
+/**
+ * Every parent feeds its direct 0/0/0 Set, one pullback Set and the TP-specific routes of the former shortlist. A further shared
+ * window (0/8/-1) reached the same PF at twice the memory, so it stays a choice in the Strategy Lab. Main and Real also have a Long 5
+ * Set (5/0/0), requested by the owner: about 40 % more Main and 58 % more Real closes, equal PF at Main, lower PF at Real.
+ */
+const pullbackChild = (stage: "main" | "real" | "exec") => selectedStage(signedWindow(0,0,0), ...(stage === "exec" ? [] : [signedWindow(5,0,0)]), signedWindow(0,12,-1),
+  ...PRIOR_DEFAULT_EXEC_WINDOWS[stage].selected!.filter(window => window.tpStep !== undefined))
+export const DEFAULT_EXEC_WINDOWS: ExecWindows = {
+  base: {...defaultBase,long:selectedCounts(defaultBase.selected,"long")},
+  main: pullbackChild("main"), real: pullbackChild("real"), exec: pullbackChild("exec"),
 }
 /** The 2,592-path research grid: Base Short 6 and 9, with Short 4 and 8 at later stages, and Last 1-3. */
 const compactShortLast = { short: COMPACT_SHORT_COUNTS, last: COMPACT_LAST_COUNTS, lastOutcomes: NEGATIVE_EXEC_OUTCOME }
@@ -200,8 +228,7 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
         const requestedMinimal = (item.minimalPolarity ?? "positive") as Polarity
         const pause = item.pause === undefined ? undefined : Number(item.pause)
         const next = item.next
-        const legalLong = (long === 0 && (stage !== "base" || short + last === 0)) ||
-          (stage === "main" ? CHILD_LONG_COUNTS : EXEC_LONG_COUNTS).some(count=>count===long)
+        const legalLong = stageLongCounts(stage).includes(long) && (long > 0 || stage !== "base" || short + last === 0)
         if (!legalLong || !stageShortCounts(stage).includes(short) || !(EXEC_LAST_COUNTS as readonly number[]).includes(last) ||
             !EXEC_OUTCOMES.includes(shortPolarity) || !EXEC_OUTCOMES.includes(requestedMinimal) || (short === 0 && shortPolarity !== "positive") ||
             (next !== undefined && (typeof next !== "number" || !Number.isSafeInteger(next) || next < 1 || next > 5 || last < 1 || pause !== undefined)) ||
@@ -266,8 +293,8 @@ export function checkExecWindows(raw: unknown, maxSamples = Infinity): ExecWindo
       ...(selected&&{selected}),
     }
     if (stage === "base") result.base = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, [0,...EXEC_LONG_COUNTS]), ...(fields.preferTpWindows===true?{preferTpWindows:true}:{}) }
-    else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:fields.long, EXEC_LONG_MODES) }
-    const baseLong = stage === "base" || result[stage].long.includes("inherit") ? Math.max(...result.base.long) : 0
+    else result[stage] = { ...windows, long: choices(fields.long===undefined?defaults.long:Array.isArray(fields.long)?fields.long.map(value => value === 0 ? "none" : value):fields.long, childLongChoices(stage)) }
+    const baseLong = stage === "base" ? Math.max(...result.base.long) : Math.max(...result[stage].long.map(choice => childLong(choice, Math.max(...result.base.long))))
     const required = selected ? selected.reduce((n, item) => Math.max(n, item.long + item.short + item.last), 0)
       : baseLong + short.at(-1)! + Math.max(...last)
     if (required > maxSamples) throw new Error(`Exec ${stage} windows exceed retained samples`)
@@ -309,7 +336,7 @@ export function execPathCount(windows: ExecWindows, tpStep?: number): number {
         continue
       }
       if(stage==="base"&&root===0)continue
-      const longs=stage==="base"?[root]:new Set(windows[stage].long.map(mode=>mode==="inherit"?root:0))
+      const longs=stage==="base"?[root]:new Set(windows[stage].long.map(choice=>childLong(choice,root)))
       let variants=0
       for(const long of longs)for(const short of w.short)for(const last of w.last){
         variants+=long+short+last===0?1:execShortOutcomesForCount(w,short).length*execLastOutcomesForCount(w,last).length
@@ -337,7 +364,9 @@ export function execLastOutcomes(windows: ShortLast): readonly Polarity[] {
 
 /** Outcomes of one last-window width. A width named in `lastOutcomesByCount` uses that list; every other width uses the stage list. */
 export function execLastOutcomesForCount(windows: ShortLast, last: number): readonly Polarity[] {
-  return windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
+  const outcomes = windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
+  // Last 0 reads no close, so its outcome cannot differ: one Set, not two identical ones.
+  return last === 0 && outcomes.length > 1 ? POSITIVE_EXEC_OUTCOME : outcomes
 }
 
 export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number,next?:number): BlockPolicy {

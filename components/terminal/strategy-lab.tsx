@@ -1,9 +1,9 @@
-Warning: truncated output (original token count: 20180)
-Total output lines: 636
-
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
+import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "@/shared/cts-indications/family-catalog"
+import { completeBook, editSelection } from "@/core/pair-book"
+import { RELATE_START_LOSSES } from "@/core/relate"
 import {BlockPolicyFields} from "../../shared/cts-lastn/fields";
 import type {BlockPolicy} from "../../shared/cts-lastn/blocks";
 import {PORTED_CATALOG,DEFAULT_TACTIC_SOURCES,DEFAULT_INVERSE_SOURCES} from "@/shared/cts-indications/catalog"
@@ -29,7 +29,7 @@ import { ReplayStudy } from "./replay-study"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS } from "@/core/indications"
 import {formatProfitFactor} from './profit-factor'
 import { MultiChoice } from "./multi-choice"
-import { RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
+import { AutoPfByTpControls, HoldByTpControls, RangeMinPFControls, StepGeometryControls } from "./step-geometry-controls"
 import { allTpBrackets, STEP_EXIT_MODES, STEP_PRESETS } from "@/core/step-geometry"
 import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Stage, type Coordination, type ExitMode } from '@/core/types'
 
@@ -38,7 +38,7 @@ import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
-import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, PRIOR_DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, childLongChoices, stageLongCounts, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -51,7 +51,7 @@ const EXIT_LABELS: Record<ExitMode, string> = {
 }
 /** Controls of the cost-ratio geometry. Static steps ignore them and reject changed factors. */
 const STEP_ONLY_HIDDEN = new Set(["strategyTpFactor", "strategySlFactor", "strategyTrailRatio", "microMinSlDistancePct", "microMinTrailDistancePct", "microTrailRatio"])
-const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES]
+const STRATEGY_SOURCES = [...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES,...[...RELATE_SOURCES,...FAMILY_TACTIC_SOURCES].map(source=>({...source,label:source.id}))]
 const OSCILLATOR_FAMILIES = [["RSI configurations",[...RSI_VARIANTS,...RSI_CONTINUATION_SOURCES]],["Parabolic SAR configurations",[...PARABOLIC_SAR_VARIANTS,...SAR_CONTINUATION_SOURCES]]] as const
 const OSCILLATOR_IDS = new Set<string>(OSCILLATOR_FAMILIES.flatMap(([,sources])=>sources.map(source=>source.id)))
 
@@ -97,7 +97,7 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
     <legend>Next · {label}</legend>
     <p>A signed Last signal starts one run. Each entry must still pass Long, Short and the current PF checks. After the limit, Last must clear before another run. Other windows continue independently.</p>
     <div className="mt-2 flex flex-wrap items-end gap-2">
-      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:[0,...EXEC_LONG_COUNTS])}
+      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:stageLongCounts(stage))}
       {field("Short",short,setShort,stageShortCounts(stage).flatMap(n=>n?[n,-n]:[0]))}
       {field("Last",last,setLast,[1,2,3,4,5,-1,-2,-3,-4,-5])}
       {field("Count",count,setCount,[1,2,3,4,5])}
@@ -109,7 +109,10 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
 }
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
-  const [draft, setDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  const [draft, storeDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  // Every edit and preset passes here, so a hidden pair book never blocks a source or step that was just added.
+  const setDraft = (next: Record<string, unknown> | ((current: Record<string, unknown>) => Record<string, unknown>)) =>
+    storeDraft(current => editSelection(current, typeof next === "function" ? next(current) : next))
   const [pfStep,setPfStep]=useState(1)
   const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
   const [endStep,setEndStep]=useState(1)
@@ -125,7 +128,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const importInput = useRef<HTMLInputElement>(null)
   const serverFingerprint = JSON.stringify(settings)
   useEffect(() => {
-    if (!dirtyRef.current) setDraft(hydrate(JSON.parse(serverFingerprint) as Record<string, string>))
+    if (!dirtyRef.current) storeDraft(hydrate(JSON.parse(serverFingerprint) as Record<string, string>))
   }, [serverFingerprint])
   const change = (key: string, value: unknown) => {
     dirtyRef.current = true; setDirty(true); setMessage(null); setError(null)
@@ -166,7 +169,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     if (sources.length && !selected("strategyIndicationTypes").includes("Tactic")) change("strategyIndicationTypes",[...selected("strategyIndicationTypes"),"Tactic"])
   }
   const reset = () => {
-    dirtyRef.current = false; setDirty(false); setDraft(hydrate(settings)); setError(null); setMessage(null)
+    dirtyRef.current = false; setDirty(false); storeDraft(hydrate(settings)); setError(null); setMessage(null)
   }
   const stepGeometry = draft.strategyGeometry !== "cost-ratio"
   const changeGeometry = (value: string) => {
@@ -217,9 +220,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
       let parsed: unknown
       try { parsed = JSON.parse(await file.text()) }
       catch { throw new Error("Could not read valid JSON from this configuration file.") }
-      const imported = validateConfiguration(parsed, { partial: true })
-      const next = validateConfiguration({ ...draft, ...imported }, { formNumbers: true })
-      dirtyRef.current = true; setDirty(true); setDraft(next)
+      const imported = completeBook(validateConfiguration(parsed, { partial: true }))
+      const next = validateConfiguration(editSelection(draft, { ...draft, ...imported }), { formNumbers: true })
+      dirtyRef.current = true; setDirty(true); storeDraft(next)
       setMessage(`Imported ${Object.keys(imported).length} settings into the draft. Review the unsaved configuration, then choose Save configuration to apply it.`)
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import configuration.") }
     finally { input.value = ""; setImporting(false) }
@@ -238,6 +241,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     { value: "context", label: "Exact symbol and side" },
     { value: "config", label: "Same configuration and side across symbols" },
     { value: "both", label: "Require both windows" },
+    { value: "shared", label: "All symbols until the Set has enough closes of its own · up to about 12 markets" },
   ]
   return (
     <>
@@ -367,7 +371,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
-            <label className="flex items-center gap…180 tokens truncated…rice gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+            <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
+            {draft.strategyPriceDistancesEnabled === true ? <>
+              <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+              <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
@@ -380,18 +387,20 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <div className="mb-5 flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-[var(--terminal-accent)]" /><h3 className="text-sm font-semibold">Stage gates & completed evidence</h3></div>
             <p className="terminal-muted mb-5 text-xs">PF 1.0 is neutral. Each stage uses its own most recent completed samples. Exec accepts a fresh entry after its own blocks qualify. Live mirrors that entry using the same allocation and exit policy.</p>
             <div className="mb-5">{enumField("stageGateMode", "Stage progression", [{ value: "exec-branches", label: "Exec with independent Last N blocks" }, { value: "parent-branches", label: "Parent branches through Real" }, { value: "processed-sets", label: "Independent processed sets" }, { value: "continuous-ancestors", label: "Recheck all ancestor windows" }])}</div>
+            {execEnabled&&<div className="mb-5 space-y-2">{enumField("strategyStageFeed", "Entries collected by existing child Sets", [{ value: "qualified", label: "Only entries their parent passes" }, { value: "direct", label: "0/0/0 Sets take every entry of their parent" }, { value: "continuous", label: "All Sets take every entry of their parent" }])}
+              <p className="terminal-muted text-xs">Sets that take every entry keep collecting at each stage until they have enough closes. Feeding all Sets needs much more computing time. Entries the parent did not pass are observations: they fill the window of the Set and are never funded or counted in its later PF.</p></div>}
             <div className="mb-3 grid gap-5 sm:grid-cols-2">
               {enumField("stageWindowScope", "Stage evidence scope", windowOptions)}
               {enumField("microStageWindowScope", "Micro and Low-Range evidence scope", [{ value: "inherit", label: "Use stage evidence scope" }, ...windowOptions])}
             </div>
-            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration and Both also check all symbols with the same configuration, coordination, stage and direction. Each market must still qualify on its own. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
+            <p className="terminal-muted mb-5 text-xs">The default checks prior closes for the exact market lane. Configuration and Both also check all symbols with the same configuration, coordination, stage and direction. Each market must still qualify on its own. The last option lets a new Set move up to Exec on the closes of all symbols until it has enough of its own, then only its own count. Such a Set is simulated; a real order still needs its own closes at every stage. Exec End follows the selected scope. A failed gate stops new child entries while existing positions continue to their own exits.</p>
             {!execEnabled&&<><div className="mb-5">{enumField("liveEntryMode", "Live entries", [{ value: "independent", label: "Independent signal entries · legacy baseline" }, { value: "real-mirror", label: "Mirror fresh qualified Real entries" }])}</div>
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               <label className="space-y-2 text-xs">
-                <span className="block terminal-muted">TP-step PF slope · 1–10 in 0.5 steps · default 2 = 20% of TP move</span>
-                <input aria-label="TP-step PF slope; default 2 means 20 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
-                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 20%; a 3-step TP at 0.1% per step starts at PF 1.06</span>
+                <span className="block terminal-muted">TP-step PF slope · 0–10 in 0.5 steps · default 0.5 = 5% of TP move</span>
+                <input aria-label="TP-step PF slope; default 0.5 means 5 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={0} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
+                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 5%; a 3-step TP at 0.1% per step starts at PF 1.015</span>
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
@@ -403,12 +412,12 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               <summary className="cursor-pointer">Individual TP minimum PF settings</summary>
               <p className="my-2">Each multiplier replaces the global slope for one TP step. Stage and range floors still apply. Auto PF can raise each Set’s minimum using its own older closes.</p>
               <label>Target step <input className="terminal-input w-20" type="number" min={1} max={40} value={pfStep} onChange={e=>setPfStep(Number(e.target.value))}/></label>
-              <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||!!pfOverrides[pfStep]}
+              <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||pfOverrides[pfStep]!==undefined}
                 onClick={()=>change("tpStepPfMultipliers",{...pfOverrides,[pfStep]:Number(draft.tpStepMinPfMultiplier??2)})}>Customize minimum</button>
               {Object.entries(pfOverrides).map(([step,value])=><div key={step} className="mt-2 flex flex-wrap items-center gap-3">
                 <label>TP {step} multiplier <select className="terminal-input" value={value}
                   onChange={e=>change("tpStepPfMultipliers",{...pfOverrides,[step]:Number(e.target.value)})}>
-                  {Array.from({length:19},(_,i)=>1+i/2).map(n=><option key={n} value={n}>{n}</option>)}
+                  {Array.from({length:21},(_,i)=>i/2).map(n=><option key={n} value={n}>{n}</option>)}
                 </select></label>
                 <span>Distance floor {(1+Number(step)*value/100).toFixed(3)}</span>
                 <button type="button" className="underline" onClick={()=>{const next={...pfOverrides};delete next[step];change("tpStepPfMultipliers",next)}}>Use global slope</button>
@@ -464,6 +473,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     setMessage("Research draft only. Minimal and Short squeeze signals, DCA-only paths, per-market gates, at least 20 End closes. Other profiles and Auto PF are off. Review before saving.")
                   }}>Squeeze + thin DCA research draft</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",thinWindows())}>Experimental signed windows</button>
+                  <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(PRIOR_DEFAULT_EXEC_WINDOWS))}>Former default windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(LEGACY_MEASURED_WINDOWS))}>Previous measured windows</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",structuredClone(SPEC_EXEC_WINDOWS))}>Stable-05 grid</button>
                   <button type="button" className="underline" onClick={()=>change("strategyExecWindows",comparisonWindows())}>Expanded comparison</button>
@@ -510,7 +520,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                     <p className="terminal-muted mt-3">Switching to a grid replaces this stage's exact rows, including fixed Long, Pause, Next and TP-step selections. It does not change other stages.</p>
                     <button type="button" className="underline mt-2" onClick={()=>change("strategyExecWindows",{...execWindows,[stage]:structuredClone(SPEC_EXEC_WINDOWS[stage])})}>Replace {label} exact windows with Stable-05 grid</button>
                   </div> : <>
-                  <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"Inherit the originating Base Set’s Long count or omit the block."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...EXEC_LONG_MODES]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"No Long":value==="inherit"?"Base Long":String(value)}/>
+                  <MultiChoice title={label+" Long"} description={stage==="base"?"Zero adds one direct Base lane. Positive lengths combine with Short and Last.":"0 leaves Long out. A number is this stage’s own Long. Base Long uses the count of the originating Base Set."} values={stage==="base"?[0,...EXEC_LONG_COUNTS]:[...childLongChoices(stage)]} selected={[...windows.long]} onChange={value=>updateExecBlock(stage,"long",value)} format={value=>value==="none"?"0":value==="inherit"?"Base Long":String(value)}/>
                   <MultiChoice title={label+" Short"} description="Completed positions immediately before Last." values={[...stageShortCounts(stage)]} selected={[...windows.short]} onChange={value=>updateExecBlock(stage,"short",value)}/>
                   <MultiChoice title={label+" Last"} description="Most recent completed positions." values={[...EXEC_LAST_COUNTS]} selected={[...windows.last]} onChange={value=>updateExecBlock(stage,"last",value)}/>
                   {windows.short.filter(short=>short>0).map(short=><MultiChoice key={`${stage}-short-${short}-outcome`} title={`${label} Short ${short} outcomes`} description="Each size and outcome is an independent Set. Negative Short requires a negative block; the complete Long + Short + Last window must still pass its PF floor." values={EXEC_OUTCOMES} selected={[...(windows.shortOutcomesByCount?.[short]??windows.shortOutcomes??POSITIVE_EXEC_OUTCOME)]} onChange={value=>updateExecShortOutcomes(stage,short,value)}/>)}
@@ -535,6 +545,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             </div>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.adaptiveSetTiming===true} onChange={e=>change('adaptiveSetTiming',e.target.checked)}/>Adaptive hold and re-entry pauses (step geometry)</label>
             <p className="terminal-muted text-xs">Every 32 closes, each set updates its hold cap and separate pauses after wins and losses. Existing positions keep their original deadline.</p>
+            <HoldByTpControls draft={draft} change={change} />
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.autoPfEnabled===true} onChange={e=>change('autoPfEnabled',e.target.checked)}/>Auto PF</label>
             {draft.autoPfEnabled === true && <div className="mt-3 space-y-3">
               {enumField("autoPfMode", "Auto PF method", [{value:"set-history",label:"Independent Set history"},{value:"tp-distance",label:"Legacy TP distance"}])}
@@ -542,6 +553,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 ? "The TP-based floor depends on the configuration's target distance and slope."
                 : "Each Set uses its older completed returns to raise the PF requirement when its history is weak. The fallback applies while history is sparse. Every Last-N block still needs its full sample count."}</p>
               <div className="grid gap-5 sm:grid-cols-2">{AUTO_PF_FIELDS.filter(field => field.key === "autoPfMax" || (field.key === "autoPfRatio") === (draft.autoPfMode === "tp-distance")).map(numberField)}</div>
+              {draft.autoPfMode !== "tp-distance" && <AutoPfByTpControls draft={draft} change={change} />}
             </div>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.microTradeStream===true} onChange={e=>change('microTradeStream',e.target.checked)}/>Record trades and 10-second history</label>
           </section>
@@ -606,6 +618,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <h3 className="text-sm font-semibold">Relate allocation</h3>
             <p className="terminal-muted text-xs leading-relaxed">Loss series: after every losing order a relation (one Set's consecutive positions) raises its next order by the volume factor X until a win ends the series, for at most N rounds and never above the maximum multiplier. A series that loses all N rounds restarts at base volume. Raising happens only while the relation's own recent returns still qualify. Win run: the same ladder climbed by consecutive wins.</p>
             {enumField("relateStepMode", "Step rule", [{ value: "loss", label: "Loss series: raise after each loss until a win, N rounds at most" }, { value: "wins", label: "Win run: raise after each consecutive win, N steps at most" }])}
+            <MultiChoice title="Start after losses in a row" description="Each count runs as its own independent Relate Set. It skips entries until its parent Set has closed this many losses in a row, then opens every entry until the parent closes a trade that is not a loss. 0 opens every entry. Main, Real and Exec only; Base keeps trading so skipped positions still settle." values={RELATE_START_LOSSES} selected={selected("relateStartAfterLosses")} onChange={value => change("relateStartAfterLosses", value)} />
             <div className="grid gap-4 sm:grid-cols-2">{COORDINATION_FIELDS.filter(field => field.key.startsWith("relate") && !field.key.startsWith("relateAuto")).map(numberField)}</div>
             <div className="space-y-4 border-t border-[var(--terminal-border)] pt-5">
               <label className="flex items-center justify-between gap-4">

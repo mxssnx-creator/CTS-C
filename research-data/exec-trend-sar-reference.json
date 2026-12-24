@@ -1,5 +1,7 @@
 {
   "stageGateMode": "exec-branches",
+  "stageWindowScope": "context",
+  "holdByTp": {},
   "strategyGeometry": "cost-ratio",
   "historyCandles": 14400,
   "strategyExecSingleEntry": true,

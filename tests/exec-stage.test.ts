@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
-import { researchWindows, LEGACY_MEASURED_WINDOWS, checkExecWindows, DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
+import { researchWindows, LEGACY_MEASURED_WINDOWS, checkExecWindows, DEFAULT_EXEC_WINDOWS, PRIOR_DEFAULT_EXEC_WINDOWS, EXHAUSTIVE_EXEC_WINDOWS, REQUESTED_EXEC_WINDOWS, WIDE_COMPACT_EXEC_WINDOWS, execBlockPolicy, execPathCount } from "../core/last-n-grid"
 import { StateStore } from "../core/store"
 import type { Candle, EngineEvent, EngineSettings, ClosedTrade } from "../core/types"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
@@ -38,11 +38,12 @@ const settings: Partial<EngineSettings> = {
 
 test("Exec policies use separate chronological blocks and reject an incomplete or failed block", () => {
   assert.equal(execPathCount(checkExecWindows(LEGACY_MEASURED_WINDOWS)), 704)
-  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 4)
-  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 232)
+  assert.equal(checkExecWindows(DEFAULT_EXEC_WINDOWS).base.selected?.length, 6)
+  assert.equal(execPathCount(checkExecWindows(DEFAULT_EXEC_WINDOWS)), 594)
+  assert.equal(execPathCount(checkExecWindows(PRIOR_DEFAULT_EXEC_WINDOWS)), 232, "the former defaults stay selectable")
   assert.equal(execPathCount(checkExecWindows(WIDE_COMPACT_EXEC_WINDOWS)), 12 * 6 * 6 * 6)
   assert.equal(execPathCount(checkExecWindows(EXHAUSTIVE_EXEC_WINDOWS)), 11_520_000)
-  assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive"])
+  assert.deepEqual(DEFAULT_EXEC_WINDOWS.base.lastOutcomes, ["positive","negative"])
   for (const stage of ["main", "exec"] as const) assert.deepEqual(DEFAULT_EXEC_WINDOWS[stage].lastOutcomes, ["positive","negative"])
   assert.throws(() => checkExecWindows({ real: { short: [] } }))
   const withLong = execBlockPolicy(10,4,2), short = execBlockPolicy(0,4,2)
@@ -63,9 +64,9 @@ test("Base accepts the added 4-step negative Short windows while retaining prior
   assert.deepEqual(checkExecWindows({ base: { short: [4, 8] } }).base.short, [4, 8])
   assert.deepEqual(checkExecWindows({ base: { short: [4, 6, 8, 9, 12, 16] } }).base.short, [4, 6, 8, 9, 12, 15])
   assert.deepEqual(checkExecWindows({ base: { short: [9, 15] } }).base.short, [9, 15])
-  assert.deepEqual(checkExecWindows(undefined).base.short, [0,4])
-  assert.deepEqual(checkExecWindows(undefined).base.long, [0,10, 30, 50])
-  assert.equal(checkExecWindows(undefined).base.selected?.length, 4)
+  assert.deepEqual(checkExecWindows(undefined).base.short, [0,4,8,12])
+  assert.deepEqual(checkExecWindows(undefined).base.long, [0,30,40,50])
+  assert.equal(checkExecWindows(undefined).base.selected?.length, 6)
   assert.throws(() => checkExecWindows({ base: { short: [7] } }))
 })
 
@@ -765,7 +766,7 @@ test("TP-specific stage defaults preserve shared windows and never mix sibling s
  const windows=checkExecWindows(DEFAULT_EXEC_WINDOWS)
  const plan=new ParentBranches({strategyExecWindows:windows},true)
  const source=generateStrategyCatalog("test",settings.catalog!)[0]
- for(const [tpStep,expected] of [[1,108],[6,48],[8,48],[10,108],[14,48],[3,32]]){
+ for(const [tpStep,expected] of [[1,288],[6,144],[8,162],[10,288],[14,144],[3,108]]){
   assert.equal(execPathCount(windows,tpStep),expected)
   const geometry={...source,id:"tp"+tpStep,tpStep,stepUnitPct:.1}
   let lanes=plan.variants(geometry,undefined,"base")

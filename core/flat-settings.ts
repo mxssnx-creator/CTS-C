@@ -1,7 +1,8 @@
 import { AUTO_PF_DEFAULTS } from './auto-pf'
 import { validateEngineSettings } from './engine'
 import { EXEC_PROFILES } from './exec-profile'
-import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from './relate'
+import { checkRelateStarts, DEFAULT_RELATE, DEFAULT_RELATE_AUTO } from './relate'
+import { completeBook, editSelection, SELECTION_KEYS } from './pair-book'
 import { flatEngineSettings, validateConfiguration } from './settings-schema'
 import { DEFAULT_STEP_AUTO } from './step-evidence'
 import { STEP_EXIT_MODES } from './step-geometry'
@@ -17,8 +18,14 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
   const withoutLegacyCaps = { ...rawInput }
   delete withoutLegacyCaps.maxOrderNotional
   delete withoutLegacyCaps.maxOpenNotional
-  let input = validateConfiguration(withoutLegacyCaps, { partial: true })
-    const flat=flatEngineSettings(current,control)
+  let input = completeBook(validateConfiguration(withoutLegacyCaps, { partial: true }))
+    let flat=flatEngineSettings(current,control)
+    if(input.strategyWinningPairs===undefined&&SELECTION_KEYS.some(key=>input[key]!==undefined)){
+      // An input that chooses its own lists without naming pairs: a default book gives way to their grid, a saved one unless they only narrow it.
+      const implied=current.catalog.strategyWinningPairs===undefined
+      if(implied||!(editSelection(flat,{...flat,...input}).strategyWinningPairs as string[]).length)input={...input,strategyWinningPairs:[]}
+      if(implied)flat=flatEngineSettings({...current,catalog:{...current.catalog,strategyWinningPairs:[]}},control)
+    }
     if(input.strategyGeometry!==undefined&&input.strategyGeometry!==flat.strategyGeometry&&input.strategyExitModes===undefined){
       // A geometry change keeps the exit modes both geometries know and otherwise falls back to that geometry's defaults.
       const steps=input.strategyGeometry==='steps',kept=(flat.strategyExitModes as ExitMode[]).filter(mode=>steps===(STEP_EXIT_MODES as readonly string[]).includes(mode)||mode==='fixed')
@@ -26,7 +33,7 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
     }
     validateConfiguration({...flat,...input})
     const next=structuredClone(current)
-    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyEnsembleSelections','strategyCoordinationTuning','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyGeometry','stepUnitPct','tpStepMinPfMultiplier','tpStepPfMultipliers','stageMinPfGrowthFactor','stepAddsCosts','strategyMaxSlTpRatio','strategyRangeTpSteps','strategyRangeSlSteps','strategyTrailBaseSteps','strategyTrailStartSteps','strategyTrailRatios','strategyIndicationTypes','strategyWinningPairs','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','adaptiveSetTiming','cashPfGates','makerFeePct','takerFeePct','slippagePctOfFees']
+    const catalogKeys=['strategySignalsSources','strategyLowRangeSources','signalsMaxWindowDrawdownPct','microMinSlDistancePct','microMinTrailDistancePct','microTrailRatio',...Object.keys(AUTO_PF_DEFAULTS),'microTradeStream','relationalVolumeRatios','strategyIndicationSources','strategyEnsembleSelections','strategyCoordinationTuning','strategyNormalEnabled','strategyTrailingEnabled','strategyProcessingByRange','strategyEnabledRanges','strategyTpSteps','strategySlRatios','strategyPriceDistancesEnabled','strategyStopDistancePcts','strategyTrailDistancePcts','strategyLastNGrid','strategyExecWindows','strategyStageCoordinations','strategyExitModes','strategyGeometry','stepUnitPct','tpStepMinPfMultiplier','tpStepPfMultipliers','autoPfByTp','holdByTp','strategyStageFeed','stageMinPfGrowthFactor','stepAddsCosts','strategyMaxSlTpRatio','strategyRangeTpSteps','strategyRangeSlSteps','strategyTrailBaseSteps','strategyTrailStartSteps','strategyTrailRatios','strategyTrailFit','strategyIndicationTypes','strategyWinningPairs','strategySignalPeriods','strategyCoreSignalPeriods','strategySignalTimeframes','strategyTpFactor','strategySlFactor','strategyTrailRatio','holdTimeFactor','adaptiveSetTiming','cashPfGates','makerFeePct','takerFeePct','slippagePctOfFees']
     const gateMap:Record<string,['stageLastN'|'stageMinPF','base'|'main'|'real']>={prevPosWindow:['stageLastN','base'],mainEvalPosCount:['stageLastN','main'],realEvalPosCount:['stageLastN','real'],baseProfitFactor:['stageMinPF','base'],mainProfitFactor:['stageMinPF','main'],realProfitFactor:['stageMinPF','real']}
     const autoFields = {
       blockAutoEnabled: ["block", "enabled"], blockAutoLastN: ["block", "lastN"],
@@ -88,6 +95,11 @@ export function applyFlatSettings(current: EngineSettings, rawInput: Record<stri
         if (value !== "loss" && value !== "wins") throw new Error("Relate step mode must be loss or wins")
         const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
         policy.stepMode = value
+        continue
+      }
+      if (key === "relateStartAfterLosses") {
+        const policy = next.coordinations.relate ??= { ...DEFAULT_RELATE }
+        policy.startAfterLosses = checkRelateStarts(value)
         continue
       }
       if (key.startsWith("relateAuto")) {

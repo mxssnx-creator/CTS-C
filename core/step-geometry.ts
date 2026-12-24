@@ -46,7 +46,8 @@ export const STEP_DOMAIN: Record<StrategyRange, { tp: readonly number[]; sl: rea
   "Low-Range": { tp: grid(1, 6), sl: grid(1, 12) },
 }
 /**
- * Selection used when nothing is saved: a balanced subset so a new runtime stays light. The focus ranges (Micro,
+ * Selection of a saved configuration that names no steps for a range (a new runtime also gets Micro TP 1, see
+ * STEP_DEFAULT_TP_SETTING): a balanced subset so a runtime stays light. The focus ranges (Micro,
  * Minimal, Short) get three or four take-profits and stops each, the wider ranges two.
  */
 export const STEP_DEFAULT_SELECTION: Record<StrategyRange, { tp: readonly number[]; sl: readonly number[] }> = {
@@ -65,6 +66,15 @@ export const TRAIL_RATIO_DOMAIN = grid(0.2, 0.6, 0.1)
 export const TRAIL_RATIO_DEFAULT = 0.5
 export const TRAIL_BASE_DEFAULT = [4]
 export const TRAIL_START_DEFAULT = [2]
+
+/**
+ * Fitted trailing: a trailing Set starts at half of its own take-profit and keeps its own stop distance. One fixed start and
+ * distance for every target cut the wide ranges short: PF .75 -> .91 and .88 -> 1.04 on two periods and 28 markets with the
+ * same entries (`docs/trend-break-research.md`). Explicit start or distance lists keep the listed steps.
+ */
+export const fittedTrail = (tpStep: number, slStep: number) => ({ startStep: Math.max(1, Math.round(tpStep / 2)), baseStep: slStep })
+export const usesFittedTrail = (settings: Record<string, unknown>): boolean =>
+  (settings.strategyTrailFit ?? (settings.strategyTrailBaseSteps === undefined && settings.strategyTrailStartSteps === undefined)) === true
 
 /**
  * Overall limit on how wide a stop may be next to its take-profit: SL distance <= ratio x TP distance, both measured in
@@ -92,6 +102,8 @@ export interface StepSettings {
   trailBase: readonly number[]
   trailStart: readonly number[]
   trailRatios: readonly number[]
+  /** Start and distance follow each take-profit and stop instead of the two lists. */
+  trailFit: boolean
   /** Overall limit: SL distance <= maxSlTpRatio x TP distance (see `MAX_SL_TP_RATIO`). */
   maxSlTpRatio: number
 }
@@ -132,6 +144,7 @@ export function checkRangeSteps(raw: unknown, name: string, key: "tp" | "sl"): R
 export function checkStepSettings(settings: Record<string, unknown>): StepSettings {
   const unitPct = STEP_UNIT_DEFAULT_PCT
   if (settings.stepAddsCosts !== undefined && typeof settings.stepAddsCosts !== "boolean") throw new Error("stepAddsCosts must be boolean")
+  if (settings.strategyTrailFit !== undefined && typeof settings.strategyTrailFit !== "boolean") throw new Error("strategyTrailFit must be boolean")
   const ratios = pick(settings.strategyTrailRatios, "strategyTrailRatios", TRAIL_RATIO_DOMAIN, [TRAIL_RATIO_DEFAULT])
   return {
     unitPct, addsCosts: true,
@@ -140,6 +153,7 @@ export function checkStepSettings(settings: Record<string, unknown>): StepSettin
     trailBase: pick(settings.strategyTrailBaseSteps, "strategyTrailBaseSteps", TRAIL_BASE_DOMAIN, TRAIL_BASE_DEFAULT),
     trailStart: pick(settings.strategyTrailStartSteps, "strategyTrailStartSteps", TRAIL_START_DOMAIN, TRAIL_START_DEFAULT),
     trailRatios: ratios,
+    trailFit: usesFittedTrail(settings),
     maxSlTpRatio: checkMaxSlTpRatio(settings.strategyMaxSlTpRatio),
   }
 }
@@ -166,9 +180,10 @@ export function stepGeometries(range: StrategyRange, steps: StepSettings, modes:
   for (const tpStep of steps.tp[range]) for (const slStep of steps.sl[range]) {
     if (!slWithinCap(distance(tpStep), distance(slStep), steps.maxSlTpRatio)) continue
     if (modes.includes("fixed")) out.push({ range, tpStep, slStep, exitMode: "fixed" })
-    for (const startStep of steps.trailStart) {
+    const fitted = steps.trailFit ? fittedTrail(tpStep, slStep) : undefined
+    for (const startStep of fitted ? [fitted.startStep] : steps.trailStart) {
       if (!(startStep < tpStep)) continue
-      for (const baseStep of steps.trailBase) {
+      for (const baseStep of fitted ? [fitted.baseStep] : steps.trailBase) {
         if (!trailCanAct(tpStep, slStep, baseStep, STEP_UNIT_DEFAULT_PCT, extra)) continue
         if (modes.includes("bracket-trail-fixed")) out.push({ range, tpStep, slStep, exitMode: "bracket-trail-fixed", trail: { startStep, baseStep } })
         if (modes.includes("bracket-trail-dynamic")) for (const ratio of steps.trailRatios) {
@@ -223,7 +238,9 @@ export function strategyGeometry(settings: Record<string, unknown>): "steps" | "
 }
 
 /** Default selections as the settings objects the editor shows. */
-export const STEP_DEFAULT_TP_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].tp]]))
+export const SAVED_TP_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].tp]]))
+/** New runtimes evaluate Micro from TP 1. */
+export const STEP_DEFAULT_TP_SETTING: Record<string, number[]> = { ...SAVED_TP_SETTING, Micro: [1, ...SAVED_TP_SETTING.Micro] }
 export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntries(STEP_RANGES.map(range => [range, [...STEP_DEFAULT_SELECTION[range].sl]]))
 
 /**
@@ -232,7 +249,7 @@ export const STEP_DEFAULT_SL_SETTING: Record<string, number[]> = Object.fromEntr
  */
 export const STEP_PRESETS: Record<"micro" | "balanced" | "full", Record<string, unknown>> = {
   micro: {
-    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [1, 2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [2, 3, 4, 5, 6] },
+    strategyRangeTpSteps: { ...STEP_DEFAULT_TP_SETTING, Micro: [1, 2, 3, 4, 5, 6], Minimal: [5, 6, 7], "Low-Range": [1, 2, 3, 4, 5, 6] },
     strategyRangeSlSteps: { ...STEP_DEFAULT_SL_SETTING, Micro: [1, 2, 3, 4, 6, 8, 12], Minimal: [3, 4, 6, 8], "Low-Range": [2, 3, 4, 6, 8, 12] },
     strategyTrailBaseSteps: [1, 2, 4, 6], strategyTrailStartSteps: [1, 2, 4], strategyTrailRatios: [0.5],
   },
