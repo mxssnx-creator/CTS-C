@@ -74,6 +74,11 @@ a restart. The lease rule stays as it is; the long blocks around it are removed:
   are up to 11 s old (24 Dec 2026, VST). With 15 s instead of 52 s per pass, many symbols were read before that price existed. A symbol is
   now read when its price has arrived, or after 20 s without one.
 
+- **Checkpoints compressed every Set on its own**, although half of the rows are shorter than 400 characters. Rows up to 512 characters are
+  now stored plain; the loader already read plain rows. On the saved x02 state (1,205,759 Sets, state `56177c414acbc07aa55ee14f` both
+  ways): 20,000 changed Sets 4.9 -> 3.1 s, all Sets 79.7 -> 42.3 s, reading them back 45.3 -> 25.5 s, peak memory 4.6 GB both ways,
+  file 945 -> 1,062 MB.
+
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
 ```

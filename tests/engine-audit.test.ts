@@ -1,3 +1,4 @@
+import { StateStore } from "../core/store"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ConfigStageWindows } from "../core/config-stage-windows"
@@ -133,4 +134,13 @@ test("a status report disturbed between two slices is not kept, and new settings
   const outdated = engine.snapshotInSlices(view, 0)
   engine.updateSettings({ symbols: symbols.slice(0, 2) })
   assert.deepEqual(await outdated, engine.snapshot(view))
+})
+
+test("a checkpoint stores short Sets plain and long ones compressed, and restores both", t => {
+  const { engine } = replay(), store = new StateStore(":memory:"); t.after(() => store.close())
+  store.migrateLaneCheckpoint(engine.checkpointPayload(), engine.checkpointLanes(true), [], engine.settings, () => {})
+  const kinds = store.database.prepare("SELECT typeof(data) kind, MAX(length(data)) longest FROM engine_lanes GROUP BY kind ORDER BY kind").all() as { kind: string; longest: number }[]
+  assert.deepEqual(kinds.map(row => row.kind), ["blob", "text"])
+  assert.ok(kinds[1].longest <= 512)
+  assert.deepEqual(JSON.parse(TradingEngine.fromOwnedCheckpoint(store.loadEngineState()!).serializeState()).lanes, JSON.parse(engine.serializeState()).lanes)
 })
