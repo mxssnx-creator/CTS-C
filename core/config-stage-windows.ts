@@ -1,46 +1,36 @@
 import type { LaneState } from "./types"
 
 export type WindowEvidence = Pick<LaneState, "config" | "samples" | "closedCount" | "sampleTimes"> & { timedSampleCount?: number }
-interface Row { at: number; laneId: string; value: number }
-interface StreamRow extends Row { lane: LaneState; index: number }
 interface Group {
+  owner: ConfigStageWindows
   lanes: LaneState[]
   latest: number
   closedCount: number
-  counts: Map<LaneState, number>
   unknownClock: boolean
   memo?: { before: number; limit: number; value: WindowEvidence }
 }
 
-function comesFirst(a:StreamRow,b:StreamRow):boolean {
-  return a.at>b.at||(a.at===b.at&&a.laneId<b.laneId)
+// A lane belongs to one group at a time. Symbol keys keep the link out of checkpoints, exports and clones.
+const WINDOW_GROUP = Symbol("config window group"), WINDOW_COUNT = Symbol("counted closes")
+type Member = LaneState & { [WINDOW_GROUP]?: Group; [WINDOW_COUNT]?: number }
+
+/** Newest close first; closes of one clock follow the lane identity. */
+const heapLanes:LaneState[]=[], heapTimes:number[]=[], heapRows:number[]=[]
+function comesFirst(at:number,id:string,slot:number):boolean {
+  const other=heapTimes[slot]
+  return at>other||(at===other&&id<heapLanes[slot].id)
 }
-function push(heap:StreamRow[],row:StreamRow):void {
-  let index=heap.length
-  heap.push(row)
-  while(index>0){
-    const parent=(index-1)>>1
-    if(!comesFirst(row,heap[parent]))break
-    heap[index]=heap[parent]
-    index=parent
+/** Place one lane head at `slot` or below it. The caller owns the hole at `slot`. */
+function sink(slot:number,size:number,lane:LaneState,at:number,row:number):void {
+  for(;;){
+    let child=slot*2+1
+    if(child>=size)break
+    if(child+1<size&&comesFirst(heapTimes[child+1],heapLanes[child+1].id,child))child++
+    if(comesFirst(at,lane.id,child)||(at===heapTimes[child]&&lane===heapLanes[child]))break
+    heapLanes[slot]=heapLanes[child];heapTimes[slot]=heapTimes[child];heapRows[slot]=heapRows[child]
+    slot=child
   }
-  heap[index]=row
-}
-function pop(heap:StreamRow[]):StreamRow|undefined {
-  const first=heap[0]
-  const last=heap.pop()
-  if(!first||!last||!heap.length)return first
-  let index=0
-  while(true){
-    const left=index*2+1,right=left+1
-    if(left>=heap.length)break
-    const child=right<heap.length&&comesFirst(heap[right],heap[left])?right:left
-    if(!comesFirst(heap[child],last))break
-    heap[index]=heap[child]
-    index=child
-  }
-  heap[index]=last
-  return first
+  heapLanes[slot]=lane;heapTimes[slot]=at;heapRows[slot]=row
 }
 function firstBefore(times:number[],cutoff:number):number {
   let low=0,high=times.length
@@ -55,22 +45,27 @@ function firstBefore(times:number[],cutoff:number):number {
 /** Only current lanes with identical config, coordination, policy and source stage are members. */
 export class ConfigStageWindows {
   private groups = new Map<string, Group>()
-  private membership = new WeakMap<LaneState, Group>()
+
+  private groupOf(lane: LaneState): Group | undefined {
+    const group = (lane as Member)[WINDOW_GROUP]
+    return group?.owner === this ? group : undefined
+  }
 
   add(lane: LaneState, key: string): void {
-    if (this.membership.has(lane)) return
+    if (this.groupOf(lane)) return
     let group = this.groups.get(key)
     if (!group) {
-      group = { lanes: [], latest: 0, closedCount: 0, counts:new Map(), unknownClock: false }
+      group = { owner: this, lanes: [], latest: 0, closedCount: 0, unknownClock: false }
       this.groups.set(key, group)
     }
     group.lanes.push(lane)
-    this.membership.set(lane, group)
+    ;(lane as Member)[WINDOW_GROUP] = group
+    ;(lane as Member)[WINDOW_COUNT] = 0
     this.sync(lane)
   }
 
   settled(lane: LaneState, at: number): void {
-    const group = this.membership.get(lane)
+    const group = this.groupOf(lane)
     if (group) {
       group.latest = Math.max(group.latest, at)
       // close() prepends exactly one timestamped sample before notifying this
@@ -83,11 +78,11 @@ export class ConfigStageWindows {
 
   /** Reconcile a lane whose retained history or lifetime counters were copied in bulk. */
   sync(lane: LaneState, validateClock=true, settledAt?:number): void {
-    const group = this.membership.get(lane)
+    const group = this.groupOf(lane)
     if (group) {
-      const previous=group.counts.get(lane)??0
-      group.closedCount+=lane.closedCount-previous
-      group.counts.set(lane,lane.closedCount)
+      const member=lane as Member
+      group.closedCount+=lane.closedCount-(member[WINDOW_COUNT]??0)
+      member[WINDOW_COUNT]=lane.closedCount
       const times=lane.sampleTimes??[]
       group.latest=Math.max(group.latest,times[0]??0)
       if(validateClock)group.unknownClock ||= times.length!==lane.samples.length || times.some((time,i)=>!Number.isFinite(time)||time<=0||(i>0&&time>times[i-1]))
@@ -97,7 +92,7 @@ export class ConfigStageWindows {
   }
 
   evidence(lane: LaneState, before: number, limit: number): WindowEvidence | undefined {
-    const group = this.membership.get(lane)
+    const group = this.groupOf(lane)
     if (!group) return
     const cutoff = before > group.latest ? Infinity : before
     if (group.memo?.before === cutoff && group.memo.limit === limit) return group.memo.value
@@ -106,31 +101,25 @@ export class ConfigStageWindows {
       group.memo={before:cutoff,limit,value}
       return value
     }
-    // Merge the newest close from each lane with a bounded heap. The previous
-    // repeated array merge allocated and copied `limit` rows for every lane at
-    // every decision timestamp, dominating multi-symbol stage replay cost.
-    const heap:StreamRow[]=[]
+    // Merge the newest closes of every lane with one heap of lane heads. The parallel arrays are reused, so a decision allocates only the
+    // window it returns instead of one object per close.
+    let size=0,excluded=0
     for(const member of group.lanes){
       const times=member.sampleTimes
       if(!times?.length)continue
-      const index=firstBefore(times,cutoff)
-      if(index<times.length)push(heap,{at:times[index],laneId:member.id,value:member.samples[index],lane:member,index})
+      const row=cutoff===Infinity?0:firstBefore(times,cutoff)
+      excluded+=row
+      if(row<times.length){heapLanes[size]=member;heapTimes[size]=times[row];heapRows[size]=row;size++}
     }
-    const rows:Row[]=[]
-    while(rows.length<limit){
-      const next=pop(heap)
-      if(!next)break
-      rows.push(next)
-      const index=next.index+1,times=next.lane.sampleTimes!
-      if(index<times.length&&times[index]<cutoff)
-        push(heap,{at:times[index],laneId:next.laneId,value:next.lane.samples[index],lane:next.lane,index})
+    for(let slot=(size>>1)-1;slot>=0;slot--)sink(slot,size,heapLanes[slot],heapTimes[slot],heapRows[slot])
+    const samples:number[]=[]
+    while(size>0&&samples.length<limit){
+      const next=heapLanes[0],row=heapRows[0],times=next.sampleTimes!
+      samples.push(next.samples[row])
+      if(row+1<times.length)sink(0,size,next,times[row+1],row+1)
+      else if(--size>0)sink(0,size,heapLanes[size],heapTimes[size],heapRows[size])
     }
-    const samples=rows.map(row=>row.value)
-    let excluded = 0
-    if (cutoff!==Infinity) for (const member of group.lanes) {
-      const times = member.sampleTimes ?? []
-      excluded+=firstBefore(times,cutoff)
-    }
+    heapLanes.length=0
     const closedCount=Math.max(0,group.closedCount-excluded)
     const value = {config: lane.config, samples, closedCount, timedSampleCount: samples.length}
     group.memo = {before: cutoff, limit, value}

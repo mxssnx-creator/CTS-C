@@ -67,6 +67,8 @@ export class ParentBranches {
   private readonly profileWindows: boolean
   private readonly configs = new Map<string, StrategyConfig>()
   private readonly baseConfigs = new Map<string, StrategyConfig[]>()
+  /** Base Sets by geometry and window suffix: every signal asks for each window, so the lookup builds no identity string. */
+  private readonly baseByWindow = new Map<string, Map<string, StrategyConfig>>()
   private readonly children = new Map<string, StrategyConfig[]>()
   private readonly policies = new Map<string, BlockPolicy>()
 
@@ -138,7 +140,7 @@ export class ParentBranches {
   baseConfig(geometry: StrategyConfig, window: BaseWindow, create: true): StrategyConfig
   baseConfig(geometry: StrategyConfig, window: BaseWindow): StrategyConfig | undefined
   baseConfig(geometry: StrategyConfig, window: BaseWindow, create = false): StrategyConfig | undefined {
-    return this.configs.get(`${geometry.id}.branch2.base${window.suffix}`) ??
+    return this.baseByWindow.get(geometry.id)?.get(window.suffix) ??
       (create ? this.make(geometry,undefined,"base",undefined,window.policy) : undefined)
   }
 
@@ -164,6 +166,9 @@ export class ParentBranches {
       config = { ...parent, id, branch, stageLastN: n === undefined ? parent.stageLastN : { ...parent.stageLastN, [stage]: n } }
       this.configs.set(id, config)
       if (stage === "base" && policy) {
+        let byWindow = this.baseByWindow.get(parent.id)
+        if (!byWindow) this.baseByWindow.set(parent.id, byWindow = new Map())
+        byWindow.set(suffix as string, config)
         const existing = this.baseConfigs.get(parent.id)
         if (existing) existing.push(config)
         else this.baseConfigs.set(parent.id, [config])

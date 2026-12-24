@@ -568,7 +568,7 @@ test("Relate indications process on Micro, Minimal, Short and General", () => {
   })
   assert.doesNotThrow(() => engine.processCandles(symbol, bars, { eventLimit: 0 }))
   const ranges = new Set(Object.values(engine.exportState().lanes).map(lane => lane.config.range))
-  assert.ok([...ranges].every(range => ["Micro", "Minimal", "Short", "Normal"].includes(range)))
+  assert.ok([...ranges].every(range => ["Micro", "Minimal", "Short", "Normal"].includes(range!)))
 })
 
 test("Relate goes Live after Exec End without another Last-N; other coordinations still need it", () => {

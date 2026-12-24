@@ -634,3 +634,71 @@ test("mismatched native fill side cannot be assigned to an owned intent", async 
   assert.equal(executor.lots().length,0)
   assert.equal(store.intent(executor.clientOrderId('x02','entry-1'))?.status,'reserved')
 })
+
+test("a refused close is retried with a pause until the owned lot is flat", async (t) => {
+  const store = new StateStore(":memory:"); t.after(() => store.close())
+  let now = Date.now()
+  const venue = new Venue(), executor = new DemoExecutor(store, venue, { now: () => now })
+  await executor.process([intent()])
+  const close = intent({ id: "close-refused", kind: "close" })
+  venue.submit = async (input) => ({ status: "rejected", clientOrderId: input.clientOrderId, reason: "code 100410: rate limited" })
+  const first = (await executor.process([close])).find(row => row.id === close.id)!
+  assert.equal(first.status, "unknown", "the engine must keep a close whose lot is still open")
+  assert.match(first.error ?? "", /refused.*100410/)
+  assert.equal(executor.lots()[0].protection, "active", "the lot is protected again between two attempts")
+  const writes = () => venue.markets().length
+  assert.equal(writes(), 2)
+  await executor.process([close]); assert.equal(writes(), 2, "no write before the pause has passed")
+  now += 1_500
+  await executor.process([close]); assert.equal(writes(), 3)
+  await executor.process([close]); now += 1_500
+  await executor.process([close]); assert.equal(writes(), 3, "the pause doubles")
+  now += 1_000
+  // A new process continues from the durable lot and journal.
+  const restarted = new DemoExecutor(store, venue, { now: () => now })
+  venue.submit = undefined
+  assert.equal(status(await restarted.process([close]), close.id), "acknowledged")
+  assert.equal(writes(), 4)
+  assert.equal(new Set(venue.markets().map(row => row.clientOrderId)).size, 4)
+  assert.equal(restarted.lots()[0].quantity, 0)
+  assert.ok(venue.markets().slice(1).every(row => row.side === "SELL" && Number(row.quantity) === 2))
+  assert.equal(status(await restarted.process([close]), close.id), "acknowledged")
+  assert.equal(writes(), 4, "a flat lot is never closed again")
+})
+
+test("a refused residual close continues and an unknown attempt is never repeated", async (t) => {
+  const store = new StateStore(":memory:"); t.after(() => store.close())
+  let now = Date.now()
+  const venue = new Venue(), executor = new DemoExecutor(store, venue, { now: () => now })
+  await executor.process([intent()])
+  const close = intent({ id: "close-partial", kind: "close" }), run = () => executor.process([close]), writes = () => venue.markets().length
+  venue.submit = async (input) => writes() === 2
+    ? { status: "accepted", clientOrderId: input.clientOrderId, order: makeOrder(input, { status: "CANCELED", filledQuantity: .5 }), recovered: false }
+    : { status: "rejected", clientOrderId: input.clientOrderId, reason: "busy" }
+  await run(); await run(); assert.equal(writes(), 3); assert.equal(executor.lots()[0].quantity, 1.5)
+  await run(); now += 1_500
+  venue.submit = async (input) => ({ status: "unknown", clientOrderId: input.clientOrderId, reason: "lost response" })
+  assert.equal(status(await run(), close.id), "unknown"); assert.equal(writes(), 4)
+  for (let i = 0; i < 5; i++) { now += 600_000; await run() }
+  assert.equal(writes(), 4, "an unknown outcome is reconciled, not resubmitted")
+})
+
+test("a refused stop-loss is placed again after a pause", async (t) => {
+  const store = new StateStore(":memory:"); t.after(() => store.close())
+  let now = Date.now()
+  const venue = new Venue(), executor = new DemoExecutor(store, venue, { now: () => now })
+  venue.conditionalSubmit = async (input) => ({ status: "rejected", clientOrderId: input.clientOrderId, reason: "rate limited" })
+  await executor.process([intent()])
+  assert.equal(executor.lots()[0].protection, "error")
+  await executor.process([]); assert.equal(venue.conditionals().length, 1)
+  now += 1_500
+  await executor.process([]); assert.equal(venue.conditionals().length, 2)
+  venue.conditionalSubmit = undefined
+  await executor.process([]); assert.equal(venue.conditionals().length, 2)
+  now += 2_500
+  await executor.process([])
+  assert.equal(executor.lots()[0].protection, "active")
+  assert.equal(executor.lots()[0].protectionRetry, undefined)
+  assert.equal(venue.conditionals().length, 4)
+  assert.equal(executor.lots()[0].quantity, 2)
+})

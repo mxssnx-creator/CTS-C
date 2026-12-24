@@ -1,6 +1,6 @@
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
-import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
+import {blockPrefix,blockPrefixBuffers,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
 import { checkCoordinationTuning, mergeCoordinationTuning, validateCoordinationPolicies, tuningKey, type CoordinationTuning } from "./coordination-tuning"
@@ -20,7 +20,7 @@ import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import { checkTpStepPfMultipliers, progressiveStagePfFloors } from "./stage-pf"
+import { checkTpStepPfMultipliers, legacyGrowthFactor, progressiveStagePfFloors } from "./stage-pf"
 import type { Candle, ClosedTrade, Coordination, Direction, EndGateCheck, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
@@ -115,8 +115,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
     coordinations: { axis: { ...d.coordinations.axis, ...input.coordinations?.axis }, block: { ...d.coordinations.block, ...input.coordinations?.block }, dca: { ...d.coordinations.dca, ...input.coordinations?.dca }, relate: { ...DEFAULT_RELATE, ...input.coordinations?.relate } },
   }
   if (settings.catalog.stageMinPfGrowthFactor === undefined) {
-    const legacy = Number(settings.catalog.stageMinPfGrowthPct)
-    settings.catalog.stageMinPfGrowthFactor = Number.isFinite(legacy) ? legacy / 10 : 1
+    settings.catalog.stageMinPfGrowthFactor = legacyGrowthFactor(settings.catalog.stageMinPfGrowthPct) ?? 1
   }
   delete settings.catalog.stageMinPfGrowthPct
   if(input.stageWindowScope===undefined)settings.stageWindowScope="context"
@@ -212,6 +211,7 @@ function edgePasses(edge:GateProof["edge"],minPF:number):boolean {
     edge.profit>edge.loss && edge.profit>=minPF*edge.loss
 }
 type WindowResult={nextSignal?:boolean;nextEligible?:boolean;edge?:GateProof["edge"];pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
+type StageWindowPolicy={required:number;minPF:number;blocks:BlockPolicy|undefined;direct?:boolean}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string;endChecks?:EndGateCheck[]}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
 type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
@@ -261,6 +261,13 @@ function endBlockPolicy(count: number, short=0): BlockPolicy {
   }
   return policy
 }
+/** A frozen copy with one newer row in front, at most `limit` rows. A plain loop is about four times faster than spreading a slice. */
+function prepended(value:number,rows:readonly number[],limit:number):number[] {
+  const next=[value],count=Math.min(rows.length,limit-1)
+  for(let i=0;i<count;i++)next.push(rows[i])
+  Object.freeze(next)
+  return next
+}
 function frozenRetained(values:number[],limit:number):number[] {
   if (values.length<=limit && Object.isFrozen(values)) return values
   const retained = values.slice(0,limit)
@@ -270,6 +277,7 @@ function frozenRetained(values:number[],limit:number):number[] {
 const mirrorWindow: WindowResult = { count:0,required:0,minPF:0,profit:0,loss:0,enoughSamples:false,profitFactor:null,pfState:"empty",qualified:false }
 const axisCache=new WeakMap<WindowEvidence,{closed:number;samples:number[];length:number;head:number|undefined;previous:number;last:number;outcome:string;threshold:number;allowed:boolean}>()
 const sameProof = (one: unknown, other: unknown) => one === other || JSON.stringify(one) === JSON.stringify(other)
+const scratchPrefix = blockPrefixBuffers(512)
 // Older checkpoints appended Pause as an unlabelled number. Accept that format
 // only for the original positive Pause branch after the caller matches its lane ID.
 function matchesBlockKey(key: string | undefined, blocks?: BlockPolicy): boolean {
@@ -281,8 +289,10 @@ function matchesBlockKey(key: string | undefined, blocks?: BlockPolicy): boolean
 function gatePrefix(samples:number[],required:number):BlockPrefix {
   const cached = sharedBlockPrefixes.get(samples)
   if (cached && cached.n>=Math.min(samples.length,required)) return cached
+  // Only an immutable history keeps its prefix. Any other one is read once, directly after this call, so it can use the shared buffers.
+  if (!Object.isFrozen(samples)) return blockPrefix(samples,required,scratchPrefix)
   const prefix = blockPrefix(samples,required)
-  if (Object.isFrozen(samples)) sharedBlockPrefixes.set(samples,prefix)
+  sharedBlockPrefixes.set(samples,prefix)
   return prefix
 }
 function knownWindow(samples:readonly unknown[],count:number):boolean {
@@ -464,9 +474,9 @@ export class TradingEngine {
   private signalsBySymbol = new Map<string,SymbolSignals>()
   private coordinationIds = {} as Record<Coordination, string>
   private processedCoordinationIds={} as Record<Coordination,string>
-  private active = new Map<string, Set<string>>()
-  private activeMicro = new Map<string, Set<string>>()
-  private activeMinute = new Map<string, Set<string>>()
+  private active = new Map<string, Set<LaneState>>()
+  private activeMicro = new Map<string, Set<LaneState>>()
+  private activeMinute = new Map<string, Set<LaneState>>()
   private livePositions = new Map<string,LaneState>()
   private intentIds = new Set<string>()
   private pending = new Map<string,ExecutionIntent>()
@@ -597,6 +607,9 @@ export class TradingEngine {
     if(JSON.stringify(previous)===JSON.stringify(this.state.settings))return
     this.stageSnapshot=undefined
     this.floorCache=new WeakMap()
+    // The live runtime follows the wallet with baseNotional. It sizes future tickets only: no configuration, lane identity, floor or
+    // retained window reads it, so the catalog and every lane context stay as they are.
+    if(JSON.stringify({...previous,baseNotional:0})===JSON.stringify({...this.state.settings,baseNotional:0}))return
     this.configs = generateEngineCatalog(this.state.settings)
     this.refreshSymbolCatalogs()
     this.refreshCoordinationIds()
@@ -650,10 +663,10 @@ export class TradingEngine {
   }
   private activate(lane: LaneState) {
     if (!this.active.has(lane.symbol)) this.active.set(lane.symbol, new Set())
-    this.active.get(lane.symbol)!.add(lane.id)
+    this.active.get(lane.symbol)!.add(lane)
     const source=(lane.config.signalTimeframeMinutes??1)<1?this.activeMicro:this.activeMinute
     if(!source.has(lane.symbol))source.set(lane.symbol,new Set())
-    source.get(lane.symbol)!.add(lane.id)
+    source.get(lane.symbol)!.add(lane)
     if(lane.stage==="live"&&lane.open&&!lane.calculationOnly)this.livePositions.set(lane.open.id,lane)
   }
   private currentLane(lane:LaneState):boolean {
@@ -955,10 +968,8 @@ export class TradingEngine {
     const key = `${retain}/${value}`
     let next = updates.get(key)
     if (!next || next.previousTimes !== lane.sampleTimes) {
-      const samples = [value, ...lane.samples.slice(0, retain - 1)]
-      const times = [at, ...(lane.sampleTimes ?? []).slice(0, retain - 1)]
-      Object.freeze(samples)
-      Object.freeze(times)
+      const samples = prepended(value,lane.samples,retain)
+      const times = prepended(at,lane.sampleTimes ?? emptySamples,retain)
       next = { samples, times, previousTimes: lane.sampleTimes }
       updates.set(key, next)
     }
@@ -991,7 +1002,20 @@ export class TradingEngine {
     }
     return floors[source]
   }
-  private stageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage) {
+  private stagePolicies = new WeakMap<StrategyConfig, StageWindowPolicy[]>()
+  private stagePoliciesFor?: EngineSettings
+  /** One immutable policy per configuration and stage. Settings are replaced, never edited, so their identity bounds the memo. */
+  private stageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage): StageWindowPolicy {
+    if (!config) return this.resolveStageWindowPolicy(config,source)
+    if (this.stagePoliciesFor !== this.state.settings) {
+      this.stagePoliciesFor = this.state.settings
+      this.stagePolicies = new WeakMap()
+    }
+    let policies = this.stagePolicies.get(config)
+    if (!policies) this.stagePolicies.set(config,policies=[])
+    return policies[STAGE_INDEX[source]] ??= this.resolveStageWindowPolicy(config,source)
+  }
+  private resolveStageWindowPolicy(config: StrategyConfig | undefined, source: EvaluationStage): StageWindowPolicy {
     const settings = this.state.settings
     const ownBlocks = config?.branch?.windows?.[source]
     const minPF = this.stageMinimum(config, source)
@@ -1393,8 +1417,8 @@ export class TradingEngine {
     // contributes to the realized Executed PF.
     if(open.progressionProof)settleForward("postStage")
     if(open.executed)settleForward("executed")
-    lane.open = undefined; this.active.get(lane.symbol)?.delete(lane.id)
-    this.activeMicro.get(lane.symbol)?.delete(lane.id);this.activeMinute.get(lane.symbol)?.delete(lane.id)
+    lane.open = undefined; this.active.get(lane.symbol)?.delete(lane)
+    this.activeMicro.get(lane.symbol)?.delete(lane);this.activeMinute.get(lane.symbol)?.delete(lane)
     if (!lane.calculationOnly) this.rememberTrade(trade)
     // Every Live position is indexed at activation, including unfunded continuation
     // samples. A settled ID must never point to the next position in that lane.
@@ -1700,7 +1724,7 @@ export class TradingEngine {
     }
     const baseSampleCounts = plan.baseSampleCounts(geometry)
     const windows = plan.baseWindows(geometry)
-    const minPF = this.stageMinimum(geometry, "base")
+    const minPF = this.stageWindowPolicy(geometry, "base").minPF
     const baseChoices = plan.baseChoices(geometry)
     const resumeBase = (coordination: Coordination, afterCount = 0) => {
       // A restored or busy probe cannot stall a Base Set with its own history.
@@ -1817,8 +1841,8 @@ export class TradingEngine {
     }
     for (const candle of candles) {
       if (candle.timestamp <= (cursors[symbol] ?? 0)) continue
-      for (const id of (micro?this.activeMicro:this.activeMinute).get(symbol) ?? []) {
-        const lane = this.state.lanes[id], position = lane.open!
+      for (const lane of (micro?this.activeMicro:this.activeMinute).get(symbol) ?? []) {
+        const position = lane.open!
         // A source candle may manage only its own timeframe family. Present-time
         // 10s bars cannot settle minute positions inside historical recovery.
         if(micro!==((lane.config.signalTimeframeMinutes??1)<1))continue
@@ -1948,8 +1972,8 @@ export class TradingEngine {
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) throw new Error("Invalid observed quote")
     const candle: Candle = { timestamp, open: price, high: price, low: price, close: price, volume: 0 }
     const events: EngineEvent[] = []
-    for (const id of (scope==='micro'?this.activeMicro:this.active).get(symbol) ?? []) {
-      const lane = this.state.lanes[id], position = lane.open!
+    for (const lane of (scope==='micro'?this.activeMicro:this.active).get(symbol) ?? []) {
+      const position = lane.open!
       if(scope==="micro"&&(lane.config.signalTimeframeMinutes??1)>=1)continue
       const event = this.mark(lane, candle, ordered)
       if (!event) continue
@@ -1986,14 +2010,14 @@ export class TradingEngine {
   }
   activePositionIds(): Set<string> {
     const ids = new Set<string>()
-    for (const lanes of this.active.values()) for (const id of lanes) {
-      const lane = this.state.lanes[id], position = lane.open
+    for (const lanes of this.active.values()) for (const lane of lanes) {
+      const position = lane.open
       if (position && !lane.calculationOnly) ids.add(position.id)
     }
     return ids
   }
   activeLivePositionIds(): Set<string> { return new Set(this.livePositions.keys()) }
-  hasOpenPositions(): boolean { return [...this.active.values()].some(lanes => [...lanes].some(id=>!this.state.lanes[id].calculationOnly)) }
+  hasOpenPositions(): boolean { return [...this.active.values()].some(lanes => [...lanes].some(lane=>!lane.calculationOnly)) }
   private coordinationReport(){
     const table=STAGES.map(stage=>COORDINATIONS.map(coordination=>({stage,coordination,lanes:0,closed:0,enoughSamples:0,profit:0,loss:0,netPnl:0,validatedSets:0,gateProfit:0,gateLoss:0,gateSamples:0,gateMin:Infinity,gateMax:0,forward:forwardTotals(),funded:forwardTotals(),notionalFactor:this.state.settings.volumeRatios?.[coordination]??1})))
     const validatedWindows=new Set<string>()
