@@ -1,4 +1,4 @@
-import { maxHoldSteps, newMaxHold, newMinHold, noteOpen, noteTakeProfit, settleMaxHold, settleMinHold, checkHoldByTp, DEFAULT_HOLD_BY_TP } from "./min-hold"
+import { maxHoldSteps, newMaxHold, newMinHold, noteOpen, noteTakeProfit, settleMaxHold, settleMinHold, checkHoldByTp } from "./min-hold"
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,evidenceRequired,isPullbackOnly,patternQualified,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
@@ -98,9 +98,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS), holdByTp: structuredClone(DEFAULT_HOLD_BY_TP) }
-/** Stage settings of a new runtime. Saved runtimes without a scope keep the per-symbol window they ran with. */
-export const NEW_RUNTIME_STAGES = { stageGateMode: "exec-branches", stageWindowScope: "shared" } as const satisfies Partial<EngineSettings>
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value

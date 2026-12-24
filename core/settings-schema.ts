@@ -1,4 +1,4 @@
-import { checkHoldByTp, DEFAULT_HOLD_BY_TP, type HoldByTp } from "./min-hold"
+import { checkHoldByTp, type HoldByTp } from "./min-hold"
 import { checkCoordinationTuning } from "./coordination-tuning"
 import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
 import {DEFAULT_STEP_MULTIPLIER, NEW_TP_STEP_PF_SLOPE, checkTpStepPfMultipliers} from "./stage-pf"
@@ -47,7 +47,7 @@ export const DEFAULTS: Record<string, unknown> = {
   stageGateMode: "exec-branches",
   strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY,
   ...Object.fromEntries(EXEC_PROFILES.map(profile=>[profile.setting,profile.enabledByDefault])),
-  stageWindowScope: "shared", microStageWindowScope: "inherit",
+  stageWindowScope: "context", microStageWindowScope: "inherit",
   stageBlocks: {}, strategyLastNGrid: {}, strategyExecWindows: DEFAULT_EXEC_WINDOWS, strategyStageCoordinations: {},
   liveEntryMode: "independent",
   baseProfitFactor: 1, mainProfitFactor: 1, realProfitFactor: 1, execMinPF: DEFAULT_EXEC_MIN_PF, execEndWindow: DEFAULT_EXEC_END_WINDOW, execEndShort:0, execEndCounts: [...DEFAULT_EXEC_END_COUNTS], execEndMinPF: DEFAULT_EXEC_MIN_PF,
@@ -58,7 +58,7 @@ export const DEFAULTS: Record<string, unknown> = {
   /** Auto PF values of one range or TP step ("Short" or "Short:8"); unlisted steps use the global Auto PF values. */
   autoPfByTp: {} as AutoPfByTp,
   /** Maximum and minimum hold of one range or TP step ({"Micro":{"max":60,"min":"auto"}}); unlisted steps keep the range's native maximum and no minimum. */
-  holdByTp: structuredClone(DEFAULT_HOLD_BY_TP) as HoldByTp,
+  holdByTp: {} as HoldByTp,
   /** What an existing child Set collects: only entries its parent passes, or every entry of its parent (for the direct 0/0/0 Sets or for all). Extra entries are never funded or credited. */
   strategyStageFeed: "qualified" as (typeof STAGE_FEEDS)[number],
   rangeMinPF: {} as Record<string, number>,
@@ -380,9 +380,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyTrailFit") { output[key] = usesFittedTrail(values); continue }
-      if (key === "holdByTp") { output[key] = {}; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
-      if (key==="tpStepPfMultipliers" || key==="autoPfByTp" || key==="strategyStageFeed" || key==="relateStartAfterLosses" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key==="tpStepPfMultipliers" || key==="autoPfByTp" || key==="holdByTp" || key==="strategyStageFeed" || key==="relateStartAfterLosses" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || key === "strategyWinningPairs" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
@@ -527,9 +526,6 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
   // Saved settings from before the lower slope keep the floors they were running with.
   if (settings.tpStepMinPfMultiplier === undefined && Object.keys(settings).length) result.tpStepMinPfMultiplier = DEFAULT_STEP_MULTIPLIER
   if (settings.strategyRangeTpSteps === undefined && Object.keys(settings).length) result.strategyRangeTpSteps = structuredClone(SAVED_TP_SETTING)
-  // Saved settings without these entries ran with the native hold times and the per-symbol window.
-  if (settings.holdByTp === undefined && Object.keys(settings).length) result.holdByTp = {}
-  if (settings.stageWindowScope === undefined && Object.keys(settings).length) result.stageWindowScope = "context"
   if (settings.strategyTrailFit === undefined) result.strategyTrailFit = usesFittedTrail(settings)
   if (settings.autoPfAdjustment === undefined && Object.keys(settings).length) result.autoPfAdjustment = SAVED_AUTO_PF_ADJUSTMENT
   if (settings.autoPfMode === undefined && (settings.autoPfEnabled === "true" || settings.autoPfEnabled === "1")) result.autoPfMode = "tp-distance"
@@ -558,7 +554,6 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
   }
   if (s.catalog.strategyRangeTpSteps === undefined && !implied) values.strategyRangeTpSteps = structuredClone(SAVED_TP_SETTING)
   values.strategyTrailFit = usesFittedTrail(s.catalog)
-  values.holdByTp = structuredClone(s.catalog.holdByTp ?? {})
   values.tpStepMinPfMultiplier = s.catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER
   values.autoPfEnabled = s.catalog.autoPfEnabled === true
   if (values.autoPfEnabled && s.catalog.autoPfMode === undefined) values.autoPfMode = "tp-distance"

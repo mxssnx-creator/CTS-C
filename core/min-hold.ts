@@ -7,8 +7,6 @@ import type { StrategyRange } from "./types"
  * Measurements: `docs/LOW-TP-MIN-HOLD-20261222.md`, `docs/trend-break-research.md`.
  */
 export type HoldByTp = Record<string, { max?: number | "auto"; min?: number | "auto" }>
-/** New runtimes: the ranges with a short native maximum choose their maximum per Set. Measured in `docs/LOW-TP-MIN-HOLD-20261222.md`. */
-export const DEFAULT_HOLD_BY_TP: Readonly<HoldByTp> = { Micro: { max: "auto" }, Minimal: { max: "auto" }, Short: { max: "auto" }, "Low-Range": { max: "auto" } }
 export interface HoldPolicy { max: number; min?: number; auto?: true; autoMax?: true }
 /** Multiples of the native maximum an automatic maximum chooses from. */
 export const MAX_HOLD_FACTORS = [1, 2, 4] as const

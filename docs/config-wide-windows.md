@@ -113,10 +113,11 @@ How it works:
 - A proof passed this way carries `shared: true`. **Such an entry is simulated only.** The Live continuation reads its own closes, a funded entry
   needs own closes at every stage, and the check before an exchange order repeats that. The stage decision counter reports it as `own-evidence`.
 
-**Default for new connections since 24 December 2026**, together with the automatic maximum hold. Saved connections keep the scope they had.
+**Opt-in, for up to about 12 markets.** `research-data/shared-evidence-preset.json` switches it on together with the automatic maximum hold and leaves everything
+else as it is. It was the default for some hours and was taken back, because it does not fit the shipped 100 markets (see "Memory" below).
 
 Later PF, return / cash (closes). Groups A and B are six symbols each (A: NEAR ENA JUP WLD ZEC TAO; B: OP RENDER ONDO HYPE INJ UNI), 4 days of warm-up and
-4 scored days per row. "Before" is own closes only with the native holds; everything else is equal.
+4 scored days per row. "Before" is the default (own closes, native holds), "now" the preset; everything else is equal.
 
 | Period | Real before | Exec before | Real now | Exec now |
 |---|---|---|---|---|
@@ -141,6 +142,22 @@ Later PF, return / cash (closes). Groups A and B are six symbols each (A: NEAR E
 - What it brings: 4.3 times as many Exec closes at about the same PF, and a PF that rises from stage to stage. Exec is better in 8 of 12 rows.
 - What it does not bring: a higher PF at Exec over all rows, or profit in cash. The two rows of the last two periods were run after the choice; A improved
   in both, B fell in both. Funded positions, which still need own closes, returned less.
-- Cost: 14 % more CPU time on NEAR and ENA (52 to 60 s for 8 days) and up to 60 MB more memory, because more Sets are open.
+
+**Memory.** Every Set that passes opens Sets of its own on the next stage, on every market, so their number multiplies:
+
+| 24 markets, 10 days of warm-up, 4 days scored | default | preset |
+|---|---|---|
+| Sets at Main / Real / Exec | 35,283 / 18,837 / 14,356 | 591,111 / 663,687 / 289,967 |
+| Later PF at Base, Main, Real, Exec | 1.07, 0.95, 0.95, 0.88 | 1.35, 1.23, 0.96, 0.85 |
+| Exec closes, return / cash | 4,477 at 0.88 / 0.68 | 15,667 at 0.85 / 0.67 |
+| Time and peak heap | 1,908 s, 1.4 GB | 4,729 s, 4.5 GB |
+| The same with a heap of 1.1 GB and the memory guard (Dec–Feb and Apr–Jun) | finishes in both | **out of memory in both** |
+
+1.1 GB for 24 markets is what a 4.5 GB heap gives per market at 100 markets. The guard stops new Sets, but the open ones keep growing. A profile shows no slow spot: reading the shared
+closes is 1 to 3 % of the time, the rest is the work of the additional Sets, at about 1.7 KB each. With 12 markets and 6 days the preset needs 326 s and 0.9 GB against 241 s and 0.7 GB.
+
+**What it shows about the TP steps.** With 24 markets and the preset, all steps of the default book that traded (Micro and Low-Range 1, 2 and 3; Minimal 5 to 8; Short 8, 9, 12; Normal 12, 18;
+Long 20 to 30; Wide 30, 32) had Sets that passed Base. Micro 1, Minimal 5 to 7 and Short 8 also reached Main, Normal 12 and Wide 30 reached Real, Long 20 reached Exec. With own closes only, Micro and
+Minimal 5 to 7 rarely collect twelve closes. The low steps are therefore not blocked by an error; after passing they returned 0.14 to 1.17 at Base and 0.33 to 1.00 at Main.
 
 `tests/shared-evidence.test.ts` recomputes every shared proof from the recorded closes, and checks the funding rule and a restart.

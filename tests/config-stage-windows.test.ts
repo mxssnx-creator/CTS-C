@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ConfigStageWindows } from "../core/config-stage-windows"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
-import { DEFAULTS, flatEngineSettings, hydrate, validateConfiguration } from "../core/settings-schema"
+import { DEFAULTS, flatEngineSettings, validateConfiguration } from "../core/settings-schema"
 import type { Candle, EngineState, LaneState, Stage } from "../core/types"
 
 const symbols = ["BTC-USDT", "ETH-USDT"]
@@ -251,6 +251,5 @@ test("new and implicit Exec settings isolate every market lane unless pooling is
   assert.equal(validateEngineSettings().stageWindowScope,"context")
   assert.equal(validateEngineSettings({stageGateMode:"exec-branches"}).stageWindowScope,"context")
   assert.equal(validateEngineSettings({stageGateMode:"exec-branches",stageWindowScope:"config"}).stageWindowScope,"config")
-  assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"shared","new connections")
-  assert.equal(hydrate({holdTimeFactor:"1"}).stageWindowScope,"context","saved settings without a scope")
+  assert.equal(validateConfiguration(DEFAULTS).stageWindowScope,"context")
 })

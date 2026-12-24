@@ -1,7 +1,7 @@
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
 import { getHeapStatistics } from 'node:v8'
-import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, NEW_RUNTIME_STAGES, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
+import { normalizeSymbol, TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, validateObservedCandles } from './engine'
 import { connectionClient, connectionCredentials,type Balance,type BingxClient,type ClientOptions } from './bingx'
 import {CONNECTIONS,connectionInfo,type ConnectionId} from './connections'
 import { DEFAULT_INTENT_BATCH_LIMIT, planExecutionIntents } from './runtime-policy'
@@ -114,7 +114,7 @@ export class TerminalRuntime {
     const restored = this.store.loadEngineState()
     this.hydratedCheckpointToken=this.store.loadedCheckpointToken()
     if (restored) restored.settings = withDefaultExecProfile(restored.settings)
-    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,...NEW_RUNTIME_STAGES,catalog:structuredClone(STEP_ENGINE_CATALOG)}))
+    this.engine = restored ? TradingEngine.fromOwnedCheckpoint(restored) : new TradingEngine(withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS,connectionId,stageGateMode:"exec-branches",catalog:structuredClone(STEP_ENGINE_CATALOG)}))
     this.engine.setMemoryGuard(getHeapStatistics().heap_size_limit)
     this.engine.observeLiveCloses(trade=>this.executor.recordSimulatedClose(this.connectionId,trade))
     if(this.engine.settings.connectionId!==connectionId)throw new Error('Engine checkpoint belongs to another connection')

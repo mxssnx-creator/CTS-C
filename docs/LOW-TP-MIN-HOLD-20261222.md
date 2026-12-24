@@ -48,20 +48,21 @@ Through the whole pipeline, 13 market/period pairs (BTC DOGE SOL in A, B, C; LTC
 Longer holds raise Base (11 of 13 pairs for the first variant), but Main rises in 6 and Real in 5 of 13 pairs, and the PF of the last stage
 falls. These fixed longer maximums therefore stay opt-in.
 
-### Automatic maximum (24 December, default for new connections)
+### Automatic maximum (24 December, opt-in)
 
 `"max":"auto"` lets every Set choose among one, two and four times its native maximum, from its own closes, with the same batches and retries as the
-automatic minimum. New connections use it for Micro, Minimal, Short and Low-Range. Longer ranges keep their native maximum. On eight windows with own
+automatic minimum. Measured for Micro, Minimal, Short and Low-Range; longer ranges kept their native maximum. On eight windows with own
 closes only (two groups of six symbols, April to December; tables of the windows in `config-wide-windows.md`):
 
 | Later PF, return / cash (closes) | Base | Main | Real | Exec |
 |---|---|---|---|---|
-| Native maximum | 0.97 / 0.74 (86,077) | 1.06 / 0.73 (69,323) | 1.03 / 0.72 (42,640) | 1.04 / 0.74 (4,651) |
+| Native maximum (default) | 0.97 / 0.74 (86,077) | 1.06 / 0.73 (69,323) | 1.03 / 0.72 (42,640) | 1.04 / 0.74 (4,651) |
 | Automatic maximum | 1.03 / 0.82 (64,121) | 1.12 / 0.82 (43,296) | 1.11 / 0.81 (22,344) | 1.07 / 0.79 (1,875) |
 | Shared stage evidence | 0.99 / 0.74 (90,760) | 1.06 / 0.73 (94,668) | 1.04 / 0.72 (102,539) | 1.05 / 0.73 (29,906) |
-| Both (default) | 1.04 / 0.82 (72,738) | 1.11 / 0.81 (78,622) | 1.13 / 0.83 (80,581) | 1.18 / 0.88 (22,601) |
+| Both (`shared-evidence-preset.json`) | 1.04 / 0.82 (72,738) | 1.11 / 0.81 (78,622) | 1.13 / 0.83 (80,581) | 1.18 / 0.88 (22,601) |
 
-Alone, the longer hold more than halves the Exec closes, because fewer trades fit into the same time. Together with shared evidence PF and count both rise.
+Alone, the longer hold more than halves the Exec closes, because fewer trades fit into the same time, and Exec PF fell in half of the windows. Together with shared evidence PF and count both rise,
+but that needs too much memory for 100 markets (`config-wide-windows.md`). Both are therefore opt-in.
 
 ## Long 0 and 5 at Main and Real
 

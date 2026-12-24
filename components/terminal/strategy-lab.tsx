@@ -241,7 +241,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
     { value: "context", label: "Exact symbol and side" },
     { value: "config", label: "Same configuration and side across symbols" },
     { value: "both", label: "Require both windows" },
-    { value: "shared", label: "All symbols until the Set has enough closes of its own" },
+    { value: "shared", label: "All symbols until the Set has enough closes of its own · up to about 12 markets" },
   ]
   return (
     <>

@@ -14,7 +14,7 @@ import {appendFileSync, readFileSync, writeFileSync} from 'node:fs'
 import {getHeapStatistics} from 'node:v8'
 import {readFile, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
-import {TradingEngine, DEFAULT_ENGINE_SETTINGS, NEW_RUNTIME_STAGES, STEP_ENGINE_CATALOG} from '../core/engine'
+import {TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG} from '../core/engine'
 import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
 import {maxHoldSteps} from '../core/min-hold'
@@ -187,7 +187,7 @@ async function main() {
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
-    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, ...NEW_RUNTIME_STAGES, catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
+    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', stageWindowScope: DEFAULT_ENGINE_SETTINGS.stageWindowScope, catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
     engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting

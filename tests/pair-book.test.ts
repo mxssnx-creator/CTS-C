@@ -2,17 +2,17 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { generateEngineCatalog, generateStrategyCatalog } from "../core/catalog"
 import { DEFAULT_WINNING_PAIRS } from "../core/default-selection"
-import { DEFAULT_ENGINE_SETTINGS, NEW_RUNTIME_STAGES, STEP_ENGINE_CATALOG, TradingEngine, validateEngineSettings } from "../core/engine"
+import { DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, TradingEngine, validateEngineSettings } from "../core/engine"
 import { withDefaultExecProfile } from "../core/exec-profile"
 import { applyFlatSettings } from "../core/flat-settings"
-import { DEFAULT_HOLD_BY_TP } from "../core/min-hold"
 import { completeBook, editSelection, pairSelection, SELECTION_KEYS } from "../core/pair-book"
-import { configurationCount, DEFAULTS, flatEngineSettings, hydrate, validateConfiguration } from "../core/settings-schema"
+import { configurationCount, DEFAULTS, flatEngineSettings, validateConfiguration } from "../core/settings-schema"
 import { TerminalRuntime } from "../core/runtime"
 import { StateStore } from "../core/store"
 import trend from "../research-data/exec-dca-trend-preset.json"
 import tight from "../research-data/all-tight-steps.json"
 import stepBook from "../research-data/step-book-20261224.json"
+import sharedPreset from "../research-data/shared-evidence-preset.json"
 import cash from "../research-data/CTS-C-Cash-L5-S-1.json"
 import { PORTED_CATALOG } from "../shared/cts-indications/catalog"
 import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog"
@@ -62,7 +62,7 @@ test("every source kind maps to the type that trades it", () => {
 })
 
 test("an edit keeps the book while it only narrows it, and otherwise asks for the grid", () => {
-  const fresh = new TradingEngine(withDefaultExecProfile({ ...DEFAULT_ENGINE_SETTINGS, symbols: ["BTC-USDT"], ...NEW_RUNTIME_STAGES, catalog: structuredClone(STEP_ENGINE_CATALOG) })).exportState().settings
+  const fresh = new TradingEngine(withDefaultExecProfile({ ...DEFAULT_ENGINE_SETTINGS, symbols: ["BTC-USDT"], stageGateMode: "exec-branches", catalog: structuredClone(STEP_ENGINE_CATALOG) })).exportState().settings
   const draft = flatEngineSettings(fresh, control), sources = draft.strategyIndicationSources as string[], pairs = draft.strategyWinningPairs as string[]
   const kept = (edit: Record<string, unknown>) => (editSelection(draft, { ...draft, ...edit }).strategyWinningPairs as string[]).length
   assert.equal(kept({ baseNotional: 5 }), pairs.length)
@@ -87,21 +87,16 @@ test("a book from research-data runs exactly its own pairs on a fresh connection
   assert.equal(completeBook(lists), lists, "named lists stay as they are")
 })
 
-test("a new runtime shares stage evidence and chooses short maximum holds per Set, a saved one keeps what it ran with", () => {
-  const db = new StateStore(":memory:"), settings = new TerminalRuntime("bingx-x02", db).engine.settings
-  assert.equal(settings.stageWindowScope, "shared")
-  assert.deepEqual(settings.catalog.holdByTp, DEFAULT_HOLD_BY_TP)
-  const configs = generateEngineCatalog(settings)
+test("the shared-evidence preset keeps the book, and an archived preset leaves it again", () => {
+  const fresh = new TerminalRuntime("bingx-x02", new StateStore(":memory:")).engine.settings
+  assert.equal(fresh.stageWindowScope, "context")
+  assert.ok(generateEngineCatalog(fresh).every(config => !config.autoMaxHold))
+  const shared = applyFlatSettings(fresh, sharedPreset, control).settings, configs = generateEngineCatalog(shared)
+  assert.equal(shared.stageWindowScope, "shared")
+  assert.equal(configs.length, generateEngineCatalog(fresh).length)
   assert.deepEqual([...new Set(configs.filter(config => config.autoMaxHold).map(config => config.range))].sort(), ["Low-Range", "Micro", "Minimal", "Short"])
-  const { holdByTp: _hold, ...catalog } = STEP_ENGINE_CATALOG
-  const old = validateEngineSettings({ symbols: ["BTC-USDT"], stageGateMode: "exec-branches", catalog })
-  const shown = flatEngineSettings(old, control)
-  assert.deepEqual([shown.stageWindowScope, shown.holdByTp], ["context", {}])
-  assert.deepEqual([hydrate({ holdTimeFactor: "1" }).stageWindowScope, hydrate({ holdTimeFactor: "1" }).holdByTp], ["context", {}])
-  const resaved = applyFlatSettings(old, validateConfiguration(shown), control).settings
-  assert.ok(generateEngineCatalog(resaved).every(config => !config.autoMaxHold))
   for (const preset of [trend, tight, cash]) {
-    const applied = applyFlatSettings(settings, preset, control).settings
+    const applied = applyFlatSettings(shared, preset, control).settings
     assert.deepEqual([applied.stageWindowScope, applied.catalog.holdByTp], ["context", {}], "an archived preset runs as it was measured")
   }
 })
