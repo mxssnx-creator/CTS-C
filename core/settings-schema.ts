@@ -24,6 +24,7 @@ import { RESEARCH_TACTIC_SOURCES, SIGNAL_TIMEFRAMES, supportsTacticTimeframe } f
 import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES } from "./history-policy.mjs"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
+import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog"
 import { resolveTradingCostPct } from "./metrics"
 import {
   MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_EXIT_MODES, STEP_RANGES, STEP_DEFAULT_TP_SETTING, SAVED_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
@@ -39,7 +40,7 @@ export const RATIOS = Array.from({ length: 21 }, (_, index) => Number(((index + 
 export const BALANCED_STEPS = [3, 5, 8, 12, 18, 24, 30]
 export const BALANCED_RATIOS = [0.6, 1, 1.4]
 export const MODES = [...EXIT_MODES]
-export const INDICATIONS = [...ALL_INDICATIONS]
+export const INDICATIONS = [...ALL_INDICATIONS, "Relate"]
 export const DEFAULTS: Record<string, unknown> = {
   relationalVolumeRatios: structuredClone(DEFAULT_RELATIONAL_VOLUME), strategyNormalEnabled: true, strategyTrailingEnabled: true, strategyProcessingByRange: {},
   stageGateMode: "exec-branches",
@@ -93,6 +94,7 @@ export const DEFAULTS: Record<string, unknown> = {
   strategyExitModes: [...STEP_EXIT_MODES], strategyIndicationTypes: [...DEFAULT_TYPES],
   strategyIndicationSources:[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK],strategyEnsembleSelections:[],strategyCoordinationTuning:[],
   strategyLowRangeSources:[...DEFAULT_LOW_RANGE_SOURCES],
+  strategyWinningPairs:[],
   strategySignalPeriods:[20],strategyCoreSignalPeriods:[0],strategySignalTimeframes:[1],
   strategySignalsSources:[...DEFAULT_SIGNALS_PICK],signalsMaxWindowDrawdownPct:3,
 }
@@ -146,7 +148,7 @@ export const COORDINATION_FIELDS = [
   { key: "dcaAutoMinSamples", label: "DCA Auto minimum observations", min: 3, max: 100, step: 1 },
   { key: "dcaAutoMinPF", label: "DCA Auto minimum add PF", min: 1.01, max: 10, step: .01 },
   { key: "relateSteps", label: "Relate steps N (most increases)", min: 2, max: 15, step: 1 },
-  { key: "relateRatio", label: "Relate volume factor X per step", min: .2, max: 6, step: .2 },
+  { key: "relateRatio", label: "Relate volume multiple per loss (2.5 = 2.5×, then 6.25×)", min: .2, max: 6, step: .1 },
   { key: "relateLastN", label: "Relate recent samples", min: 60, max: 250, step: 1 },
   { key: "relateMinTrades", label: "Relate minimum samples", min: 60, max: 250, step: 1 },
   { key: "relateMinPF", label: "Relate minimum PF", min: 1.01, max: 100, step: .01 },
@@ -215,8 +217,67 @@ function isOnNumericStep(value: number, field: { min: number; step: number }): b
   return Math.abs(value - nearest) <= tolerance
 }
 
-const sourceKinds=new Map([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES].map(s=>[s.id,s.kind]))
+const sourceKinds=new Map([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES,...RELATE_SOURCES,...FAMILY_TACTIC_SOURCES].map(s=>[s.id,s.kind]))
+const signalIds = new Set(SIGNALS_CATALOG.map(source => source.id))
+function checkWinningPairs(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error("Winning pairs must be a list of source|range|tp|sl.")
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error("Winning pairs must be source|range|tp|sl.")
+    const [source, range, tpText, slText, extra] = item.split("|")
+    const tp = Number(tpText), sl = Number(slText)
+    const domain = (STEP_RANGES as readonly string[]).includes(range) ? STEP_DOMAIN[range as StrategyRange] : undefined
+    if (extra !== undefined || !source || !domain || !domain.tp.some(step => step === tp) || !domain.sl.some(step => step === sl)) {
+      throw new Error(`Winning pair ${item} is not a known source on a legal step.`)
+    }
+    if (!sourceKinds.has(source) && !signalIds.has(source) && !LOW_RANGE_IDS.some(id => id === source)) throw new Error(`Unknown winning pair source ${source}.`)
+    out.push(`${source}|${range}|${tp}|${sl}`)
+  }
+  if (new Set(out).size !== out.length) throw new Error("Winning pairs must be unique.")
+  return out
+}
+/**
+ * Size of the catalog restricted to exact pairs. The catalog itself needs `node:crypto` for its IDs, and this module is also part of the
+ * browser editor, so the count follows the same filters here. `tests/winning-pair-count.test.ts` compares both.
+ */
+function winningPairCount(values: Record<string, unknown>, winningPairs: readonly string[]): number {
+  const steps = checkStepSettings(values), modes = checkStepExitModes(values.strategyExitModes), pairs = new Set(winningPairs)
+  const cost = resolveTradingCostPct({ makerFeePct: Number(values.makerFeePct), takerFeePct: Number(values.takerFeePct), slippagePctOfFees: Number(values.slippagePctOfFees) })
+  const exact = ensembleSelectionIndex(values.strategyEnsembleSelections), frames = values.strategySignalTimeframes as number[]
+  const picked = values.strategyIndicationSources as string[], lowRangeIds = new Set<string>(LOW_RANGE_IDS)
+  const lowRangePairRanges = new Set(winningPairs.map(pair => pair.split("|")).filter(([source]) => lowRangeIds.has(source)).map(([, range]) => range))
+  const families = (values.strategyIndicationTypes as string[]).flatMap(type => {
+    const sources = type === "Signals" ? (values.strategySignalsSources ?? DEFAULT_SIGNALS_SOURCES) as string[]
+      : type === "Low-Range" ? (values.strategyLowRangeSources ?? DEFAULT_LOW_RANGE_SOURCES) as string[]
+      : ["Tactic", "Inverse", "Trend-Reversal", "Relate"].includes(type) ? picked.filter(id => sourceKinds.get(id) === type.toLowerCase()) : undefined
+    if (sources && !sources.length) throw new Error(`Choose at least one ${type} source`)
+    // A type without named sources cannot match a pair.
+    return sources ? [{ type, sources, periods: indicationPeriods(type, values.strategySignalPeriods as number[], (values.strategyCoreSignalPeriods ?? [0]) as number[]).length }] : []
+  })
+  const allowed = (type: string, source: string, frame: number) => (type !== "Inverse" || [1, 5, 15].includes(frame)) && (type !== "Relate" || frame === 1) &&
+    (type !== "Tactic" || supportsTacticTimeframe(source, frame)) && (!source.includes("trend-reversal-") || [1, 5, 15, 30].includes(frame)) &&
+    (type !== "Low-Range" || LOW_RANGE_TIMEFRAMES.some(minutes => minutes === frame))
+  let count = 0
+  for (const range of values.strategyEnabledRanges as StrategyRange[]) {
+    const exits = modes.filter(mode => mode === "fixed" || strategyProcessing(values, { range }).trailing)
+    for (const { tpStep, slStep, exitMode } of stepGeometries(range, steps, exits, cost)) for (const { type, sources, periods } of families) {
+      if (type === "Low-Range" && !lowRangePairRanges.has(range) && !(range === "Low-Range" && LOW_RANGE_STEPS.some(step => step === tpStep))) continue
+      for (const source of sources) if (pairs.has(`${source}|${range}|${tpStep}|${slStep}`)) {
+        count += periods * frames.filter(frame => allowed(type, source, frame) &&
+          (!exact.restricted(source) || exact.allows(source, range, tpStep, slStep, frame, exitMode))).length
+      }
+    }
+  }
+  return count
+}
 export function configurationCount(values: Record<string, unknown>) {
+  const winningPairs = values.strategyWinningPairs
+  if (strategyGeometry(values) === "steps" && Array.isArray(winningPairs) && winningPairs.length) {
+    try {
+      const count = winningPairCount(values, winningPairs.map(String))
+      return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
+    } catch { return 0 }
+  }
   const ranges = values.strategyEnabledRanges as string[]
   const types=values.strategyIndicationTypes as string[]
   // A draft selection can be empty while the operator is editing. The saved settings schema rejects it.
@@ -259,11 +320,11 @@ export function configurationCount(values: Record<string, unknown>) {
       if (range === "Low-Range" && LOW_RANGE_STEPS.some(candidate => candidate === step)) lowRangeCells += count
     }
   }
-  const portedTypes=types.filter(t=>["Tactic","Inverse","Trend-Reversal"].includes(t))
+  const portedTypes=types.filter(t=>["Tactic","Inverse","Trend-Reversal","Relate"].includes(t))
   const sourceIds=values.strategyIndicationSources as string[]
   const timeframes = values.strategySignalTimeframes as number[]
-  const extra=portedTypes.reduce((n,t)=>n+sourceIds.filter(id=>sourceKinds.get(id)===t.toLowerCase()&&!exact.restricted(id))
-    .reduce((sum,id)=>sum+timeframes.filter(tf=>t==='Inverse'?[1,5,15].includes(tf):t==='Trend-Reversal'?[1,5,15,30].includes(tf):supportsTacticTimeframe(id,tf)).length,0),0)
+  const extra=portedTypes.reduce((n,t)=>n+sourceIds.filter(id=>(sourceKinds.get(id)===t.toLowerCase()||(t==="Relate"&&sourceKinds.get(id)==="relate"))&&!exact.restricted(id))
+    .reduce((sum,id)=>sum+timeframes.filter(tf=>t==='Relate'?tf===1:t==='Inverse'?[1,5,15].includes(tf):t==='Trend-Reversal'?[1,5,15,30].includes(tf):supportsTacticTimeframe(id,tf)).length,0),0)
   const signalSources=(values.strategySignalsSources??DEFAULT_SIGNALS_SOURCES) as string[]
   const signals=types.includes("Signals") ? signalSources.reduce((n,id) =>
     n + timeframes.filter(tf => !id.startsWith("sig-trend-reversal-") || [1,5,15,30].includes(tf)).length, 0) : 0
@@ -271,7 +332,7 @@ export function configurationCount(values: Record<string, unknown>) {
   const lowRangeSources = (values.strategyLowRangeSources ?? DEFAULT_LOW_RANGE_SOURCES) as string[]
   const lowRangeCount = hasLowRange
     ? lowRangeCells * lowRangeSources.length * timeframes.filter(tf => LOW_RANGE_TIMEFRAMES.some(minutes => tf === minutes)).length : 0
-  const native = types.filter(type=>!["Tactic","Inverse","Trend-Reversal","Signals","Low-Range"].includes(type)).reduce((count,type)=>
+  const native = types.filter(type=>!["Tactic","Inverse","Trend-Reversal","Signals","Low-Range","Relate"].includes(type)).reduce((count,type)=>
     count+indicationPeriods(type,values.strategySignalPeriods as number[],(values.strategyCoreSignalPeriods??[0]) as number[]).length,0)
   const count = exactEnsembleCells + lowRangeCount + cells * (native*timeframes.length+signals+extra)
   return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
@@ -319,7 +380,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
       if (key==="tpStepPfMultipliers" || key==="autoPfByTp" || key==="holdByTp" || key==="strategyStageFeed" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
-      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || key === "strategyWinningPairs" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
         continue
@@ -361,6 +422,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key]=checkExecEndCounts(value)
     } else if (key === "rangeMinPF") {
       output[key] = checkRangeMinPF(value)
+    } else if (key === "strategyWinningPairs") {
+      output[key] = checkWinningPairs(value)
     } else if (arrayOptions) {
       if (!Array.isArray(value) || !value.length || value.some(item => !arrayOptions.includes(item)) || new Set(value).size !== value.length) throw new Error(`Choose valid, unique values for ${key}.`)
       output[key] = [...value]
@@ -389,6 +452,10 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
     if ((output.strategyIndicationTypes as string[]).includes("Trend-Reversal")) {
       if (!(output.strategyIndicationSources as string[]).some(id => sourceKinds.get(id) === "trend-reversal")) throw new Error("Choose at least one Trend-Reversal source.")
       if (!(output.strategySignalTimeframes as number[]).some(tf => [1, 5, 15, 30].includes(tf))) throw new Error("Trend-Reversal requires a 1, 5, 15 or 30 minute timeframe.")
+    }
+    if ((output.strategyIndicationTypes as string[]).includes("Relate")) {
+      if (!(output.strategyIndicationSources as string[]).some(id => sourceKinds.get(id) === "relate")) throw new Error("Choose at least one Relate source.")
+      if (!(output.strategySignalTimeframes as number[]).includes(1)) throw new Error("Relate requires the 1 minute timeframe.")
     }
     const count = configurationCount(output)
     if (count === 0) throw new Error("Choose at least one active configuration across your ranges, exit modes, sources and timeframes.")

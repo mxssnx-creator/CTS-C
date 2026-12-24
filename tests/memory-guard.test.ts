@@ -79,14 +79,14 @@ test("an engaged guard continues fair-share grants after symbols reach equal cou
 })
 
 test("a Live lane is still created and opened while the guard is engaged: a real order is never dropped by it", () => {
-  const engine = new TradingEngine(settings)
+  const engine = new TradingEngine({ ...settings, execEndWindow: 20 })
   let end = 0
   const step = () => engine.processCandles(symbol, [bars[end++]], { allowExecution: true, eventLimit: 0 })
-  const hasExecLane = () => Object.values(engine.exportState().lanes).some(lane => lane.stage === "exec")
+  const hasExecSet = () => Object.values(engine.exportState().lanes).some(lane => lane.stage === "exec" && !lane.calculationOnly && !lane.stageProbe)
   const livePositions = () => engine.snapshot({ laneLimit: 0, positionLimit: 100, positionStage: "live" }).positions.length
-  while (!hasExecLane() && end < bars.length) step()
-  assert.ok(hasExecLane(), "the tape reaches the Exec stage")
-  assert.equal(livePositions(), 0, "nothing is live before the guard engages")
+  while (!hasExecSet() && end < bars.length) step()
+  assert.ok(hasExecSet(), "the tape reaches an Exec set")
+  assert.equal(livePositions(), 0, "End still holds Live, so nothing is live before the guard engages")
   engine.setMemoryGuard(process.memoryUsage().heapUsed / 2)
   assert.equal(engine.laneGuardStatus()!.engaged, true)
   while (livePositions() === 0 && end < bars.length) step()

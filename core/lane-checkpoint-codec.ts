@@ -20,9 +20,9 @@ export function decodeCheckpointConfigs(bytes:unknown,hash:unknown):Record<strin
 type JsonRecord=Record<string,unknown>
 
 const LANE_KEYS:Record<string,string>={
-  calculationOnly:"z",baseObservation:"bc",blockRound:"b",dcaStepReturns:"j",blockStepReturns:"v",
+  calculationOnly:"z",baseObservation:"bc",stageProbe:"sp",blockRound:"b",dcaStepReturns:"j",blockStepReturns:"v",
   symbol:"s",direction:"d",stage:"g",coordination:"o",samples:"a",closedCount:"n",wins:"w",
-  netPnl:"p",grossProfit:"f",grossLoss:"l",sampleTimes:"m",untimedSamplesThrough:"u",
+  netPnl:"p",grossProfit:"f",grossLoss:"l",sampleTimes:"m",untimedSamplesThrough:"u",relateTape:"rt",
   open:"x",admittedAt:"h",lastTimestamp:"t",admissionCount:"q",costTotal:"k",
   pauseLeft:"pl",pauseRun:"pr",nextLeft:"nl",
   admittedClosed:"ec",admittedProfit:"ep",admittedLoss:"el",admittedNetPnl:"en",

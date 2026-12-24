@@ -11,7 +11,7 @@ import {normalizedVolumeFactor,relationalVolumeSettings,SYSTEM_VOLUME_DIVISOR,VO
 import { strategyProcessing, strategyTrailing } from "./strategy-processing"
 import { createHash } from "node:crypto"
 import { generateEngineCatalog, STRATEGY_RANGES } from "./catalog"
-import { MAX_SL_TP_RATIO, STEP_DEFAULT_TP_SETTING } from "./step-geometry"
+import { MAX_SL_TP_RATIO } from "./step-geometry"
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_DCA_SIZING, execProfileEnabled } from "./exec-profile"
 import { BRANCH_COORDINATIONS as COORDINATIONS, ParentBranches, checkStageCoordinations } from "./stage-branches"
 import { STAGE_FEEDS, checkExecWindows, checkLastNGrid, DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, LAST_N_STAGES, execBlockPolicy, lastNVariantCount, type EvaluationStage } from "./last-n-grid"
@@ -98,7 +98,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyRangeTpSteps: structuredClone(STEP_DEFAULT_TP_SETTING), strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: NEW_TP_STEP_PF_SLOPE, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value

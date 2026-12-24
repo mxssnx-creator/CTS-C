@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { generateStrategyCatalog } from "../core/catalog"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
+import { DEFAULTS, configurationCount } from "../core/settings-schema"
 import { DEFAULT_RELATE, DEFAULT_RELATE_AUTO, relateAllocation, validateRelateAuto } from "../core/relate"
 import type { Candle, LaneState } from "../core/types"
 
@@ -9,7 +10,7 @@ const catalog = {
   strategyEnabledRanges: ["Short"], strategyTpSteps: [12], strategySlRatios: [.5, 1],
   strategyExitModes: ["fixed"], strategyIndicationTypes: ["Trend"],
 }
-const policy = { ...DEFAULT_RELATE, enabled: true, lastN: 60, stepMode: "wins" as const }
+const policy = { ...DEFAULT_RELATE, enabled: true, lastN: 60, stepMode: "wins" as const, ratio: 0.2, maxMultiplier: 2 }
 const symbol = "BTC-USDT"
 
 test("Relate sizes only qualified own returns within the configured stop and stack caps", () => {
@@ -50,6 +51,7 @@ test("Relate's Real allocation and exact Live mirror survive a checkpoint withou
   assert.ok(relationLanes.length >= 2)
   for (const lane of relationLanes) {
     lane.samples = Array.from({length:60}, () => 1)
+    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = Array.from({length:60}, (_, i) => bars[249 - i].timestamp)
   }
   const resumed = TradingEngine.fromSerialized(JSON.stringify(state))
@@ -74,7 +76,7 @@ test("Relate's Real allocation and exact Live mirror survive a checkpoint withou
   assert.equal(seen.get(1), 1)
 })
 test("Relate increases volume only when its own recent PF clears the disjoint Auto PF floor", () => {
-  const settings = {...DEFAULT_RELATE,enabled:true,lastN:60,minTrades:60,stepMode:"wins" as const}
+  const settings = {...DEFAULT_RELATE,enabled:true,lastN:60,minTrades:60,stepMode:"wins" as const,ratio:0.2}
   const config = {...generateStrategyCatalog("test",{strategyTpSteps:[3],strategySlRatios:[.5],strategyExitModes:["fixed"]})[0],
     autoPfPolicy:{fallback:1.1,minSamples:16,history:40,adjustment:.75,cap:2}}
   const recent = [...Array<number>(33).fill(1),...Array<number>(27).fill(-1)]
@@ -87,13 +89,13 @@ test("Relate increases volume only when its own recent PF clears the disjoint Au
 const auto = {...DEFAULT_RELATE_AUTO, enabled:true}
 /** The short-fixture gate (8 returns, 1.64 standard errors), for tests of ladder mechanics rather than of the default gate. */
 const quick = {...auto, minSamples:8, confidence:1.64}
-const autoPolicy = {...DEFAULT_RELATE, enabled:true, maxMultiplier:4, steps:12, stepMode:"wins" as const, auto:quick}
+const autoPolicy = {...DEFAULT_RELATE, enabled:true, maxMultiplier:4, steps:12, stepMode:"wins" as const, ratio:0.2, auto:quick}
 const [tightConfig, wideConfig] = generateStrategyCatalog("test", catalog)
 
 test("Relate Auto raises volume with every consecutive win once a few returns prove the relation", () => {
-  assert.equal(relateAllocation([1,1,1,-.2,1,1,1,1], tightConfig, autoPolicy), 1 + 3 * DEFAULT_RELATE.ratio)
-  assert.equal(relateAllocation([1,1,1,1,1,1,1,1], tightConfig, autoPolicy), 1 + 8 * DEFAULT_RELATE.ratio, "each further win adds another step")
-  assert.equal(relateAllocation([1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], tightConfig, autoPolicy), 1 + autoPolicy.steps * DEFAULT_RELATE.ratio, "the winning-step count caps the run")
+  assert.equal(relateAllocation([1,1,1,-.2,1,1,1,1], tightConfig, autoPolicy), 1 + 3 * 0.2)
+  assert.equal(relateAllocation([1,1,1,1,1,1,1,1], tightConfig, autoPolicy), 1 + 8 * 0.2, "each further win adds another step")
+  assert.equal(relateAllocation([1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], tightConfig, autoPolicy), 1 + autoPolicy.steps * 0.2, "the winning-step count caps the run")
   assert.equal(relateAllocation(Array(30).fill(1), tightConfig, {...autoPolicy, maxMultiplier:2}), 2, "the maximum multiplier caps the volume")
   assert.equal(relateAllocation([-1,1,1,1,1,1,1,1], tightConfig, autoPolicy), 1, "a loss returns the relation to base volume")
 })
@@ -103,7 +105,7 @@ test("Relate Auto holds base volume without enough, weak, noisy or untrusted evi
   assert.equal(relateAllocation([.1,-.1,.1,-.1,.1,-.1,.1,-.1], tightConfig, autoPolicy), 1, "PF below the floor")
   const noisy = [3,-2,3,-2,3,-2,3,-1.5]
   assert.equal(relateAllocation(noisy, tightConfig, autoPolicy), 1, "a positive mean inside its own standard error")
-  assert.equal(relateAllocation(noisy, tightConfig, {...autoPolicy, auto:{...quick, confidence:0}}), 1 + DEFAULT_RELATE.ratio, "confidence 0 leaves only the PF floor")
+  assert.equal(relateAllocation(noisy, tightConfig, {...autoPolicy, auto:{...quick, confidence:0}}), 1 + 0.2, "confidence 0 leaves only the PF floor")
   assert.equal(relateAllocation([1,NaN,1,1,1,1,1,1], tightConfig, autoPolicy), 1, "unknown returns never raise volume")
   assert.equal(relateAllocation(Array(30).fill(1), wideConfig, {...autoPolicy, auto:undefined}), 1, "manual sizing keeps the stop-to-target cap")
   assert.equal(relateAllocation(Array(30).fill(1), wideConfig, {...autoPolicy, maxMultiplier:2}), 2, "Auto sizes every relation, including stops the manual cap can never admit")
@@ -114,12 +116,12 @@ test("Relate Auto holds base volume without enough, weak, noisy or untrusted evi
 test("Relate Auto extends a short own tape only with older ancestor returns and respects the Auto PF floor", () => {
   const inherited = [1,1,1,1,-.5,1,1]
   assert.equal(relateAllocation([1,1,1], tightConfig, autoPolicy), 1, "three own returns are too few")
-  assert.equal(relateAllocation([1,1,1], tightConfig, autoPolicy, 3, inherited), 1 + 7 * DEFAULT_RELATE.ratio)
+  assert.equal(relateAllocation([1,1,1], tightConfig, autoPolicy, 3, inherited), 1 + 3 * 0.2, "ancestor returns can qualify the gate, but the ladder counts only this set's own closes")
   assert.equal(relateAllocation([1,1,1], tightConfig, {...autoPolicy, auto:{...quick, inherit:false}}, 3, inherited), 1, "inheritance can be switched off")
   const config = {...tightConfig, autoPfPolicy:{fallback:1.1,minSamples:16,history:40,adjustment:.75,cap:2}}
   const recent = [1.3,-1,1.3,-1,1.3,-1], older = Array.from({length:20}, (_, i) => i % 2 ? .5 : -1)
   const six = {...autoPolicy, auto:{...quick, lastN:6, minSamples:6, confidence:0}}
-  assert.equal(relateAllocation(recent, config, six, 6), 1 + DEFAULT_RELATE.ratio, "the fallback floor 1.1 admits PF 1.3")
+  assert.equal(relateAllocation(recent, config, six, 6), 1.2, "the fallback floor 1.1 admits PF 1.3")
   assert.equal(relateAllocation(recent, config, six, 6, older), 1, "weak older history lifts the floor to 1.55")
 })
 
@@ -148,7 +150,7 @@ test("Relate Auto sizes the real entry from eight returns and the Live mirror ma
       axis: {...defaults.coordinations.axis, enabled:false},
       block: {...defaults.coordinations.block, enabled:false},
       dca: {...defaults.coordinations.dca, enabled:false},
-      relate: {...DEFAULT_RELATE, enabled:true, stepMode:"wins", auto:quick},
+      relate: {...DEFAULT_RELATE, enabled:true, stepMode:"wins", ratio:0.2, maxMultiplier:2, auto:quick},
     },
   })
   engine.processCandles(symbol, bars.slice(0,250))
@@ -157,6 +159,7 @@ test("Relate Auto sizes the real entry from eight returns and the Live mirror ma
   assert.ok(relationLanes.length >= 2)
   for (const lane of relationLanes) {
     lane.samples = Array.from({length:8}, () => 1)
+    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = Array.from({length:8}, (_, i) => bars[249 - i].timestamp)
   }
   const resumed = TradingEngine.fromSerialized(JSON.stringify(state))
@@ -206,8 +209,8 @@ test("with a real edge Relate Auto compounds volume across relations while entri
     engine.processCandles(symbol, bars, {eventLimit:0})
     return rows
   }
-  const manual = run({...DEFAULT_RELATE, enabled:true, steps:12, stepMode:"wins", lastN:60, minTrades:60})
-  const fast = run({...DEFAULT_RELATE, enabled:true, steps:12, stepMode:"wins", auto:quick})
+  const manual = run({...DEFAULT_RELATE, enabled:true, steps:12, stepMode:"wins", ratio:0.2, maxMultiplier:2, lastN:60, minTrades:60})
+  const fast = run({...DEFAULT_RELATE, enabled:true, steps:12, stepMode:"wins", ratio:0.2, maxMultiplier:2, auto:quick})
   const wide = run({...DEFAULT_RELATE, enabled:true, steps:12, stepMode:"wins", ratio:.4, maxMultiplier:4, auto:quick})
   const normal = fast["normal/tight"], relation = fast["relate/tight"]
   assert.ok(normal.n >= 60, "the trend produces enough winners to size up")
@@ -239,7 +242,7 @@ test("inherited Relate evidence is the ancestor's older stream: never overlappin
       real:{long:["none"], short:[4], last:[1]}, exec:{long:["none"], short:[4], last:[1]},
     }},
     coordinations: { ...defaults.coordinations, axis:{...defaults.coordinations.axis, enabled:false}, block:{...defaults.coordinations.block, enabled:false},
-      dca:{...defaults.coordinations.dca, enabled:false}, relate:{...DEFAULT_RELATE, enabled:true, auto} },
+      dca:{...defaults.coordinations.dca, enabled:false}, relate:{...DEFAULT_RELATE, enabled:true, ratio:0.2, maxMultiplier:2, auto} },
   })
   const lanes = (engine as any).state.lanes as Record<string, any>
   const original = (engine as any).relateInherited.bind(engine) as (lane: any, before: number, limit: number) => number[] | undefined
@@ -260,7 +263,8 @@ test("inherited Relate evidence is the ancestor's older stream: never overlappin
       }
       if (ancestor.admittedAt !== undefined) bound = Math.min(bound, ancestor.admittedAt)
     }
-    const own: number[] = lane.sampleTimes ?? []
+    const born = lane.admittedAt
+    const own: number[] = born === undefined ? [] : (lane.sampleTimes ?? []).filter((time: number) => time >= born)
     calls.push({
       fromAncestor: used.every(item => ancestors.includes(item.owner) && item.owner.symbol === lane.symbol && item.owner.direction === lane.direction),
       before: used.every(item => item.time < horizon),
@@ -291,7 +295,7 @@ test("Relate Auto cannot calibrate on the older returns of a DCA parent", () => 
       strategyExecWindows:{base:{...child,long:[10]},main:child,real:child,exec:child}},
     coordinations:{...defaults.coordinations,dca:{...defaults.coordinations.dca,enabled:true},
       axis:{...defaults.coordinations.axis,enabled:false},block:{...defaults.coordinations.block,enabled:false},
-      relate:{...DEFAULT_RELATE,enabled:true,auto}},
+      relate:{...DEFAULT_RELATE,enabled:true,ratio:0.2,maxMultiplier:2,auto}},
   })
   const bars = Array.from({length:120},(_,index)=>{
     const close=100*1.02**index
@@ -302,7 +306,7 @@ test("Relate Auto cannot calibrate on the older returns of a DCA parent", () => 
     if (events.some(event=>event.type==="opened"&&event.stage==="main")) break
   }
   const book = engine.exportState().lanes
-  const main = Object.values(book).find(lane=>lane.stage==="main"&&lane.coordination==="relate")!
+  const main = Object.values(book).find(lane=>lane.stage==="main"&&lane.coordination==="relate"&&!lane.stageProbe)!
   const base = book[main.parentProof![0].laneId]
   assert.equal(base.coordination,"dca")
   assert.ok(base.sampleTimes!.some(timestamp=>timestamp<main.admittedAt!))
@@ -329,6 +333,18 @@ test("a Relate loss series raises each next order by X until a win, N rounds at 
   // The same ladder climbed on wins, for checkpoints and settings that predate the loss rule.
   assert.ok(Math.abs(relateAllocation([1,1,-.05, ...strong], tightConfig, {...lossPolicy, stepMode:"wins"}) - 1.8) < 1e-12)
   assert.ok(Math.abs(relateAllocation([1,1,-.05, ...strong], tightConfig, {...lossPolicy, stepMode:undefined}) - 1.8) < 1e-12, "no step mode keeps the older win ladder")
+})
+
+test("Relate multiplies minimum volume by 2.5 after each loss and returns to minimum after a win", () => {
+  const strong = Array(60).fill(1)
+  const sized = (losses: number) => relateAllocation([...Array(losses).fill(-.05), ...strong], tightConfig, {...DEFAULT_RELATE, enabled:true, lastN:60, ratio:2.5, maxMultiplier:97.65625})
+  assert.equal(sized(0), 1)
+  assert.equal(sized(1), 2.5)
+  assert.equal(sized(2), 6.25)
+  assert.equal(sized(3), 15.625)
+  assert.equal(sized(5), 97.65625)
+  assert.equal(sized(6), 1, "a longer losing run is not a new raised series")
+  assert.equal(relateAllocation([1, -.05, -.05, ...strong], tightConfig, {...DEFAULT_RELATE, enabled:true, lastN:60, ratio:2.5, maxMultiplier:97.65625}), 1, "a win returns the next order to the minimum")
 })
 
 test("Relate never raises volume on a relation whose own evidence fails, however many losses it has", () => {
@@ -409,6 +425,7 @@ test("Relate sizes the real entry from a short tape ending in losses and the Liv
   const seeded = new Set<string>()
   for (const lane of relationLanes) {
     lane.samples = [-.05, -.05, ...Array.from({length:10}, () => 1)]
+    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = lane.samples.map((_, i) => bars[249 - i].timestamp)
     seeded.add(`${lane.configId}|${lane.direction}`)
   }
@@ -427,7 +444,7 @@ test("Relate sizes the real entry from a short tape ending in losses and the Liv
     if (first.size >= 2) break
   }
   assert.ok(first.size >= 2, "at least two seeded relations entered")
-  for (const ratio of first.values()) assert.ok(Math.abs(ratio - 1.4) < 1e-9, `two losses raise the first entry by 2 x 0.2, got ${ratio}`)
+  for (const ratio of first.values()) assert.ok(Math.abs(ratio - 1.4) < 1e-9, `two losses add the 0.2 ratio twice, got ${ratio}`)
 })
 
 test("re-pricing a neutral Relate run offline with relateAllocation equals the engine run with the same policy", () => {
@@ -483,3 +500,125 @@ test("re-pricing a neutral Relate run offline with relateAllocation equals the e
   assert.ok(Math.abs(offlineNet - baseNet) > 1e-9, "sizing changes the cash result")
   assert.ok(Math.abs(engineNet - offlineNet) < 1e-9 * Math.max(1, Math.abs(engineNet)), `engine ${engineNet} vs offline ${offlineNet}`)
 })
+
+test("a Relate-only book opens no Normal, Axis, Block or DCA set", () => {
+  const defaults = validateEngineSettings()
+  const engine = new TradingEngine({
+    symbols: [symbol], stageGateMode: "exec-branches",
+    catalog: {
+      strategyEnabledRanges: ["Short"], strategyExitModes: ["fixed"], strategyIndicationTypes: ["Trend"],
+      strategyTpSteps: [12], strategySlRatios: [.5],
+      strategyStageCoordinations: { base: ["relate"], main: ["relate"], real: ["relate"], exec: ["relate"] },
+      strategyExecWindows: {
+        base: { long: [10], short: [4], last: [1] }, main: { long: ["none"], short: [4], last: [1] },
+        real: { long: ["none"], short: [4], last: [1] }, exec: { long: ["none"], short: [4], last: [1] },
+      },
+    },
+    coordinations: {
+      ...defaults.coordinations,
+      axis: { ...defaults.coordinations.axis, enabled: false },
+      block: { ...defaults.coordinations.block, enabled: false },
+      dca: { ...defaults.coordinations.dca, enabled: false },
+      relate: { ...DEFAULT_RELATE, enabled: true },
+    },
+  })
+  let seed = 11, price = 100
+  const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296
+  const bars = Array.from({ length: 1800 }, (_, i): Candle => {
+    price *= 1 + .0004 + .0012 * (random() - .5) * 2
+    return { timestamp: 1_790_000_000_000 + i * 60_000, open: price, high: price, low: price, close: price, volume: 1 }
+  })
+  engine.processCandles(symbol, bars, { eventLimit: 0 })
+  const lanes = Object.values(engine.exportState().lanes)
+  assert.ok(lanes.some(lane => lane.coordination === "relate" && lane.closedCount > 0), "Relate traded")
+  assert.deepEqual([...new Set(lanes.map(lane => lane.coordination))], ["relate"])
+})
+
+test("Relate indications process on Micro, Minimal, Short and General", () => {
+  const settings = {
+    strategyEnabledRanges: ["Micro", "Minimal", "Short", "Normal"],
+    strategyIndicationTypes: ["Relate"],
+    strategyIndicationSources: ["relate-1-trend-guarded", "relate-mc-5-trend-balanced"],
+    strategyExitModes: ["fixed"],
+    strategyMaxSlTpRatio: 0.5,
+    strategySignalTimeframes: [1],
+  }
+  const catalog = generateStrategyCatalog("x01", settings)
+  assert.deepEqual([...new Set(catalog.map(config => config.range))].sort(), ["Micro", "Minimal", "Normal", "Short"])
+  assert.ok(catalog.every(config => config.type === "Relate" && config.signalTimeframeMinutes === 1))
+  assert.ok(catalog.every(config => config.stoploss <= config.takeprofit * 0.5 + 1e-9))
+  assert.equal(configurationCount({ ...DEFAULTS, ...settings }), catalog.length)
+  const defaults = validateEngineSettings()
+  const engine = new TradingEngine({
+    symbols: [symbol], stageGateMode: "exec-branches", catalog: {
+      ...settings,
+      strategyStageCoordinations: { base: ["relate"], main: ["relate"], real: ["relate"], exec: ["relate"] },
+    },
+    coordinations: {
+      ...defaults.coordinations,
+      axis: { ...defaults.coordinations.axis, enabled: false },
+      block: { ...defaults.coordinations.block, enabled: false },
+      dca: { ...defaults.coordinations.dca, enabled: false },
+      relate: { ...DEFAULT_RELATE, enabled: true },
+    },
+  })
+  const bars = Array.from({ length: 240 }, (_, index): Candle => {
+    const close = 100 + Math.sin(index / 8) * 2
+    return { timestamp: 1_790_000_000_000 + index * 60_000, open: close, high: close + 0.2, low: close - 0.2, close, volume: 100 }
+  })
+  assert.doesNotThrow(() => engine.processCandles(symbol, bars, { eventLimit: 0 }))
+  const ranges = new Set(Object.values(engine.exportState().lanes).map(lane => lane.config.range))
+  assert.ok([...ranges].every(range => ["Micro", "Minimal", "Short", "Normal"].includes(range!)))
+})
+
+test("Relate goes Live after Exec End without another Last-N; other coordinations still need it", () => {
+  const defaults = validateEngineSettings()
+  const catalog = {
+    strategyEnabledRanges: ["Micro"], strategyIndicationTypes: ["Trend"], strategySignalPeriods: [10],
+    strategyExitModes: ["fixed"],
+    strategyStageCoordinations: { base: ["relate"], main: ["relate"], real: ["relate"], exec: ["relate"] },
+    strategyExecWindows: {
+      base: { long: [10, 20], short: [4], last: [1] }, main: { long: ["none", "inherit"], short: [4], last: [1] },
+      real: { long: ["none"], short: [4], last: [1] }, exec: { long: ["none", "inherit"], short: [4], last: [1] },
+    },
+  }
+  const bars = Array.from({ length: 360 }, (_, index): Candle => {
+    const close = 100 * 1.004 ** index
+    return { timestamp: 1_790_000_000_000 + index * 60_000, open: close, high: close, low: close, close, volume: 1 }
+  })
+  const relateEngine = new TradingEngine({
+    symbols: [symbol], stageGateMode: "exec-branches", baseNotional: 100, volumeFactor: 1, execEndWindow: 20,
+    catalog,
+    coordinations: {
+      ...defaults.coordinations,
+      axis: { ...defaults.coordinations.axis, enabled: false },
+      block: { ...defaults.coordinations.block, enabled: false },
+      dca: { ...defaults.coordinations.dca, enabled: false },
+      relate: { ...DEFAULT_RELATE, enabled: true },
+    },
+  })
+  relateEngine.processCandles(symbol, bars, { eventLimit: 0 })
+  const funded = Object.values(relateEngine.exportState().lanes).filter(lane => lane.stage === "live" && lane.coordination === "relate" && lane.open?.executed)
+  assert.ok(funded.length > 0, "a Relate set that clears End is funded on Live")
+  for (const lane of funded) {
+    const proof = lane.open?.executionProof
+    assert.equal(proof?.endGate?.qualified, true, "End still qualifies the promotion")
+    assert.equal(proof?.continuation?.qualified, true, "Live continuation is still required on the merged engine")
+  }
+  const ordinary = new TradingEngine({
+    symbols: [symbol], stageGateMode: "exec-branches", baseNotional: 100, volumeFactor: 1, execEndWindow: 20,
+    catalog: { ...catalog, strategyStageCoordinations: {} },
+    coordinations: {
+      ...defaults.coordinations,
+      axis: { ...defaults.coordinations.axis, enabled: false },
+      block: { ...defaults.coordinations.block, enabled: false },
+      dca: { ...defaults.coordinations.dca, enabled: false },
+      relate: { ...DEFAULT_RELATE, enabled: false },
+    },
+  })
+  ordinary.processCandles(symbol, bars, { eventLimit: 0 })
+  const ordinaryFunded = Object.values(ordinary.exportState().lanes).filter(lane => lane.stage === "live" && lane.open?.executed)
+  assert.ok(ordinaryFunded.length > 0, "the same tape still funds a non-Relate set")
+  for (const lane of ordinaryFunded) assert.equal(lane.open?.executionProof?.continuation?.qualified, true)
+})
+

@@ -17,7 +17,8 @@ on markets that were not used to choose anything.
 - Lanes that were best in the first period fell to a PF of 0.5-0.9 later. 144 of 1.49 million cells stayed above 1 in all four blocks
   (0.01 %), mostly shorts in a falling market. That is what chance leaves over, and no unused data remained to check them.
 
-Micro TP 1 is now in the selection of a new runtime (510 instead of 498 configurations per symbol), as the owner asked. On ten
+These figures belong to the six-source selection that was the default on 22 December. Micro TP 1 was added to it, as the owner asked (510
+instead of 498 configurations per symbol). On ten
 market/period pairs it changed later Base PF 0.650 -> 0.649, closes +1 %, and no result at Real or Exec. Low-Range also accepts TP 1. Settings saved
 without a step list keep 2, 3, 4, 6.
 
@@ -78,6 +79,22 @@ The same 13 pairs with the former windows and native holds:
 entries reach the end. Main and Real keep or improve their PF. The entries that also pass Exec lose more than those of Real, so a past PF
 above the floor does not predict the next trade here. It stays **opt-in** and must not be funded on this evidence. Computing time
 646 -> 1,175 s, peak heap 495 -> 616 MB.
+
+## On the screened pair book (default since 23 December)
+
+`main` then replaced the default selection by 1,451 screened source/range/TP/SL pairs, which include TP 1 (4,245 configurations per symbol).
+The tables above were measured before that. The same 13 pairs again, each with the shipped defaults of its column:
+
+| Later PF (closes) | Base | Main | Real | Exec |
+|---|---|---|---|---|
+| `main` of 23 December (former windows and floors) | 0.748 / 0.552 (7,255) | 0.777 / 0.537 (2,982) | 0.776 / 0.527 (865) | 0.562 / 0.297 (12) |
+| New windows and floors, without Long 5 | 0.835 / 0.608 (13,640) | 0.929 / 0.628 (6,199) | 0.930 / 0.614 (2,244) | 0.897 / 0.602 (129) |
+| New windows and floors with Long 5 (default) | 0.835 / 0.608 (13,640) | 0.898 / 0.608 (9,069) | 0.873 / 0.578 (4,627) | 0.820 / 0.576 (240) |
+
+Against `main`, PF is higher in 11 of 13 pairs at Base, 10 of 13 at Main and 8 of 12 at Real, with more closes at every stage. Long 5
+doubles the closes at Real and lowers PF at Main and Real in 10 of 13 pairs; the owner decided on 24 December to keep it on. Computing time 192 -> 206 s,
+peak heap 171 -> 191 MB. Every pooled PF is still below 1. The book was chosen on a 60-day tape that may overlap these periods, so its PF
+is not an independent test of the book itself; the comparison between the rows uses the same book.
 
 ## Checks
 

@@ -68,22 +68,18 @@ default selection is a lean subset (85 configurations per source, see the next s
 
 ## Default selection
 
-New connections run the selection of `core/default-selection.ts`, chosen from the measurements in `docs/cross-project-review.md`:
+New connections run the screened pairs in `core/default-selection.ts`:
 
 | | Default | Why |
 |---|---|---|
-| Ranges | Micro, Minimal, Short | the high-frequency ranges; Low-Range, Normal, Long and Wide stay selectable |
-| Types | Tactic, Inverse, Signals | the classic crossover types scored lowest at the tight ranges (Micro 0.44 - 0.49) |
-| Tactic sources | `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25` | the fades of an exhausted move scored best |
-| Inverse source | `inverse-failed-break-20` | frequent, Micro 0.59 / Minimal 0.65 / Short 0.72 |
-| Signals source | `sig-rsi-reversal-s` | frequent, 0.63 / 0.66 / 0.65 |
-| Steps | Micro TP 1, 2, 3, 4, 6 / SL 2, 4, 8; Minimal 5, 7, 10 / 3, 6, 10; Short 8, 11, 14 / 4, 8, 12 | inside the stop limit 2.5 |
-| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | trailing base 4, start 2, ratio 0.5 |
-| Exec windows | a **negative last close** at every stage | Real stage PF 0.69 against 0.51 after a positive one |
+| Ranges | Micro, Minimal, Short, Normal (General), Long, Wide, Low-Range | every range has at least one pair that cleared the gate |
+| Types | Tactic, plus the Signals and Low-Range sources named by a passing pair | Inverse, Relate, Break and the other Signals stay selectable; they did not clear the gate |
+| Pairs | 1,451 source/range/tp/sl pairs | 40 symbols, 60 days, profit factor ≥ 1.05, ≥ 200 trades, losing streak ≤ 5 |
+| Steps with no half stop | Micro and Low-Range 1–3, Minimal 5–7, Short 8–9, Normal 12, Long 20, Wide 30 | every legal stop under the 2.5 cap was scored; a half stop is not a real step there |
+| Other stops | at or under half the take-profit | those pairs were screened at that cap |
+| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | steps 1 and 2 are fixed only, because a trail cannot start before the target |
 
-That is 510 configurations per symbol (498 before Micro TP 1 was added on 22 December 2026): 85 per source (31 fixed, 27 trailing fixed, 27 trailing dynamic; Micro 186, Minimal 162,
-Short 162 in total). The fixed exit alone is 186, which is what the x01 live preset runs, because trailing scored the same as the fixed
-exit in every measurement and triples the work of the engine.
+That is 4,245 configurations per symbol (1,451 fixed, plus a fixed trail and a dynamic trail on every pair whose target is past the trail start). Published Keltner, Supertrend, Donchian, EMA cross, Ichimoku, Chandelier, RSI-above-50, MACD, ADX and squeeze indications were on the same tape and lost. They stay selectable and off. The fixed exit is what a fixed-only preset runs.
 
 The lean selection belongs to the step geometry. The cost-ratio geometry (`strategyGeometry: "cost-ratio"`, or any settings that name
 `strategyTpSteps` or `strategySlRatios`) keeps the selection it was written with (all ranges but Low-Range, the four classic types), so

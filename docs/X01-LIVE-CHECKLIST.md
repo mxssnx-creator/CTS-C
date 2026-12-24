@@ -25,7 +25,7 @@ This document is a prelaunch checklist, not a live runtime or profitability repo
 | Geometry | `steps`, one step = 0.1 % of price, costs added (0.11 %) | `docs/step-geometry.md`. |
 | Ranges | Micro, Minimal, Short | TP and SL steps: Micro 2, 3, 4, 6 and 2, 4, 8; Minimal 5, 7, 10 and 3, 6, 10; Short 8, 11, 14 and 4, 8, 12. |
 | Stop limit | 2.5 times the take-profit (`strategyMaxSlTpRatio`) | |
-| Sources | Tactic `mc-spike-2.5`, `mc-exh-4-5`, `mc-bbx-25`, `tactic-dca-sweep-20-percent-0.5-2-0.25`; Inverse `inverse-failed-break-20`; Signals `sig-rsi-reversal-s` | the fade families scored best (`docs/cross-project-review.md`). |
+| Sources | Tactic `tactic-dca-sweep-20-percent-1-9-0.25`, `tactic-dca-trend-80-percent-0.5-12-0.25`, `tactic-dca-sweep-20-percent-1-5-1`, `tactic-dca-bounce-80-percent-1-12-0.25`; Inverse `inverse-turn-rsi-mom-14-20`; Signals `sig-r-capit-m` | 20-symbol, 20-day low-stop screen. Losing detailed configs were dropped; the three types stay on. |
 | Exit | `fixed` only: **174 configurations** per symbol | trailing scored the same as fixed and triples the engine's work. |
 | Exec windows | one path per stage: Base long 10, short 4, last 1; Main, Real and Exec short 4, last 1; every last close **negative** | the compact default grid of a new connection is wider (`docs/step-geometry.md`, "Window grid and memory"); the preset keeps one path so 60 symbols stay light. |
 | Gate mode | `exec-branches`, min PF 1.1 per stage, Auto PF on | the Auto PF floor binds; a plain Exec min PF above 1.1 changes nothing while Auto PF is on. |

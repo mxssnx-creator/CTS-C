@@ -112,6 +112,18 @@ test('trailing variants exist only for the TP and SL pairs under the limit', () 
   assert.ok(all.some(geometry => geometry.exitMode === 'bracket-trail-dynamic'))
 })
 
+test('take-profit step 1 is a real Micro set, with its own hold and a floor above 1', () => {
+  const configs = generateStrategyCatalog('bingx-x02', {
+    strategyGeometry: 'steps', strategyEnabledRanges: ['Micro'], strategyIndicationTypes: ['MA_Cross'],
+    strategyRangeTpSteps: {Micro: [1]}, strategyRangeSlSteps: {Micro: [2]}, strategyExitModes: ['fixed'], autoPfEnabled: true, autoPfMode: 'set-history',
+  })
+  assert.equal(configs.length, 1)
+  assert.equal(configs[0].tpStep, 1)
+  assert.equal(configs[0].maxHoldMinutes, 15)
+  assert.ok(configs[0].autoPfPolicy, 'each set keeps its own Auto PF policy')
+  assert.ok(configs[0].takeprofit > 0 && configs[0].stoploss <= configs[0].takeprofit * 2.5 * (1 + 1e-9))
+})
+
 test('the SL / TP limit is a 0.5 to 4 setting in steps of 0.1 that defaults to 2.5', () => {
   assert.equal(checkMaxSlTpRatio(undefined), 2.5)
   assert.equal(checkMaxSlTpRatio(''), 2.5)
