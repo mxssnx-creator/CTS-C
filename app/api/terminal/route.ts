@@ -5,7 +5,7 @@ import { connectionCredentials } from '@/core/bingx'
 import {connectionInfo} from '@/core/connections'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
-export function GET(request:NextRequest){const denied=requireAdmin(request);if(denied)return denied;try{const connection=connectionInfo(request.nextUrl.searchParams.get('connection')??undefined);return NextResponse.json(getRuntime(connection.id).snapshot())}catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Terminal state is unavailable'},{status:400})}}
+export async function GET(request:NextRequest){const denied=requireAdmin(request);if(denied)return denied;try{const connection=connectionInfo(request.nextUrl.searchParams.get('connection')??undefined);return NextResponse.json(await getRuntime(connection.id).snapshotInSlices())}catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Terminal state is unavailable'},{status:400})}}
 export async function POST(request:NextRequest){
   const denied=requireAdmin(request);if(denied)return denied
   try{

@@ -491,6 +491,8 @@ export class TradingEngine {
   private checkpointConfigs:Record<string,StrategyConfig>=Object.create(null)
   private encodedCheckpointConfigs?:LaneCheckpointPayload["configs"]
   private stageSnapshot?:StageSnapshot&{key:string}
+  /** Counts stage-book changes, so a report built in slices is only cached when nothing changed meanwhile. */
+  private stageRevision=0
   private dirtyEpoch=++tokenSequence
   private contextGeneration=++tokenSequence
   private volumeWeights=relationalVolumeSettings(undefined)
@@ -605,7 +607,7 @@ export class TradingEngine {
       coordinations: { axis: { ...previous.coordinations.axis, ...input.coordinations?.axis }, block: { ...previous.coordinations.block, ...input.coordinations?.block }, dca: { ...previous.coordinations.dca, ...input.coordinations?.dca }, relate: { ...previous.coordinations.relate!, ...input.coordinations?.relate } },
     })
     if(JSON.stringify(previous)===JSON.stringify(this.state.settings))return
-    this.stageSnapshot=undefined
+    this.stageSnapshot=undefined;this.stageRevision++
     this.floorCache=new WeakMap()
     // The live runtime follows the wallet with baseNotional. It sizes future tickets only: no configuration, lane identity, floor or
     // retained window reads it, so the catalog and every lane context stay as they are.
@@ -680,7 +682,7 @@ export class TradingEngine {
     return this.contexts.get(symbol)?.get(ancestor?.configId ?? configId)?.[contextIndex(direction,ancestor?.coordination ?? coordination,stage)]
   }
   private cacheLane(lane:LaneState, deferPool=false):void{
-    this.stageSnapshot=undefined
+    this.stageSnapshot=undefined;this.stageRevision++
     let configs=this.contexts.get(lane.symbol);if(!configs){configs=new Map();this.contexts.set(lane.symbol,configs)}
     let context=configs.get(lane.configId);if(!context){context=[];configs.set(lane.configId,context)}
     context[contextIndex(lane.direction,lane.coordination,lane.stage)]=lane
@@ -1244,7 +1246,7 @@ export class TradingEngine {
     if (!this.validLineage(lane)) throw new Error("Exec Set lineage does not match its own parent")
   }
   private open(lane: LaneState, candle: Candle, mirror?:PaperPosition, entryProof?:GateProof[]): PaperPosition {
-    this.stageSnapshot=undefined
+    this.stageSnapshot=undefined;this.stageRevision++
     this.markDirty(lane)
     const s = this.state.settings
     const policy=this.policies(lane.config)
@@ -1348,7 +1350,7 @@ export class TradingEngine {
     return out
   }
   private close(lane: LaneState, candle: Candle, reason: string): ClosedTrade {
-    this.stageSnapshot=undefined
+    this.stageSnapshot=undefined;this.stageRevision++
     this.markDirty(lane)
     const open = lane.open!, sign = lane.direction === "long" ? 1 : -1
     const grossPnl = sign * (candle.close - open.entryPrice) * open.quantity
@@ -2056,6 +2058,25 @@ export class TradingEngine {
   snapshot(options:SnapshotOptions&{includeCoordinationStats:true}):EngineSnapshot&{coordinationStats:ReturnType<TradingEngine["coordinationStats"]>}
   snapshot(options?:SnapshotOptions):EngineSnapshot
   snapshot(options:SnapshotOptions={}):EngineSnapshot&Pick<StageSnapshot,"coordinationStats"> {
+    const steps=this.snapshotSteps(options)
+    let step=steps.next()
+    while(!step.done)step=steps.next()
+    return step.value
+  }
+  /** The same report built in short slices. It covers every Set and takes seconds for a large book, in which quotes and orders would wait.
+   * Sets may close trades between two slices, so each Set is reported as of its own slice. A settings change starts the report again. */
+  async snapshotInSlices(options:SnapshotOptions={},sliceMs=20):Promise<EngineSnapshot&Pick<StageSnapshot,"coordinationStats">> {
+    for(;;){
+      const settings=this.state.settings,steps=this.snapshotSteps(options)
+      let began=performance.now(),step=steps.next()
+      while(!step.done&&this.state.settings===settings){
+        if(performance.now()-began>=sliceMs){await new Promise<void>(resolve=>setImmediate(resolve));began=performance.now()}
+        step=steps.next()
+      }
+      if(step.done)return step.value
+    }
+  }
+  private *snapshotSteps(options:SnapshotOptions):Generator<void,EngineSnapshot&Pick<StageSnapshot,"coordinationStats">,void> {
     const laneLimit = options.laneLimit ?? Infinity, positionLimit = options.positionLimit ?? Infinity
     for (const limit of [laneLimit, positionLimit]) if (limit !== Infinity && (!Number.isInteger(limit) || limit < 0)) throw new Error("Invalid snapshot limit")
     // Keep only one bounded dashboard view. Price marks and intents are read
@@ -2078,7 +2099,8 @@ export class TradingEngine {
     let fundedWins:number|null=0, fundedFees:number|null=0, longOpen=0, shortOpen=0
     const profileTotals = new Map<NonNullable<StrategyConfig["execProfile"]>,typeof forwarded[number]>()
     for (const profile of EXEC_PROFILES) if (execProfileEnabled(s,profile)) profileTotals.set(profile.id,forwardTotals())
-    let baseObserved = 0, baseEnough = 0
+    let baseObserved = 0, baseEnough = 0, visited = 0
+    const revision=this.stageRevision
     const currentWindows=new Set<string>(), validatedWindows=new Set<string>(),validatedConfigWindows=new Set<string>()
     const policyValidatedWindows=new Map<string,Set<string>>(),policyValidatedConfigWindows=new Map<string,Set<string>>()
     const feedableParents = new WeakMap<GateProof,boolean>()
@@ -2097,7 +2119,9 @@ export class TradingEngine {
       return passes
     }) ?? false
     for (const id in this.state.lanes) {
+      if((++visited&127)===0)yield
       const lane=this.state.lanes[id]
+      if(!lane)continue
       if (lane.calculationOnly) {
         if (lane.baseObservation && this.branches?.exec && this.currentLane(lane) &&
             this.branches.baseChoices(lane.config).includes(lane.coordination)) {
@@ -2368,7 +2392,7 @@ export class TradingEngine {
         configGatePfState:row.configGateUnknownLanes?"unknown":configGate.pfState,configMeetsMinPF}
     })
     const report={stages,lanes,openLanes,...(policyRows&&{lastNPolicies:policyRows}),...(coordinationReport&&{coordinationStats:coordinationReport.result()})}
-    if(key!==undefined)this.stageSnapshot={key,...report}
+    if(key!==undefined&&revision===this.stageRevision)this.stageSnapshot={key,...report}
     return this.snapshotView(report,options.sharedReadOnly===true)
   }
   private snapshotView({stages,lanes,openLanes,coordinationStats,lastNPolicies}:StageSnapshot,shared=false):EngineSnapshot&Pick<StageSnapshot,"coordinationStats">{

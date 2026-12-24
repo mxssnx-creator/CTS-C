@@ -106,3 +106,31 @@ test("pooled evidence equals a full sort of every lane's closes", () => {
     }
   }
 })
+
+test("the status report built in slices equals the synchronous one and lets other work run", async () => {
+  const { engine } = replay(), view = { laneLimit: 500, positionLimit: 1000, includeCoordinationStats: true } as const
+  const cold = engine as unknown as { stageSnapshot?: object }
+  const expected = engine.snapshot(view)
+  cold.stageSnapshot = undefined
+  let turns = 0, running = true
+  const beat = () => { turns++; if (running) setImmediate(beat) }
+  setImmediate(beat)
+  const actual = await engine.snapshotInSlices(view, 0)
+  running = false
+  assert.deepEqual(actual, expected)
+  assert.ok(turns >= 3, `only ${turns} turns for other work`)
+  assert.ok(cold.stageSnapshot, "an undisturbed report is kept for the next request")
+})
+
+test("a status report disturbed between two slices is not kept, and new settings start it again", async () => {
+  const { engine } = replay(), view = { laneLimit: 500, positionLimit: 1000, includeCoordinationStats: true } as const
+  const cold = engine as unknown as { stageSnapshot?: object }
+  cold.stageSnapshot = undefined
+  const disturbed = engine.snapshotInSlices(view, 0)
+  engine.processCandles(symbols[0], [{ timestamp: 1790000040000 + 260 * 60_000, open: 1, high: 1, low: 1, close: 1, volume: 100 }])
+  await disturbed
+  assert.equal(cold.stageSnapshot, undefined)
+  const outdated = engine.snapshotInSlices(view, 0)
+  engine.updateSettings({ symbols: symbols.slice(0, 2) })
+  assert.deepEqual(await outdated, engine.snapshot(view))
+})

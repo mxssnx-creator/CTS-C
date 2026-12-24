@@ -61,6 +61,15 @@ Orders on the x02 demo, 24 Dec 2026 (50 symbols, two closed trades, both ZIL):
 - **Checkpoints took 25% of the server's time** once warm, more than a second every five seconds. They are now spaced by ten times their
   own duration, 15 s at most. A checkpoint is still written at once when an order intent changes.
 
+The run then lost its execution ownership at 17:07 UTC: the server had not come back to its 30 s lease in time, and trading stopped until
+a restart. The lease rule stays as it is; the long blocks around it are removed:
+
+- **The status report blocked for 8.6 s** on the saved x02 state (1.2 million Sets, 0.95 GB). It is now built in 20 ms slices, with the
+  same content (`7a5173e97ded56f5193b8aba` both ways) and a longest block of 0.4 s. It takes 11.0 s instead of 8.6 s to finish.
+  Peak memory was not compared separately.
+- **Every start rebuilt all Sets twice**, 9 s and 12 s, once for the symbols and once for their fees. Both now change in one step.
+- A recording of ten minutes with the old build showed no block above 25 s, so the one that cost the lease was not caught in the act.
+
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
 ```

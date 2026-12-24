@@ -40,6 +40,7 @@ export function marketClientOptions(symbolCount: number): ClientOptions {
   return {minRequestIntervalMs:45,pacePublicMarket:true,klineIntervalMs:klineIntervalForSymbolCount(symbolCount)}
 }
 const TRADE_SLICE_MS = 15
+const TERMINAL_VIEW = {laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true} as const
 const HISTORY_QUOTE_WAIT_MS = 2_000
 const HISTORY_REQUESTS = 4
 const HISTORY_QUEUE_LIMIT = 8
@@ -241,15 +242,16 @@ export class TerminalRuntime {
     if(!symbols.length)throw new Error('No tradable contracts returned for this connection')
     this.ensureLease()
     const settings=this.engine.settings
-    // Removed symbols remain managed until their owned paper positions close.
-    this.engine.updateSettings({...settings,symbols,baseNotional:liveBaseNotional})
     const symbolFees:NonNullable<EngineSettings['symbolFees']>={},feeReadFailures:string[]=[]
     for(const symbol of symbols)if(settings.symbolFees?.[symbol])symbolFees[symbol]=settings.symbolFees[symbol]
     try{
       const fee=await this.client.commission()
       for(const symbol of symbols)symbolFees[symbol]={makerFeePct:Math.max(0,fee.maker*100),takerFeePct:fee.taker*100}
     }catch{for(const symbol of symbols)feeReadFailures.push(symbol)}
-    this.engine.updateSettings({symbolFees})
+    this.ensureLease()
+    // Removed symbols remain managed until their owned paper positions close. Symbols and fees change in one step: each change rebuilds
+    // every Set, which takes many seconds for a large book and stops trading meanwhile.
+    this.engine.updateSettings({...settings,symbols,baseNotional:liveBaseNotional,symbolFees})
     this.control={...this.control,running:true,exchangeExecution:true,lastError:null,feeReadFailures,feeCheckedAt:Date.now()}
     this.persist()
     this.startTradeStream()
@@ -548,8 +550,14 @@ export class TerminalRuntime {
     if(this.control.running&&input.microTradeStream!==undefined)this.startTradeStream()
   }
   marketDataStatus(){return {...this.tradeStream?.status,barsRecorded:this.tradeBarsRecorded,duplicates:this.tradeBars.duplicates,lateTrades:this.tradeBars.late,gaps:this.tradeBars.gaps,barSeconds:10}}
-  snapshot() {
-    const s=this.engine.snapshot({laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true}), account=this.store.get<{equity:number;updatedAt:number}>('account')
+  snapshot() { return this.describe(this.engine.snapshot(TERMINAL_VIEW)) }
+  private terminalView?:Promise<ReturnType<TerminalRuntime['snapshot']>>
+  /** For requests: trading continues while the report is built, and simultaneous requests share one. */
+  snapshotInSlices() {
+    return this.terminalView??=this.engine.snapshotInSlices(TERMINAL_VIEW).then(view=>this.describe(view)).finally(()=>{this.terminalView=undefined})
+  }
+  private describe(s:Awaited<ReturnType<TradingEngine['snapshotInSlices']>>) {
+    const account=this.store.get<{equity:number;updatedAt:number}>('account')
     const exec = s.settings.stageGateMode === "exec-branches"
     const stages=Object.fromEntries(s.stages.filter(stage=>stage.stage!=="exec"||exec||stage.lanes).map(stage=>{
       const sampleSizes = exec ? {} : { required: stage.stage === "exec" ? undefined : s.settings.stageLastN[stage.stage === "live" ? "real" : stage.stage] }
