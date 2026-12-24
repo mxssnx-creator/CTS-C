@@ -48,8 +48,10 @@ const HISTORY_QUEUE_LIMIT = 8
 /** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
 const envInt=(name:string,fallback:number,min:number,max:number)=>{const raw=process.env[name];if(raw===undefined||raw==='')return fallback;const value=Number(raw);return Number.isInteger(value)&&value>=min&&value<=max?value:fallback}
 const HISTORY_SLICE_MS=envInt('CTS_HISTORY_SLICE_MS',100,20,1000)
-const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',8,1,256)
-const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',10,1,200)
+// Every batch recomputes the indicator history once (about 25 ms), whatever its size. A target below that cost shrank the batches to a
+// few candles and made a warm-up over ten times slower, so the target is one whole slice.
+const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',64,1,256)
+const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',100,1,200)
 /** Opt-in: finish one cold symbol before starting the next, and serve live catch-up first. Off keeps the round-robin default. */
 const HISTORY_SEQUENTIAL=process.env.CTS_HISTORY_SEQUENTIAL==='1'
 /** Use the verified wallet balance as the live base so the volume factor scales with account size. */
@@ -59,7 +61,8 @@ export function sizingNotionalFromBalance(balance:Balance):number{
 }
 const sameSizingNotional=(current:number,next:number)=>Math.abs(current-next)<Math.max(.01,Math.abs(current)*.001)
 export function historyBatchSize(processed:number,ms:number,max=HISTORY_BATCH_MAX,targetMs=HISTORY_BATCH_TARGET_MS) {
-  return Math.max(1,Math.min(max,processed*2,Math.floor(targetMs*processed/Math.max(1,ms))))
+  // Within the target the batch doubles: scaling by time would stop at one candle once the fixed cost passes half the target.
+  return Math.max(1,Math.min(max,ms<=targetMs?processed*2:Math.floor(targetMs*processed/ms)))
 }
 function retainEvents(target:EngineEvent[],source:readonly EngineEvent[],limit=5000){
   if(source.length>=limit)target.length=0

@@ -297,7 +297,7 @@ test('history recovery yields between bounded slices and matches complete engine
   runtime.engine.processCandles=(s,cs,options)=>{sizes.push(cs.length);return processCandles(s,cs,options)}
   let ticks=0
   while(!runtime.control.warmed.includes(symbol)&&ticks<100){await internal.tick();if(internal.executionTask)await internal.executionTask;ticks++}
-  assert.ok(ticks>1&&ticks<100);assert.ok(sizes.every(n=>n<=8));assert.equal(sizes.reduce((a,b)=>a+b,0),512)
+  assert.ok(ticks>1&&ticks<100);assert.ok(sizes.every(n=>n<=64));assert.equal(sizes.reduce((a,b)=>a+b,0),512)
   assert.equal(runtime.control.running,true);assert.ok(getStore().ownsLease(internal.owner))
   const actual=runtime.engine.exportState(),expected=reference.exportState();actual.startedAt=expected.startedAt=0
   assert.deepEqual(actual,expected);assert.equal(runtime.engine.pendingIntents().length,0)

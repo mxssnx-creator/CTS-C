@@ -25,6 +25,7 @@ Main and this change give the same hash on every row.
 | 4 symbols, 12 h, defaults (two runs) | 3.8-4.6 s | 3.3-3.6 s | 53 -> 52 MiB | 265-269 -> 259-264 MiB |
 | 2 symbols, 24 h, `--deep --offset 48` (Exec and Live) | 12.1 s | 9.3 s | 101 -> 98 MiB | 386 -> 374 MiB |
 | `test:exec-performance` profile | 5.0 s | 4.8 s | 17.9 -> 17.8 MiB | not measured |
+| History warm-up with the live settings, 1 symbol, 2,400 candles | 18.1 s | 1.6 s | | 230 -> 198 MiB |
 | Wallet-balance update, 8,996 lanes | 63 ms | 3 ms | | |
 
 | Equality run | Closes Base / Main / Real / Exec / Live | Hash, both versions |
@@ -38,6 +39,11 @@ Main and this change give the same hash on every row.
 What changed: stage policies kept per configuration; pooled closes merged without an object per close; prefix buffers reused; histories
 copied with a plain loop; open positions iterated directly; a balance change no longer rebuilds the catalog and every lane context.
 No window, lane or close is skipped. `--deep` lowers the sample minimum so that a day of candles reaches Live; it is not a trading preset.
+
+The warm-up row is the live runtime's own batching rule. Every batch recomputes the indicator history once, about 25 ms whatever its
+size, but the rule aimed at 10 ms per batch and therefore shrank to one or two candles. `--warm-fast` aimed at 40 ms and fell into the
+same trap (7,200 candles: 80.6 s, now 5.9 s). Batches now double up to 64 candles as long as they stay within the 100 ms slice. Engine
+state and lanes are identical for every batch size tried (hashes 07cb69463cb55cbd and cf4c8bbc847ca72c for 2,400 and 7,200 candles).
 
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
