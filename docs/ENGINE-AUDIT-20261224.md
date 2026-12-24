@@ -70,6 +70,10 @@ a restart. The lease rule stays as it is; the long blocks around it are removed:
 - **Every start rebuilt all Sets twice**, 9 s and 12 s, once for the symbols and once for their fees. Both now change in one step.
 - A recording of ten minutes with the old build showed no block above 25 s, so the one that cost the lease was not caught in the act.
 
+- **Faster candle reads alone would have blocked entries.** An entry needs a price from after the candle's close, and the ticker's prices
+  are up to 11 s old (24 Dec 2026, VST). With 15 s instead of 52 s per pass, many symbols were read before that price existed. A symbol is
+  now read when its price has arrived, or after 20 s without one.
+
 ```sh
 node --expose-gc --import tsx scripts/engine-equality.ts --source <checkout> --data <candles> --symbols 2 --hours 24 --offset 48 --deep
 ```

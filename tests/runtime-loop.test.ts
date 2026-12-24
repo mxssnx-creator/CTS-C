@@ -393,6 +393,22 @@ test('eight live symbols progress during a pending quote cycle only against veri
  })
 })
 
+test('a closed candle is read once a price from after its close has arrived, or after 20 s without one',async()=>{
+ await isolated(async runtime=>{
+  const r=runtime as any,minute=Math.floor(Date.now()/60000)*60000,symbols=['EARLY-USDT','LATE-USDT','BEHIND-USDT'],clock=Date.now
+  delete r.prefetchHistory;runtime.control.running=true;runtime.control.warmed=symbols
+  runtime.engine=new TradingEngine({symbols,catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:['Trend']}})
+  const bar=(timestamp:number)=>({timestamp,open:100,high:100,low:100,close:100,volume:1}),reads:string[]=[]
+  for(const symbol of symbols)runtime.engine.processCandles(symbol,[bar(minute-(symbol==='BEHIND-USDT'?180000:60000))])
+  r.client.candles=(symbol:string)=>{reads.push(symbol);return new Promise(()=>{})}
+  r.marks.set('EARLY-USDT',{price:100,timestamp:minute+1000});r.marks.set('LATE-USDT',{price:100,timestamp:minute-4000});r.marks.set('BEHIND-USDT',{price:100,timestamp:minute-4000})
+  try{
+   Date.now=()=>minute+3000;r.prefetchHistory();assert.deepEqual(reads.sort(),['BEHIND-USDT','EARLY-USDT'])
+   Date.now=()=>minute+20000;r.prefetchHistory();assert.deepEqual(reads.sort(),['BEHIND-USDT','EARLY-USDT','LATE-USDT'])
+  }finally{Date.now=clock;runtime.control.running=false;r.warmJobs.clear()}
+ })
+})
+
 test('a stale or pre-close quote cannot authorize a fresh executable history bar',async()=>{
  await isolated(async runtime=>{
   const r=runtime as any,now=Math.floor(Date.now()/60000)*60000,symbol='BTC-USDT';r.prefetchHistory=()=>{};r.client.quotes=async()=>[];r.executor={process:async()=>[]}

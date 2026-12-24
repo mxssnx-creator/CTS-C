@@ -42,6 +42,9 @@ export function marketClientOptions(symbolCount: number): ClientOptions {
 const TRADE_SLICE_MS = 15
 const TERMINAL_VIEW = {laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true} as const
 const HISTORY_QUOTE_WAIT_MS = 2_000
+/** An entry needs a price from after its candle's close, and the exchange's ticker prices are up to 11 s old. A symbol is therefore read when
+ * that price has arrived; without one it is read after this time, so its Sets still advance, without a new entry. */
+const POST_CLOSE_QUOTE_WAIT_MS = 20_000
 const HISTORY_REQUESTS = 4
 const HISTORY_QUEUE_LIMIT = 8
 /** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
@@ -393,7 +396,8 @@ export class TerminalRuntime {
     const capacity = Math.max(0,Math.min(HISTORY_REQUESTS-reading,HISTORY_QUEUE_LIMIT-this.warmJobs.size))
     if (!capacity) return
     const cold = needed.filter(symbol=>!warmed.has(symbol))
-    const current = needed.filter(symbol=>warmed.has(symbol))
+    const overdue = Date.now()-latest>=POST_CLOSE_QUOTE_WAIT_MS
+    const current = needed.filter(symbol=>warmed.has(symbol)&&(overdue||(this.engine.lastProcessedAt(symbol)??0)<latest-60_000||(this.marks.get(symbol)?.timestamp??0)>=latest))
     // Reserve room for recent candles without letting catch-up starve the next
     // cold symbol. Sequential warm-up keeps only one cold page in flight.
     const coldJobs = [...this.warmJobs.keys()].filter(symbol=>!warmed.has(symbol)).length
