@@ -20,7 +20,7 @@ import {withDefaultExecProfile} from '../core/exec-profile'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
 import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomesForCount, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
-import {endCounts} from '../core/tp-end'
+import {endCounts,endShort} from '../core/tp-end'
 import type {Candle, ClosedTrade, EngineEvent, EngineSettings, StrategyConfig} from '../core/types'
 
 const arg = (name: string, fallback?: string) => { const i = process.argv.indexOf(name); return i >= 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback }
@@ -30,7 +30,8 @@ const PREFERRED = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'XRP-USDT', 'DOGE-USDT', 
 
 class Acc {
   n = 0; wins = 0; profit = 0; loss = 0; cashProfit = 0; cashLoss = 0; net = 0; ret = 0; hold = 0; entries = 0; adds = 0
-  add(t: ClosedTrade) {
+  add(t: ClosedTrade, countFills=true) {
+    if(countFills){this.entries++; this.adds+=t.fills.length-1}
     this.n++; if (t.netReturnPct > 0) this.wins++
     this.profit += Math.max(0, t.netReturnPct); this.loss += Math.max(0, -t.netReturnPct)
     this.cashProfit += Math.max(0, t.netPnl); this.cashLoss += Math.max(0, -t.netPnl)
@@ -38,7 +39,29 @@ class Acc {
   }
   get pf() { return describeProfitFactor(this.profit, this.loss, this.n).profitFactor }
   get cashPf() { return describeProfitFactor(this.cashProfit, this.cashLoss, this.n).profitFactor }
-  row() { return {closes: this.n, winPct: this.n ? +(100 * this.wins / this.n).toFixed(1) : 0, pf: +this.pf.toFixed(3), cashPf: +this.cashPf.toFixed(3), net: +this.net.toFixed(4), avgRetPct: this.n ? +(this.ret / this.n).toFixed(4) : 0, avgHoldMin: this.n ? +(this.hold / this.n).toFixed(1) : 0, entries: this.entries, adds: this.adds} }
+  row() { return {closes: this.n, pfState: describeProfitFactor(this.profit,this.loss,this.n).pfState, cashPfState: describeProfitFactor(this.cashProfit,this.cashLoss,this.n).pfState, winPct: this.n ? +(100 * this.wins / this.n).toFixed(1) : 0, pf: +this.pf.toFixed(3), cashPf: +this.cashPf.toFixed(3), net: +this.net.toFixed(4), avgRetPct: this.n ? +(this.ret / this.n).toFixed(4) : 0, avgHoldMin: this.n ? +(this.hold / this.n).toFixed(1) : 0, entries: this.entries, adds: this.adds} }
+}
+// Keep the full branch key for research. Display cohorts merge many Sets
+// and must never be used to select a strategy or a volume increase.
+class FundedSet extends Acc {
+  floor=1
+  peak=0
+  drawdown=0
+  recoveries=0
+  settle(t:ClosedTrade){
+    const wasUnderwater=this.net<0
+    this.add(t)
+    if(wasUnderwater && this.net>0)this.recoveries++
+    this.peak=Math.max(this.peak,this.net)
+    this.drawdown=Math.max(this.drawdown,this.peak-this.net)
+    const proof=t.executionProof!
+    for(const gate of [proof,...(proof.endGate?.checks??[]),...(proof.continuation?.checks??[])])
+      this.floor=Math.max(this.floor,gate.minPF,gate.configWindow?.minPF??0)
+  }
+  evidence(){
+    return {closes:this.n,profit:this.profit,loss:this.loss,cashProfit:this.cashProfit,cashLoss:this.cashLoss,
+      floor:this.floor,net:this.net,drawdown:this.drawdown,recoveries:this.recoveries}
+  }
 }
 const bucket = <K extends string>(m: Map<K, Acc>, key: K) => { let a = m.get(key); if (!a) { a = new Acc(); m.set(key, a) } return a }
 
@@ -151,13 +174,16 @@ async function main() {
   if (prehistBars + simBars + endOffset + (windows - 1) * simBars > total) throw new Error(`Need ${prehistBars + simBars + endOffset + (windows - 1) * simBars} candles per symbol, ${dir} has ${total}`)
 
   const presetFile = arg('--preset')
-  const flat: Record<string, unknown> = {...(presetFile ? JSON.parse(readFileSync(resolve(presetFile), 'utf8')).settings : {})}
+  const preset = presetFile ? JSON.parse(readFileSync(resolve(presetFile), 'utf8')) : {}
+  const values = Object.hasOwn(preset, 'settings') ? preset.settings : preset
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw Error('Expected flat settings or a settings object')
+  const flat: Record<string, unknown> = {...values}
   for (const kv of argAll('--set')) { const at = kv.indexOf('='); if (at < 1) throw new Error('--set needs key=<json>'); const key = kv.slice(0, at), raw = kv.slice(at + 1); try { flat[key] = JSON.parse(raw) } catch { flat[key] = raw } }
   for (const key of ['symbolCount', 'historyCandles']) delete flat[key]
 
   const report: Record<string, unknown> = {options: {dir, symbols, prehistBars, simBars, windows, chunk, flat}, windows: [] as unknown[]}
   const windowReports = report.windows as unknown[]
-  const all = {stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
+  const all = {funded: new Map<string, Acc>(), fundedCoordDirection: new Map<string, Acc>(), stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
   const entryNotional = new Map<string, number[]>()
   const chunkMs: number[] = []
   let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0
@@ -168,12 +194,14 @@ async function main() {
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
     engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting
-    const configs = new Map(generateEngineCatalog(engine.settings).map(c => [c.id, c] as const)); catalogCount = configs.size
+    const effective=engine.settings
+    const configs = new Map(generateEngineCatalog(effective).map(c => [c.id, c] as const)); catalogCount = configs.size
     if (!report.settings) {
-      const effective=engine.settings, catalog=effective.catalog as Record<string, unknown>, rows=[...configs.values()]
+      const catalog=effective.catalog as Record<string, unknown>, rows=[...configs.values()]
       const values=(key:keyof StrategyConfig)=>[...new Set(rows.map(config=>config[key]).filter(value=>value!==undefined))]
       report.settings={
         stageGateMode:effective.stageGateMode,stageWindowScope:effective.stageWindowScope,microStageWindowScope:effective.microStageWindowScope,
+        stageMinSamples:effective.stageMinSamples,execEndCounts:effective.execEndCounts,execEndShort:effective.execEndShort,tpEndWindows:effective.tpEndWindows,
         stageLastN:effective.stageLastN,stageMinPF:effective.stageMinPF,execMinPF:effective.execMinPF??DEFAULT_EXEC_MIN_PF,
         execEndWindow:effective.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:effective.execEndMinPF??effective.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:effective.rangeMinPF??{},
         tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??2,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthFactor:catalog.stageMinPfGrowthFactor??1,
@@ -189,7 +217,8 @@ async function main() {
     for (let at = 0; at < prehistBars; at += 240) for (const s of symbols) engine.processCandles(s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240)), {allowExecution: false, eventLimit: 0})
     const prehistWindowMs = performance.now() - t0; prehistMs += prehistWindowMs
     const before = engine.snapshot({laneLimit: 0, positionLimit: 0})
-    const win = {stage: new Map<string, Acc>(), trades: [] as ClosedTrade[]}
+    const setBooks=process.argv.includes('--funded-sets')?new Map<string,FundedSet>():undefined
+    const win = {stage: new Map<string, Acc>(), funded: new Acc(), settlements: new Map<number, number>()}
     const counters = {events: 0, opened: 0, added: 0, closed: 0, qualified: 0, execution: 0}
     t0 = performance.now()
     for (let at = 0; at < simBars; at += chunk) for (const s of symbols) {
@@ -204,13 +233,25 @@ async function main() {
         if (e.type === 'closed' && e.trade) {
           counters.closed++
           const t = e.trade, cfg = ((engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined) ?? configs.get(baseId(t.configId)), fam = familyOf(cfg), range = cfg?.range ?? '?'
-          if (t.stage === 'live' && t.executed) win.trades.push(t) // Only funded Live outcomes feed realized equity; rejected continuation shadows remain in stage PF totals.
+          if (t.stage === 'live' && t.executed) {
+            for (const acc of [win.funded, bucket(all.funded, 'live'),
+              bucket(all.fundedCoordDirection, `${t.coordination}/${t.direction}/TP${cfg?.tpStep ?? '?'}`)]) {
+              acc.add(t)
+            }
+            if(setBooks && t.executionProof){
+              const key=JSON.stringify([t.symbol,t.direction,t.coordination,t.configId])
+              let book=setBooks.get(key)
+              if(!book)setBooks.set(key,book=new FundedSet())
+              book.settle(t)
+            }
+            win.settlements.set(t.closedAt, (win.settlements.get(t.closedAt) ?? 0) + t.netPnl)
+          }
           if (ndjsonFile && t.stage === ndjsonStage && (!ndjsonCoord || t.coordination === ndjsonCoord)) {
             ndjson.push([baseId(t.configId), t.symbol, t.direction, t.coordination, t.openedAt, t.closedAt, t.netReturnPct.toFixed(5), t.reason].join('\t'))
             if (ndjson.length >= 20000) flushNdjson()
           }
           if (dumpStages.has(t.stage)) dumped.push({id: t.id, stage: t.stage, coordination: t.coordination, symbol: t.symbol, direction: t.direction, configId: t.configId, openedAt: t.openedAt, closedAt: t.closedAt, entry: t.entryPrice, exit: t.exitPrice, reason: t.reason, netReturnPct: t.netReturnPct, fills: t.fills.length})
-          bucket(all.stage, t.stage).add(t); bucket(win.stage, t.stage).add(t)
+          bucket(all.stage, t.stage).add(t,false); bucket(win.stage, t.stage).add(t)
           bucket(all.stageCoord, `${t.stage}/${t.coordination}`).add(t)
           bucket(all.stageRangeFam, `${t.stage}/${range}/${fam}`).add(t)
           bucket(all.stageType, `${t.stage}/${cfg?.type ?? '?'}`).add(t)
@@ -237,7 +278,7 @@ async function main() {
               if (t.reason === 'take_profit') check('take-profit exits reached the take-profit distance', move >= cfg.takeprofit * 100 - 1e-9, () => `${t.id} move ${move} tp ${cfg.takeprofit * 100}`)
               if (t.reason === 'stop_loss') check('stop-loss exits reached the stop-loss distance', move <= -cfg.stoploss * 100 + 1e-9, () => `${t.id} move ${move} sl ${cfg.stoploss * 100}`)
               if (t.reason === 'trailing_stop') check('trailing exits only in trailing modes', cfg.exitMode !== 'fixed', () => `${t.id} ${cfg.exitMode}`)
-              if (t.reason === 'max_hold') check('max-hold exits waited the hold limit', (t.closedAt - t.openedAt) / 60000 >= (cfg.maxHoldMinutes ?? 240) - 1, () => `${t.id}`)
+              if (t.reason === 'max_hold') check('max-hold exits waited the hold limit', (t.closedAt - t.openedAt) / 60000 >= (t.maxHoldMinutes ?? cfg.maxHoldMinutes ?? 240), () => `${t.id}`)
               if (cfg.exitMode === 'bracket-trail-fixed' || cfg.exitMode === 'bracket-trail-dynamic') {
                 // The trailing stop is never looser than the initial stop. Exits are judged on candle closes, so a position can lose more than its stop only by the move of the closing candle itself
                 // (the previous close was still inside the stop). A one-minute spike of 2 % is real data, not a defect.
@@ -251,8 +292,24 @@ async function main() {
           if (t.stage !== 'base') {
             check('staged trade carries its admission chain', (t.admission?.length ?? 0) > 0, () => `${t.id} ${t.stage}`)
             check('every admission proof was qualified', (t.admission ?? []).every(p => p.qualified), () => `${t.id} ${t.stage}`)
-            if(t.stage==='live'&&t.executed&&(engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0){
-              const proof=t.executionProof?.continuation,liveCounts=cfg?endCounts(engine.settings,cfg,'live'):[]
+            if(effective.stageGateMode==='exec-branches'){
+              const path=['base','main','real','exec','live']
+              check('only current complete exact Set proofs promote a trade', Boolean(t.admission &&
+                t.admission.length===path.indexOf(t.stage) && t.admission.every((p,i)=>
+                  p.stage===path[i] && p.checkedAt===t.openedAt && p.count===p.required && p.count>0 &&
+                  p.profitFactor!==null && p.profitFactor>=p.minPF &&
+                  (!p.configWindow || (p.configWindow.qualified && p.configWindow.count===p.required &&
+                    p.configWindow.profitFactor!==null && p.configWindow.profitFactor>=(p.configWindow.minPF??p.minPF))))),
+                ()=>t.id)
+            }
+            if(t.stage==='live'&&t.executed&&(effective.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0){
+              const proof=t.executionProof?.continuation,liveCounts=cfg?endCounts(effective,cfg,'live'):[]
+              const end=t.executionProof?.endGate, counts=cfg?endCounts(effective,cfg,'exec'):[]
+              const short=cfg?Math.abs(endShort(effective,cfg)):0
+              check('funded entry passed every exact Exec End window',Boolean(counts.length && end?.qualified &&
+                end.checkedAt===t.openedAt && end.checks?.length===counts.length && end.checks.every((row,i)=>
+                  row.qualified && row.count===row.required && row.required===counts[i]+short &&
+                  row.profitFactor!==null && row.profitFactor>=row.minPF)),()=>t.id)
               if(!liveCounts.length){
                 check('TP-disabled Live continuation has no fabricated PF evaluation',proof===undefined,()=>`${t.id} continuation ${JSON.stringify(proof)}`)
                 const execProof=t.executionProof?.endGate
@@ -274,20 +331,19 @@ async function main() {
     if (guard && guard.blockedSpawns > 0) console.log(`WARNING window ${windows - 1 - w}: the memory guard refused ${guard.blockedSpawns} new lanes (heap ${guard.heapMB} of ${guard.limitMB} MB); this window's results are degraded`)
     // The full per-lane UI view is expensive at this grid size. Reports need only
     // the compact per-policy totals, which snapshot computes in its existing pass.
-    const after = engine.snapshot({laneLimit: 0, positionLimit: 0, includeLastNPolicies:true})
+    const after = engine.snapshot({laneLimit: 0, positionLimit: 0, includeLastNPolicies:true, observeWindow(id,lane){
+      // Config scope pools across matching lanes; Both requires its exact and pooled windows.
+      check('lane: enough samples requires complete exact and pooled windows', !lane.enoughSamples ||
+        (lane.count >= lane.required && (!lane.configWindow || lane.configWindow.count >= lane.required)), () => `${id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
+      check('lane: qualified implies enough samples and PF at or above the floor', !lane.qualified || (lane.enoughSamples && (lane.profitFactor ?? 0) >= lane.minPF - 1e-9), () => `${id} pf ${lane.profitFactor} floor ${lane.minPF}`)
+      check('lane: sample count within the window', lane.count <= lane.required && (!lane.configWindow || lane.configWindow.count <= lane.required), () => `${id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
+    }
+    })
     // The engine's own counters must agree with the event stream for stages that emit every close.
     for (const st of after.stages) {
       const b = before.stages.find(x => x.stage === st.stage)!
       const emitted = bucket(win.stage, st.stage).n
       if (st.stage !== 'base') check(`engine stage counter = emitted closes (${st.stage})`, st.closed - b.closed === emitted, () => `${st.stage}: engine ${st.closed - b.closed} vs events ${emitted}`)
-    }
-    // Last-N lane audit.
-    for (const lane of after.lanes) {
-      // Config scope pools across matching lanes; Both requires its exact and pooled windows.
-      check('lane: enough samples requires complete exact and pooled windows', !lane.enoughSamples ||
-        (lane.count >= lane.required && (!lane.configWindow || lane.configWindow.count >= lane.required)), () => `${lane.id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
-      check('lane: qualified implies enough samples and PF at or above the floor', !lane.qualified || (lane.enoughSamples && (lane.profitFactor ?? 0) >= lane.minPF - 1e-9), () => `${lane.id} pf ${lane.profitFactor} floor ${lane.minPF}`)
-      check('lane: sample count within the window', lane.count <= lane.required && (!lane.configWindow || lane.configWindow.count <= lane.required), () => `${lane.id} ${lane.count}/${lane.required} config ${lane.configWindow?.count}`)
     }
     // The snapshot already carries the intents. A full export clones every lane
     // and retained sample, even though the audit only reads intent fields.
@@ -296,9 +352,8 @@ async function main() {
       check('intent: positive size and price', i.requestedQuantity > 0 && i.price > 0 && i.notional > 0, () => `${i.id}`)
       check('intent: live-stage source only', i.source === 'real-qualified' || i.source === 'exec-qualified', () => `${i.id} ${i.source}`)
     }
-    const liveClosed = win.trades.filter(t => t.stage === 'live')
     let equity = 0, peak = 0, maxDd = 0
-    for (const t of [...liveClosed].sort((a, b) => a.closedAt - b.closedAt)) { equity += t.netPnl; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
+    for (const [, net] of [...win.settlements].sort(([a],[b]) => a-b)) { equity += net; peak = Math.max(peak, equity); maxDd = Math.max(maxDd, peak - equity) }
     check('engine realized equity equals funded Live settlements',close(after.equity-before.equity,equity,1e-8,1e-7),()=>`engine delta ${after.equity-before.equity} vs funded Live ${equity}`)
     const stages = Object.fromEntries(after.stages.map(stage => {
       const row = bucket(win.stage, stage.stage)
@@ -316,15 +371,17 @@ async function main() {
       }]
     }))
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
-      prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
+      prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, funded: win.funded.n ? win.funded.row() : null, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
       stages,
+      ...(setBooks?{fundedSets:Object.fromEntries(Array.from(setBooks,([key,book])=>[key,book.evidence()]))}:{}),
       allAvailableStages: allAvailableStageMetrics(after.stages), lastNConfigs: allAvailableWindowRows(engine,after)})
   }
 
   const simSeconds = simMs / 1000
   console.log(`\nFast simulation  symbols=${symbols.length} (${symbols.join(', ')})  prehist=${prehistBars / 60}h  sim=${simBars / 60}h  windows=${windows}  configs/symbol=${catalogCount}`)
-  console.log(`speed: prehist ${(prehistMs / 1000).toFixed(1)}s, sim ${simSeconds.toFixed(1)}s for ${totalSimCandles} candles = ${(totalSimCandles / simSeconds).toFixed(0)} candles/s, ${(simMs / totalSimCandles).toFixed(2)} ms/candle; per-call p50 ${pct(chunkMs, .5).toFixed(1)} ms, p95 ${pct(chunkMs, .95).toFixed(1)} ms, max ${Math.max(...chunkMs).toFixed(1)} ms (${chunk} candles); peak heap ${(peakHeap / 1e6).toFixed(0)} MB, rss ${(peakRss / 1e6).toFixed(0)} MB`)
+  console.log(`speed: prehist ${(prehistMs / 1000).toFixed(1)}s, sim ${simSeconds.toFixed(1)}s for ${totalSimCandles} candles = ${(totalSimCandles / simSeconds).toFixed(0)} candles/s, ${(simMs / totalSimCandles).toFixed(2)} ms/candle; per-call p50 ${pct(chunkMs, .5).toFixed(1)} ms, p95 ${pct(chunkMs, .95).toFixed(1)} ms, max ${extreme(chunkMs,1).toFixed(1)} ms (${chunk} candles); peak heap ${(peakHeap / 1e6).toFixed(0)} MB, rss ${(peakRss / 1e6).toFixed(0)} MB`)
   for (const w of windowReports as any[]) console.log(`window ${w.window} ${w.simStart.slice(0, 16)} .. ${w.simEnd.slice(0, 16)}  events ${w.counters.events} (open ${w.counters.opened}, add ${w.counters.added}, close ${w.counters.closed})  intents ${w.intents}  live net ${w.liveNet} USDT, max dd ${w.liveMaxDrawdownUsdt}  stages ${Object.entries(w.stages).map(([k, v]: any) => `${k}:${v.closedInWindow}@${v.pfInWindow ?? v.pfStateInWindow}`).join(' ')}`)
+  table('Funded Live only', [...all.funded].map(([k,a]) => [k,a.row()]))
   table('By stage', [...all.stage].map(([k, a]) => [k, a.row()]))
   table('By stage / coordination', [...all.stageCoord].map(([k, a]) => [k, a.row()]))
   table('By stage / range / exit family', [...all.stageRangeFam].map(([k, a]) => [k, a.row()]))

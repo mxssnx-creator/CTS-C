@@ -57,3 +57,26 @@ test("Step timing changes catalog identity, survives compact checkpoints and kee
     assert.deepEqual(expandLaneV4(JSON.parse(JSON.stringify(compactLaneV4(lane))),lane.id,lane.config).timing,lane.timing)
   }
 })
+
+test("TP timing keeps fixed holds and directional pauses through restart without changing siblings",()=>{
+  const control={symbolCount:1,historyCandles:3000}
+  const timingByTp={"Short:10":{max:7,winPause:3,lossPause:9},"Short:12":{max:"auto"}}
+  const base={...DEFAULT_ENGINE_SETTINGS,symbols:["BTC-USDT"],catalog:structuredClone(STEP_ENGINE_CATALOG)}
+  const {settings}=applyFlatSettings(base,{...preset,timingByTp},control)
+  assert.deepEqual(flatEngineSettings(settings,control).timingByTp,timingByTp)
+  for(const row of [{"Short:10":{max:0}},{"Short:10":{lossPause:-1}},{"Micro:40":{max:1}}])
+    assert.throws(()=>applyFlatSettings(base,{...preset,timingByTp:row},control))
+  const engine=new TradingEngine(settings)
+  const bars=Array.from({length:1400},(_,i)=>{
+    const close=100+3*Math.sin(i/15)+Math.sin(i/5)
+    return {timestamp:1700000040000+i*60000,open:close,close,high:close,low:close,volume:100}
+  })
+  engine.processCandles("BTC-USDT",bars,{eventLimit:0})
+  const restored=TradingEngine.fromOwnedCheckpoint(engine.exportState())
+  const lanes=Object.values(restored.exportState().lanes).filter(l=>l.stage==="base"&&l.closedCount)
+  const fixed=lanes.filter(l=>l.config.tpStep===10)
+  assert.deepEqual(new Set(fixed.map(l=>l.direction)),new Set(["long","short"]))
+  for(const lane of fixed)assert.deepEqual([lane.timing?.hold,lane.timing?.winPause,lane.timing?.lossPause],[7,3,9])
+  assert.ok(lanes.some(l=>l.config.tpStep===12&&l.timing))
+  assert.ok(lanes.some(l=>l.config.tpStep===16&&!l.timing))
+})

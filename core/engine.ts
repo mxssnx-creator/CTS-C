@@ -1,5 +1,6 @@
+import { checkTpTiming } from "./tp-timing"
 import { coolingDown, newTiming, settleTiming } from "./set-timing"
-import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
+import {DEFAULT_EXEC_END_COUNTS,checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
 import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
@@ -87,7 +88,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   stageGateMode:'continuous-ancestors',
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
-  stageMinPF: { base: 1, main: 1, real: 1 }, stageMinSamples:12, stageEdgeEnabled:false, execEndCounts:[5,10,20], maxSamples: 250,
+  stageMinPF: { base: 1, main: 1, real: 1 }, stageMinSamples:12, stageEdgeEnabled:false, execEndCounts:[...DEFAULT_EXEC_END_COUNTS], maxSamples: 250,
   catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
   coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "any",reference:'same-stage' },
     block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
@@ -132,6 +133,7 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   finite(settings.stageMinSamples??12,"Minimum stage PF samples",1,250,true)
   // Retention must never silently weaken an explicit validation minimum.
   if((settings.stageMinSamples??12)>settings.maxSamples)throw Error("Minimum stage PF samples exceed retained samples")
+  if(settings.catalog.timingByTp!==undefined)settings.catalog.timingByTp=checkTpTiming(settings.catalog.timingByTp)
   if(settings.catalog.tpStepPfMultipliers!==undefined)
     settings.catalog.tpStepPfMultipliers=checkTpStepPfMultipliers(settings.catalog.tpStepPfMultipliers)
   finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 1, 10)
@@ -214,7 +216,7 @@ function edgePasses(edge:GateProof["edge"],minPF:number):boolean {
 type WindowResult={nextSignal?:boolean;nextEligible?:boolean;edge?:GateProof["edge"];pfSampleCount?:number;blockPolicyKey?:string;drawdownPct?:number;maxDrawdownPct?:number;count:number;required:number;minPF:number;profit:number|null;loss:number|null;enoughSamples:boolean;profitFactor:number|null;pfState:import('./types').ProfitFactorState;qualified:boolean;autoPf?:GateProof["autoPf"]}
 type StageWindowResult=WindowResult&Pick<GateProof,"windowScope"|"configWindow">&{windowKey?:string;configWindowKey?:string;endChecks?:EndGateCheck[]}
 /** sharedReadOnly skips the defensive copy for a caller that only reads the view and never mutates it. */
-type SnapshotOptions={fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
+type SnapshotOptions={observeWindow?:(id:string,metrics:Readonly<StageWindowResult>)=>void;fundedPositionsOnly?:boolean;laneLimit?:number;laneStage?:Stage;positionLimit?:number;positionStage?:Stage;includeCoordinationStats?:boolean;includeLastNPolicies?:boolean;lastNByCoordination?:boolean;sharedReadOnly?:boolean}
 type StageSnapshot=Pick<EngineSnapshot,"stages"|"lanes"|"lastNPolicies">&{openLanes:LaneState[];coordinationStats?:ReturnType<TradingEngine["coordinationStats"]>}
 // 999 is an internal no-loss compatibility value, never a measured range endpoint.
 const finiteRatio = (value:number|null) => value!==null&&Number.isFinite(value)?value:null
@@ -758,7 +760,7 @@ export class TradingEngine {
           ...(pooled.maxDrawdownPct!==undefined?{maxDrawdownPct:pooled.maxDrawdownPct}:{})}}
       return {...exact,windowScope:scope}
     })
-    // Keep a representative 20-close view for existing summaries while preserving
+    // Keep a representative longest-window view for existing summaries while preserving
     // every independent window in the proof. Promotion requires every selected count.
     const representative=checks[checks.length-1]
     return {...representative,enoughSamples:checks.every(check=>check.enoughSamples),
@@ -801,8 +803,9 @@ export class TradingEngine {
         Boolean(local?.open?.executed || live?.open?.executed)
       if (funded) {
         if (!live?.open?.executed || !exec?.open || live.open.parentPositionId !== exec.open.id || !this.currentLane(live)) return false
-        const continuation = this.continuationWindow(live,before)
-        if (!continuation.enoughSamples || !continuation.qualified) return false
+        // A TP-specific Live opt-out must not fall back to the Exec stage window.
+        const continuation = this.endGate(live,before)
+        if (continuation && (!continuation.enoughSamples || !continuation.qualified)) return false
       }
     }
     return true
@@ -1063,7 +1066,7 @@ export class TradingEngine {
     const validCheck=(check:EndGateCheck,long:number):boolean=>{
       const expected=long+Math.abs(short)
       const pfTarget=Math.max(expected,endEvidenceMinimum(settings,config,stage))
-      if(!Number.isInteger(check.count)||check.count<0||check.count>expected||check.required!==expected||
+      if(!check||typeof check.qualified!=="boolean"||!Number.isFinite(check.minPF)||!Number.isInteger(check.count)||check.count<0||check.count>expected||check.required!==expected||
           !Number.isInteger(check.pfSampleCount)||check.pfSampleCount!<0||check.pfSampleCount!>pfTarget||
           (check.qualified&&check.pfSampleCount!==pfTarget)||
           (check.qualified&&check.count!==expected)||
@@ -1133,8 +1136,9 @@ export class TradingEngine {
       if(cap!==undefined&&(!Number.isFinite(wide.drawdownPct)||wide.drawdownPct!<0||wide.drawdownPct!>cap))return false
       if((wide.maxDrawdownPct??0)!==(cap??0))return false
     }
+    if(source!=="exec")return proof.endGate===undefined&&proof.continuation===undefined
     const execCounts=endCounts(this.state.settings,config,"exec")
-    if(source!=="exec"||!execCounts.length)return proof.endGate===undefined&&proof.continuation===undefined
+    if(!execCounts.length)return proof.endGate===undefined&&proof.continuation===undefined
     if(!this.validEndGateProof(proof.endGate,config,execCounts,scope,proof.checkedAt,"exec"))return false
     const liveCounts=endCounts(this.state.settings,config,"live")
     if(proof.continuation&&!this.validEndGateProof(proof.continuation,config,liveCounts,scope,proof.checkedAt,"live"))return false
@@ -1332,7 +1336,7 @@ export class TradingEngine {
     const cost = open.notional * open.costPct / 100, netPnl = grossPnl - cost
     const netReturnPct = netPnl / open.notional * 100
     const trade: ClosedTrade = { id: open.id, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction, stage: lane.stage, coordination: lane.coordination,
-      openedAt: open.openedAt, closedAt: candle.timestamp, entryPrice: open.entryPrice, exitPrice: candle.close,
+      openedAt: open.openedAt, closedAt: candle.timestamp, maxHoldMinutes:open.maxHoldMinutes, entryPrice: open.entryPrice, exitPrice: candle.close,
       quantity: open.quantity, notional: open.notional, grossPnl, cost, netPnl, netReturnPct, reason, fills: open.fills.map(f=>({...f})), source: "paper",...(open.executed?{executed:true}:{}),...(open.executionProof?{executionProof:open.executionProof}:{}),...(open.progressionProof?{progressionProof:open.progressionProof}:{}),...(open.admission?{admission:open.admission.map(p=>({...p}))}:{}),...(open.parentPositionId?{parentPositionId:open.parentPositionId}:{}) }
     if (lane.coordination === "block") {
       if (open.sizing?.block.behavior === "rounds" && !(this.processedSets && lane.stage === "live")) settleBlockRound(lane, netPnl, open.sizing.block)
@@ -1350,9 +1354,20 @@ export class TradingEngine {
     // Keep netReturnPct and both settlement ledgers in their original units.
     const gateReturn=lane.config.cashPfGates && open.sizing?.baseBudget
       ? 100*netPnl/(lane.cashPfBudget??=open.sizing.baseBudget) : netReturnPct
-    if (lane.config.adaptiveTiming && (!lane.calculationOnly || lane.baseObservation) && !(lane.stage==="live" && (this.branches || this.realMirror))) {
+    if ((lane.config.adaptiveTiming || lane.config.timingRule) && (!lane.calculationOnly || lane.baseObservation) && !(lane.stage==="live" && (this.branches || this.realMirror))) {
       const base=lane.config.maxHoldMinutes ?? 240
-      settleTiming(lane.timing ??= newTiming(base),base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
+      const timing=lane.timing ??= newTiming(base)
+      settleTiming(timing,base,lane.config.tpStep!,open.openedAt,candle.timestamp,gateReturn)
+      const rule=lane.config.timingRule
+      if(rule){
+        const adaptive=lane.config.adaptiveTiming
+        if(typeof rule.max==="number" || (rule.max===undefined&&!adaptive))timing.hold=base
+        for(const key of ["winPause","lossPause"] as const){
+          const value=rule[key]
+          if(typeof value==="number")timing[key]=value
+          else if(value===undefined&&!adaptive)timing[key]=0
+        }
+      }
     }
     if(this.edgeEnabled() && lane.stage!=="live"){
       const previous=lane.edge
@@ -2036,7 +2051,7 @@ export class TradingEngine {
     for (const limit of [laneLimit, positionLimit]) if (limit !== Infinity && (!Number.isInteger(limit) || limit < 0)) throw new Error("Invalid snapshot limit")
     // Keep only one bounded dashboard view. Price marks and intents are read
     // from current state even when the underlying stage books did not change.
-    const key=options.includeCoordinationStats&&laneLimit<=500&&positionLimit<=1000
+    const key=!options.observeWindow&&options.includeCoordinationStats&&laneLimit<=500&&positionLimit<=1000
       ? JSON.stringify([laneLimit,positionLimit,options.laneStage,options.positionStage,options.fundedPositionsOnly===true,options.includeLastNPolicies===true,options.lastNByCoordination===true]) : undefined
     if(key!==undefined&&this.stageSnapshot?.key===key)return this.snapshotView(this.stageSnapshot,options.sharedReadOnly===true)
     const s = this.state.settings
@@ -2292,6 +2307,7 @@ export class TradingEngine {
           else {stats.currentProfit+=metrics.profit??0;stats.currentLoss+=metrics.loss??0;stats.currentCount+=metrics.pfSampleCount??metrics.count}
         }
       }
+      options.observeWindow?.(lane.id,metrics)
       if (lanes.length < laneLimit && (!options.laneStage || options.laneStage === lane.stage)) {
         const {windowKey:_,...display}=metrics
         lanes.push({ id: lane.id, symbol: lane.symbol, configId: lane.configId, stage: lane.stage, direction: lane.direction, coordination: lane.coordination, ...display, current,admissionReady:parentReady&&axisReady,validated,...(endQualified!==undefined?{stageQualified,endQualified,continuationQualified}:{}),isOpen:Boolean(lane.open),netPnl: lane.netPnl })

@@ -25,6 +25,7 @@ export interface StrategyConfig {
   autoPfFloor?:number
   cashPfGates?:boolean
   adaptiveTiming?: boolean
+  timingRule?: import("./tp-timing").TimingRule
   autoPfPolicy?: AutoPfPolicy
   execProfile?: ExecProfile["id"]
   branch?: { geometryId: string; ancestors: readonly { configId: string; coordination: Coordination }[]; windows?: Partial<Record<EvaluationStage, BlockPolicy>> }
@@ -148,6 +149,7 @@ export interface PaperPosition {
   trailStartPct?:number;trailRatio?:number
 }
 export interface ClosedTrade {
+  maxHoldMinutes?: number
   id: string; laneId: string; configId: string; symbol: string; direction: Direction; stage: Stage; coordination: Coordination
   openedAt: number; closedAt: number; entryPrice: number; exitPrice: number; quantity: number; notional: number
   grossPnl: number; cost: number; netPnl: number; netReturnPct: number; reason: string; fills: EntryFill[]

@@ -38,19 +38,19 @@ const liveOpened = (settings: Partial<EngineSettings>) => {
   return { engine, live: opened }
 }
 
-test("the End gate independently evaluates 5, 10 and 20 closes by default in settings and engine", () => {
+test("the End gate independently evaluates 5 through 25 closes in steps of five by default in settings and engine", () => {
   assert.equal(DEFAULT_EXEC_END_WINDOW, 20)
-  assert.deepEqual(DEFAULT_EXEC_END_COUNTS,[5,10,20])
+  assert.deepEqual(DEFAULT_EXEC_END_COUNTS,[5,10,15,20,25])
   assert.equal(DEFAULTS.execEndWindow, 20)
-  assert.deepEqual(DEFAULTS.execEndCounts,[5,10,20])
+  assert.deepEqual(DEFAULTS.execEndCounts,[5,10,15,20,25])
   assert.equal(hydrate({}).execEndWindow, 20)
-  assert.deepEqual(hydrate({}).execEndCounts,[5,10,20])
+  assert.deepEqual(hydrate({}).execEndCounts,[5,10,15,20,25])
   assert.deepEqual(validateConfiguration({...DEFAULTS,execEndCounts:[20,5,10]}).execEndCounts,[5,10,20])
   assert.throws(()=>validateConfiguration({...DEFAULTS,execEndCounts:[5,5]}))
-  assert.deepEqual(endCounts(DEFAULT_ENGINE_SETTINGS,{tpStep:3},"exec"),[5,10,20])
+  assert.deepEqual(endCounts(DEFAULT_ENGINE_SETTINGS,{tpStep:3},"exec"),[5,10,15,20,25])
   assert.deepEqual(endCounts({...DEFAULT_ENGINE_SETTINGS,execEndWindow:0},{tpStep:3},"exec"),[])
   const offSettings=validateEngineSettings({...base,execEndWindow:0})
-  assert.deepEqual(offSettings.execEndCounts,[5,10,20],"zero disables evaluation while retaining valid configured defaults")
+  assert.deepEqual(offSettings.execEndCounts,[5,10,15,20,25],"zero disables evaluation while retaining valid configured defaults")
   assert.deepEqual(endCounts(offSettings,{tpStep:3},"live"),[])
   assert.equal(DEFAULTS.execEndMinPF, 1)
   assert.equal(DEFAULTS.execMinPF, 1)
@@ -79,15 +79,15 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
   for (const lane of Object.values(gated.engine.exportState().lanes)) {
     if (lane.stage !== "live") continue
     const exec = Object.values(gated.engine.exportState().lanes).find(item => item.id === lane.parentProof!.at(-1)!.laneId)!
-    assert.ok(exec.closedCount >= 20, "every Live entry of the gated run came from an Exec lane with at least 20 closes")
+    assert.ok(exec.closedCount >= 25, "every Live entry of the gated run came from an Exec lane with at least 25 closes")
     const proof=lane.open?.admission?.at(-1)?.endGate ?? lane.parentProof?.at(-1)?.endGate
     assert.ok(proof, "the Exec proof records the additional End evaluation")
-    assert.equal(proof.count,20)
-    assert.equal(proof.required,20)
+    assert.equal(proof.count,25)
+    assert.equal(proof.required,25)
     assert.equal(proof.windowScope,"context","the final gate uses this exact Exec lane's closed entries")
     assert.ok(proof.minPF>1, "the TP-step progressive Exec floor is strictly profitable")
-    assert.equal(proof.blockPolicyKey,blockPolicyKey({long:20,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
-    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    assert.equal(proof.blockPolicyKey,blockPolicyKey({long:25,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
+    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,15,20,25])
     for(const check of proof.checks!)assert.equal(check.blockPolicyKey,blockPolicyKey({long:check.required,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.ok(proof.checks?.every(check=>check.minPF>1&&check.qualified&&check.profitFactor!>=check.minPF),"every independent End window clears its own above-neutral PF floor")
   }
@@ -106,8 +106,8 @@ test("the End gate holds Live back until the Exec lane has the closes, and 0 swi
   assert.equal(actual.length,liveFundedCloses)
   for(const trade of actual){
     const proof=trade.executionProof?.continuation
-    assert.ok(proof?.qualified&&proof.count===20&&proof.required===20&&proof.checkedAt===trade.openedAt)
-    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,20])
+    assert.ok(proof?.qualified&&proof.count===25&&proof.required===25&&proof.checkedAt===trade.openedAt)
+    assert.deepEqual(proof.checks?.map(check=>check.required),[5,10,15,20,25])
     for(const check of proof.checks!)assert.equal(check.blockPolicyKey,blockPolicyKey({long:check.required,short:0,minimal:0,shortPolarity:"positive",minimalPolarity:"positive",lastRequiresPF:true}))
     assert.ok(proof.checks?.every(check=>check.qualified&&check.profitFactor!>=check.minPF))
     assert.ok(proof.profitFactor!>=proof.minPF)
@@ -118,12 +118,12 @@ test("each End sample count is evaluated independently and a failing window bloc
   const {engine}=liveOpened({...base,stageWindowScope:"context"})
   const internals=engine as unknown as {state:EngineState;endGate:(lane:LaneState,before:number)=>{qualified:boolean;endChecks?:{required:number;qualified:boolean;profitFactor:number|null}[]}|undefined}
   const lane=Object.values(internals.state.lanes).find(item=>item.stage==="exec")!
-  lane.samples=[-1,-1,-1,-1,-1,10,10,10,10,10,...Array(10).fill(10)]
-  lane.closedCount=20
+  lane.samples=[-1,-1,-1,-1,-1,10,10,10,10,10,...Array(15).fill(10)]
+  lane.closedCount=25
   lane.sampleTimes=undefined
   const result=internals.endGate(lane,Infinity)!
-  assert.deepEqual(result.endChecks?.map(check=>check.required),[5,10,20])
-  assert.deepEqual(result.endChecks?.map(check=>check.qualified),[false,true,true])
+  assert.deepEqual(result.endChecks?.map(check=>check.required),[5,10,15,20,25])
+  assert.deepEqual(result.endChecks?.map(check=>check.qualified),[false,true,true,true,true])
   assert.equal(result.qualified,false,"one failed independent PF window blocks promotion")
 })
 
@@ -288,8 +288,8 @@ test("TP sample overrides round-trip, inherit for siblings and respect global of
  for(const stage of ["exec","live"] as const){
   assert.deepEqual(endCounts(settings,{tpStep:3},stage),[tpEndWindows[3][stage]])
   assert.equal(endSamples(settings,{tpStep:3},stage),tpEndWindows[3][stage])
-  assert.deepEqual(endCounts(settings,{tpStep:4},stage),[5,10,20])
-  assert.equal(endSamples(settings,{tpStep:4},stage),20)
+  assert.deepEqual(endCounts(settings,{tpStep:4},stage),[5,10,15,20,25])
+  assert.equal(endSamples(settings,{tpStep:4},stage),25)
   assert.deepEqual(endCounts({...settings,execEndWindow:0},{tpStep:3},stage),[])
   assert.equal(endSamples({...settings,execEndWindow:0},{tpStep:3},stage),0)
  }
@@ -368,7 +368,7 @@ test("direct receivers collect immediately but each sending TP needs its own sta
           assert.ok(proof.minPF>=floors[proof.stage as keyof typeof floors])
           assert.ok(proof.profitFactor!>=proof.minPF)
         }
-        assert.equal(proofs.at(-1)!.endGate!.count,20)
+        assert.equal(proofs.at(-1)!.endGate!.count,25)
       }
     }
   }
@@ -415,20 +415,20 @@ test("signed End Short is disjoint from Long and cannot bypass combined PF or us
  for(let short=-8;short<=8;short++){
   const engine=new TradingEngine({...base,stageWindowScope:"context",execEndShort:short})
   const n=Math.abs(short)
-  lane.samples=[...Array(n).fill(short<0?-.1:1),...Array(20).fill(1)]
+  lane.samples=[...Array(n).fill(short<0?-.1:1),...Array(25).fill(1)]
   lane.closedCount=lane.samples.length
   lane.sampleTimes=lane.samples.map((_,i)=>100-i)
   const result=engine.endGate(lane,101)!
-  assert.deepEqual(result.endChecks?.map(c=>c.required),[5+n,10+n,20+n])
+  assert.deepEqual(result.endChecks?.map(c=>c.required),[5+n,10+n,15+n,20+n,25+n])
   assert.equal(result.qualified,true)
   assert.equal(engine.endGate(lane,100)?.enoughSamples,false)
-  assert.deepEqual(engine.endGate({...lane,stage:"live"},101)?.endChecks?.map(c=>c.required),[5,10,20])
+  assert.deepEqual(engine.endGate({...lane,stage:"live"},101)?.endChecks?.map(c=>c.required),[5,10,15,20,25])
   if(short){
-   lane.samples=[...Array(n).fill(short<0?1:-.1),...Array(20).fill(1)]
+   lane.samples=[...Array(n).fill(short<0?1:-.1),...Array(25).fill(1)]
    assert.equal(engine.endGate(lane,101)?.qualified,false)
   }
   if(short<0){
-   lane.samples=[...Array(n).fill(-100),...Array(20).fill(1)]
+   lane.samples=[...Array(n).fill(-100),...Array(25).fill(1)]
    assert.equal(engine.endGate(lane,101)?.qualified,false)
   }
  }
@@ -455,7 +455,7 @@ test("TP-specific signed Exec End Short overrides isolate zero, negative and inh
  const tpEndWindows={3:{exec:5,live:10,short:2},4:{exec:10,live:5,short:0},8:{exec:20,live:5,short:-4}}
  const settings=validateEngineSettings({...base,stageWindowScope:"context",execEndShort:3,tpEndWindows})
  assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
- for(const [tpStep,exec,live] of [[3,7,10],[4,10,5],[8,24,5],[12,23,20]]){
+ for(const [tpStep,exec,live] of [[3,7,10],[4,10,5],[8,24,5],[12,28,25]]){
    assert.equal(endSamples(settings,{tpStep},"exec"),exec)
    assert.equal(endSamples(settings,{tpStep},"live"),live)
    assert.equal(endSamples({...settings,execEndWindow:0},{tpStep},"exec"),0)
@@ -488,4 +488,23 @@ test("dashboard Exec validation requires all End windows and reports own Live re
   assert.ok(end.liveReady<=end.qualified&&end.qualified<=end.enoughSamples&&end.enoughSamples<=end.stageQualified)
   assert.equal(end.byTp.reduce((sum,row)=>sum+row.end.qualified,0),end.qualified)
   assert.ok(end.profitFactor>=end.minPF!)
+})
+
+test("a TP Live opt-out preserves mirrored scale-ins without borrowing an Exec check",()=>{
+  const engine=new TradingEngine({...base,stageMinSamples:3,execEndWindow:3,tpEndWindows:{3:{exec:3,live:0}},
+    coordinations:{...base.coordinations!,dca:{...DEFAULT_ENGINE_SETTINGS.coordinations.dca,enabled:true}}})
+  const internals=engine as unknown as {state:EngineState;processingAllows:(lane:LaneState)=>boolean}
+  let live:LaneState|undefined
+  for(const bar of bars){
+    engine.processCandles(symbol,[bar],{eventLimit:0})
+    live=Object.values(internals.state.lanes).find(l=>l.stage==="live"&&l.coordination==="dca"&&l.open?.executed)
+    if(live)break
+  }
+  assert.ok(live)
+  const exec=internals.state.lanes[live.parentProof!.at(-1)!.laneId]
+  live.samples=[-1,-1,-1]
+  live.sampleTimes=undefined
+  assert.ok(internals.processingAllows(exec)&&internals.processingAllows(live))
+  live.open!.parentPositionId="wrong"
+  assert.equal(internals.processingAllows(exec),false)
 })

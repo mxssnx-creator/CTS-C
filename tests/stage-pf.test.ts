@@ -84,3 +84,8 @@ test("a very wide TP step uses the CTS-K-N ceiling instead of an unreachable flo
   assert.equal(floors.base, 10)
   assert.equal(floors.exec, 10)
 })
+
+test("the automatic ceiling never reduces a configured range or stage floor",()=>{
+  const settings={...DEFAULT_ENGINE_SETTINGS,rangeMinPF:{Micro:12},stageMinPF:{base:1,main:14,real:1},execMinPF:16}
+  assert.deepEqual(progressiveStagePfFloors(config,settings),{base:12,main:14,real:14,exec:16})
+})

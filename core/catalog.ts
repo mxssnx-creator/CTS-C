@@ -1,3 +1,4 @@
+import { checkTpTiming } from "./tp-timing"
 import { ensembleSelectionIndex } from "./ensemble-selection"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_BY_ID, REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
@@ -127,6 +128,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   const cost = resolveTradingCostPct({ makerFeePct: Number(settings.makerFeePct), takerFeePct: Number(settings.takerFeePct), slippagePctOfFees: Number(settings.slippagePctOfFees) })
   if (cost <= 0) throw new Error("Cost-step strategy requires a positive round-trip cost")
   const factor=(key:string,fallback=1)=>{const value=Number(settings[key]??fallback);if(!Number.isFinite(value)||value<.05||value>10)throw new Error(`Invalid ${key}`);return value}
+  const timingByTp=checkTpTiming(settings.timingByTp??{})
   const tpFactor=factor('strategyTpFactor'),slFactor=factor('strategySlFactor'),trailRatio=factor('strategyTrailRatio'),microTrailRatio=factor('microTrailRatio',.5),holdFactor=factor('holdTimeFactor')
   if (stepMode && (tpFactor !== 1 || slFactor !== 1 || trailRatio !== 1)) throw new Error("strategyTpFactor, strategySlFactor and strategyTrailRatio scale the cost-ratio geometry; the step geometry takes its distances only from the step lists")
   const microDistance=(key:string,fallback:number)=>{const value=Number(settings[key]??fallback);if(!Number.isFinite(value)||value<0||value>10)throw new Error(`Invalid ${key}`);return value}
@@ -208,11 +210,12 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       if(takeprofit>=1||stoploss>=1||trailDistancePct>=100)throw new Error('TP, SL and trailing distances must be below 100%')
       const reversalId = indicationSourceId?.replace(/^sig-(?=trend-reversal-)/, "")
       const lookback = (reversalId && REVERSAL_BY_ID.get(reversalId)?.period) || period
-      const maxHoldMinutes = (range==="Low-Range"?15:holdMinutes[STRATEGY_RANGES.indexOf(range)])*holdFactor
+      const timingRule=stepMode ? timingByTp[range+":"+step] : undefined
+      const maxHoldMinutes = typeof timingRule?.max==="number" ? timingRule.max : (range==="Low-Range"?15:holdMinutes[STRATEGY_RANGES.indexOf(range)])*holdFactor
       const autoPfFloor=distancePf?Math.max(1.01,Math.min(autoPfMax,1+Math.floor(takeprofit*1000+1e-9)/10*autoPfRatio)):undefined
       const cash = settings.cashPfGates === true
       const timed = stepMode && settings.adaptiveSetTiming === true
-      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
+      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(timingRule?["tp-timing-v1",timingRule]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
       const distanceId = stepGeometry ? `sl${stepGeometry.slStep}` : stopPct === undefined ? `sl${Math.round(ratio * 10)}` : `sp${distanceKey(stopPct)}_gp${distanceKey(trailPct!)}`
       const id = stepGeometry ? `v5_${type}_${range}_tp${step}_${distanceId}_${stepModeCode(stepGeometry)}_${economics}` : `v4_${type}_${range}_tp${step}_${distanceId}_${exitMode}_${economics}`
       if (expanded && configs.length + windowVariants.length > EXPANDED_CATALOG_MAX) {
@@ -221,7 +224,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       for (const stageLastN of windowVariants) configs.push({
         id: stageLastN ? `${id}_n${stageLastN.base ?? 0}-${stageLastN.main ?? 0}-${stageLastN.real ?? 0}` : id,
         ...(stageLastN ? { stageLastN } : {}), connectionId, createdAt: now, enabled: true, catalogVersion: stepGeometry ? 5 : 4,
-        type, ...(cash?{cashPfGates:true}:{}), ...(timed?{adaptiveTiming:true}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(type==='Signals'&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
+        type, ...(cash?{cashPfGates:true}:{}), ...(timed?{adaptiveTiming:true}:{}), ...(timingRule?{timingRule}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(type==='Signals'&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
         ...(stepGeometry ? { slStep: stepGeometry.slStep, stepUnitPct: stepSettings!.unitPct, ...(distances!.trailStartPct !== undefined ? { trailStartPct: distances!.trailStartPct } : {}), ...(distances!.trailRatio !== undefined ? { trailRatio: distances!.trailRatio } : {}) } : {}),
         // Indicator lookback is separate from the cost-distance step.
         position_cost_step: lookback,

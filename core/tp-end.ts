@@ -6,8 +6,8 @@ import type { EngineSettings, StrategyConfig } from "./types"
 /** Live=0 disables only the per-TP Live continuation gate; Exec remains independently checked. */
 export type TpEndWindows = Record<string, {exec:number;live:number;short?:number;endMinPF?:number;liveMinPF?:number;liveMinSamples?:number}>
 
-export const DEFAULT_EXEC_END_COUNTS = [5,10,20] as const
-export const EXEC_END_COUNT_OPTIONS = [5,10,20] as const
+export const DEFAULT_EXEC_END_COUNTS = [5,10,15,20,25] as const
+export const EXEC_END_COUNT_OPTIONS = DEFAULT_EXEC_END_COUNTS
 
 export function checkExecEndCounts(value:unknown,maxSamples=250):number[] {
   if(!Array.isArray(value)||!value.length||new Set(value).size!==value.length||

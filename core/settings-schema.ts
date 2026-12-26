@@ -1,6 +1,7 @@
 import { checkCoordinationTuning } from "./coordination-tuning"
 import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
 import {checkTpStepPfMultipliers} from "./stage-pf"
+import {checkTpTiming,type TpTiming} from "./tp-timing"
 import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkTpEndWindows,type TpEndWindows} from "./tp-end"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
@@ -24,7 +25,6 @@ import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES } from "
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
 import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog"
-import { generateStrategyCatalog } from "./catalog"
 import { resolveTradingCostPct } from "./metrics"
 import {
   MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_EXIT_MODES, STEP_RANGES, STEP_DEFAULT_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
@@ -53,6 +53,7 @@ export const DEFAULTS: Record<string, unknown> = {
   tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stageMinSamples:12, stageEdgeEnabled:false,
   /** Minimum PF per range; a listed range can only raise the TP-step and progressive stage floors. */
   tpEndWindows: {} as TpEndWindows,
+  timingByTp: {} as TpTiming,
   tpStepPfMultipliers: {} as Record<string,number>,
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
@@ -230,11 +231,45 @@ function checkWinningPairs(value: unknown): string[] {
   if (new Set(out).size !== out.length) throw new Error("Winning pairs must be unique.")
   return out
 }
+/**
+ * Size of the catalog restricted to exact pairs. The catalog itself needs `node:crypto` for its IDs, and this module is also part of the
+ * browser editor, so the count follows the same filters here. `tests/winning-pair-count.test.ts` compares both.
+ */
+function winningPairCount(values: Record<string, unknown>, winningPairs: readonly string[]): number {
+  const steps = checkStepSettings(values), modes = checkStepExitModes(values.strategyExitModes), book = new Set(winningPairs)
+  const cost = resolveTradingCostPct({ makerFeePct: Number(values.makerFeePct), takerFeePct: Number(values.takerFeePct), slippagePctOfFees: Number(values.slippagePctOfFees) })
+  const exact = ensembleSelectionIndex(values.strategyEnsembleSelections), frames = values.strategySignalTimeframes as number[]
+  const picked = values.strategyIndicationSources as string[], lowRangeIds = new Set<string>(LOW_RANGE_IDS)
+  const lowRangePairRanges = new Set(winningPairs.map(pair => pair.split("|")).filter(([source]) => lowRangeIds.has(source)).map(([, range]) => range))
+  const families = (values.strategyIndicationTypes as string[]).flatMap(type => {
+    const sources = type === "Signals" ? (values.strategySignalsSources ?? DEFAULT_SIGNALS_SOURCES) as string[]
+      : type === "Low-Range" ? (values.strategyLowRangeSources ?? DEFAULT_LOW_RANGE_SOURCES) as string[]
+      : ["Tactic", "Inverse", "Trend-Reversal", "Relate"].includes(type) ? picked.filter(id => sourceKinds.get(id) === type.toLowerCase()) : undefined
+    if (sources && !sources.length) throw new Error(`Choose at least one ${type} source`)
+    // A type without named sources cannot match a pair.
+    return sources ? [{ type, sources, periods: indicationPeriods(type, values.strategySignalPeriods as number[], (values.strategyCoreSignalPeriods ?? [0]) as number[]).length }] : []
+  })
+  const allowed = (type: string, source: string, frame: number) => (type !== "Inverse" || [1, 5, 15].includes(frame)) && (type !== "Relate" || frame === 1) &&
+    (type !== "Tactic" || supportsTacticTimeframe(source, frame)) && (!source.includes("trend-reversal-") || [1, 5, 15, 30].includes(frame)) &&
+    (type !== "Low-Range" || LOW_RANGE_TIMEFRAMES.some(minutes => minutes === frame))
+  let count = 0
+  for (const range of values.strategyEnabledRanges as StrategyRange[]) {
+    const exits = modes.filter(mode => mode === "fixed" || strategyProcessing(values, { range }).trailing)
+    for (const { tpStep, slStep, exitMode } of stepGeometries(range, steps, exits, cost)) for (const { type, sources, periods } of families) {
+      if (type === "Low-Range" && !lowRangePairRanges.has(range) && !(range === "Low-Range" && LOW_RANGE_STEPS.some(step => step === tpStep))) continue
+      for (const source of sources) {
+        count += periods * frames.filter(frame => book.has(`${source}|${range}|${tpStep}|${slStep}`) && allowed(type, source, frame) &&
+          (!exact.restricted(source) || exact.allows(source, range, tpStep, slStep, frame, exitMode))).length
+      }
+    }
+  }
+  return count
+}
 export function configurationCount(values: Record<string, unknown>) {
   const winningPairs = values.strategyWinningPairs
   if (strategyGeometry(values) === "steps" && Array.isArray(winningPairs) && winningPairs.length) {
     try {
-      const count = generateStrategyCatalog("count", values).length
+      const count = winningPairCount(values, winningPairs.map(String))
       return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
     } catch { return 0 }
   }
@@ -339,7 +374,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
-      if (key==="tpStepPfMultipliers" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key==="timingByTp" || key==="tpStepPfMultipliers" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || key === "strategyWinningPairs" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
@@ -372,6 +407,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = rangeStepList(value, key)
     } else if (key === "tpStepPfMultipliers") {
       output[key]=checkTpStepPfMultipliers(value)
+    } else if (key === "timingByTp") {
+      output[key]=checkTpTiming(value)
     } else if (key === "tpEndWindows") {
       output[key]=checkTpEndWindows(value)
     } else if (key === "execEndCounts") {
@@ -459,6 +496,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = rangeStepList(JSON.parse(settings[key]), key) } catch { /* Keep the default selection. */ }
     } else if (key === "tpStepPfMultipliers") {
       try { result[key]=checkTpStepPfMultipliers(JSON.parse(settings[key])) } catch { /* use global setting */ }
+    } else if (key === "timingByTp") {
+      try { result[key]=checkTpTiming(JSON.parse(settings[key])) } catch { /* use native timing */ }
     } else if (key === "tpEndWindows") {
       try { result[key]=checkTpEndWindows(JSON.parse(settings[key])) } catch { /* use global count */ }
     } else if (key === "rangeMinPF") {
@@ -501,6 +540,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     normalVolumeRatio:s.volumeRatios?.normal??1,axisVolumeRatio:s.volumeRatios?.axis??1,blockVolumeFactor:s.volumeRatios?.block??1,dcaVolumeRatio:s.volumeRatios?.dca??1,relateVolumeRatio:s.volumeRatios?.relate??1,
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
     tpEndWindows:structuredClone(s.tpEndWindows??{}),
+    timingByTp:structuredClone(s.catalog.timingByTp??{}),
     tpStepPfMultipliers:structuredClone(s.catalog.tpStepPfMultipliers??{}),
     baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,stageMinSamples:s.stageMinSamples??12,stageEdgeEnabled:s.stageEdgeEnabled??false,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndShort:s.execEndShort??0,execEndCounts:[...(s.execEndCounts??DEFAULT_EXEC_END_COUNTS)],execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
     variantBlockEnabled:s.coordinations.block.enabled,variantDcaEnabled:s.coordinations.dca.enabled,axisPrevEnabled:s.coordinations.axis.enabled,

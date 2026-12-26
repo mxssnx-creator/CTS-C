@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 20180)
-Total output lines: 636
-
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
@@ -35,6 +32,7 @@ import { DEFAULT_EXIT_MODES, LEGACY_EXIT_MODES, type ProfitFactorState, type Sta
 
 import { RANGES, STEPS, RATIOS, BALANCED_STEPS, BALANCED_RATIOS, MODES, INDICATIONS, DEFAULTS, NUMERIC_FIELDS, EXEC_PF_FIELD, EXEC_END_FIELDS, PF_POLICY_FIELDS, ALL_NUMERIC_FIELDS, AUTO_PF_FIELDS, COST_FIELDS, COORDINATION_FIELDS, EXECUTION_FIELDS, FACTOR_FIELDS, configurationCount, validateConfiguration, hydrate } from "@/core/settings-schema"
 import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@/core/protection-grid"
+import { timingKeys, type TpTiming } from "@/core/tp-timing"
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
@@ -110,6 +108,8 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
 
 export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordinationStats=[],symbolFees={},feeReadFailures=[],feeCheckedAt=null }: { settings: Record<string, string>; onSave: (settings: Record<string, unknown>) => Promise<void>; busy: boolean;connectionName?:string;coordinationStats?:CoordinationRow[];symbolFees?:Record<string,{makerFeePct:number;takerFeePct:number}>;feeReadFailures?:string[];feeCheckedAt?:number|null }) {
   const [draft, setDraft] = useState<Record<string, unknown>>(() => hydrate(settings))
+  const [timingKey,setTimingKey]=useState(timingKeys[0])
+  const timing=(draft.timingByTp??{}) as TpTiming
   const [pfStep,setPfStep]=useState(1)
   const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
   const [endStep,setEndStep]=useState(1)
@@ -367,7 +367,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
-            <label className="flex items-center gap…180 tokens truncated…rice gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+            <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
+            {draft.strategyPriceDistancesEnabled === true ? <>
+              <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+              <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
@@ -535,6 +538,32 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             </div>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.adaptiveSetTiming===true} onChange={e=>change('adaptiveSetTiming',e.target.checked)}/>Adaptive hold and re-entry pauses (step geometry)</label>
             <p className="terminal-muted text-xs">Every 32 closes, each set updates its hold cap and separate pauses after wins and losses. Existing positions keep their original deadline.</p>
+            {draft.strategyGeometry==="steps"&&<fieldset className="mt-4 space-y-3 text-xs">
+              <legend>Hold and pauses by range and TP step</legend>
+              <p className="terminal-muted">Each direction and strategy learns separately. Auto updates every 32 closes. A fixed pause of zero allows immediate re-entry on the next eligible signal.</p>
+              <label>Range and TP step <select className="terminal-input" value={timingKey} onChange={e=>setTimingKey(e.target.value)}>
+                {timingKeys.map(key=><option key={key} value={key}>{key.replace(":"," TP ")}{timing[key]?" · customized":""}</option>)}
+              </select></label>
+              <div className="flex flex-wrap gap-3">
+                {(["max","winPause","lossPause"] as const).map(field=>{
+                  const label={max:"Maximum hold",winPause:"Pause after win",lossPause:"Pause after loss"}[field]
+                  const value=timing[timingKey]?.[field]
+                  const update=(v:number|"auto"|undefined)=>{
+                    const next={...timing}, row={...next[timingKey]}
+                    if(v===undefined)delete row[field]
+                    else row[field]=v
+                    if(Object.keys(row).length)next[timingKey]=row
+                    else delete next[timingKey]
+                    change("timingByTp",next)
+                  }
+                  return <div key={field}><label>{label} <select className="terminal-input" value={typeof value==="number"?"fixed":value??"inherit"}
+                    onChange={e=>update(e.target.value==="inherit"?undefined:e.target.value==="auto"?"auto":field==="max"?30:0)}>
+                    <option value="inherit">Use global</option><option value="auto">Auto</option><option value="fixed">Minutes</option>
+                  </select></label>
+                  {typeof value==="number"&&<input className="terminal-input w-20" aria-label={label+" minutes"} type="number" min={field==="max"?1:0} max={10080} step={1} value={value} onChange={e=>update(Number(e.target.value))}/>}</div>
+                })}
+              </div>
+            </fieldset>}
             <label className="mt-5 flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.autoPfEnabled===true} onChange={e=>change('autoPfEnabled',e.target.checked)}/>Auto PF</label>
             {draft.autoPfEnabled === true && <div className="mt-3 space-y-3">
               {enumField("autoPfMode", "Auto PF method", [{value:"set-history",label:"Independent Set history"},{value:"tp-distance",label:"Legacy TP distance"}])}
