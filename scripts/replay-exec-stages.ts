@@ -11,7 +11,7 @@ import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EndGateProof, ty
 import { endCounts, endShort } from "../core/tp-end"
 import { checkExecWindows } from "../core/last-n-grid"
 
-type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; groupSources?: boolean; detailed?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
+type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; groupSources?: boolean; detailed?: boolean; reviewBase?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
 type Job = { files: string[]; family: "ordinary" | "signals"; profile: "short" | "mixed" | "full"; scenario: Scenario }
 type Totals = { closes:number; wins:number; profit:number; loss:number; fees:number; pnl:number; cashProfit:number; cashLoss:number }
 const empty = (): Totals => ({ closes:0,wins:0,profit:0,loss:0,fees:0,pnl:0,cashProfit:0,cashLoss:0 })
@@ -122,6 +122,7 @@ function run({files,family,profile,scenario}: Job) {
     config.type,config.indicationSourceId??config.type,config.range,config.tpStep,config.takeprofit*100,
     config.stoploss*100,config.exitMode,config.signalTimeframeMinutes??1,config.position_cost_step,config.execProfile??null,
   ])])) : undefined
+  const blockRounds: Record<string,Cohort> = {}
   const detail: Record<string, Cohort> = {}, hourly: Record<string, Cohort> = {}
   const distinct = {fit:new Map<string,{n:number;returns:number}>(),holdout:new Map<string,{n:number;returns:number}>()}
   const shortPaths = Object.fromEntries(execShorts.map(count=>[count,{fit:new Set<string>(),holdout:new Set<string>()}]))
@@ -153,7 +154,7 @@ function run({files,family,profile,scenario}: Job) {
       if (!parent||parent.openedAt!==trade.openedAt||parent.closedAt!==trade.closedAt||parent.direction!==trade.direction||
           parent.netReturnPct!==trade.netReturnPct||parent.cost!==trade.cost||parent.quantity!==trade.quantity||
           parent.entryPrice!==trade.entryPrice||parent.exitPrice!==trade.exitPrice||parent.netPnl!==trade.netPnl||
-          parent.notional!==trade.notional||parent.fills.length!==trade.fills.length||
+          parent.notional!==trade.notional||JSON.stringify(parent.blockRound)!==JSON.stringify(trade.blockRound)||parent.fills.length!==trade.fills.length||
           parent.fills.some((fill,i)=>{ const other=trade.fills[i]; return fill.timestamp!==other.timestamp||
               fill.price!==other.price||fill.quantity!==other.quantity||fill.kind!==other.kind })) throw new Error(`Exec/Live fill divergence for ${symbol}`)
       awaitingMirror.delete(parent.id)
@@ -175,6 +176,12 @@ function run({files,family,profile,scenario}: Job) {
       row.cashLoss += Math.max(0,-trade.netPnl)
     }
     record(stages[trade.stage][period])
+    if(trade.blockRound){
+      const {level,multiplier,recoveryLocked}=trade.blockRound
+      const book=trade.stage==="live"&&trade.executed?"executed":trade.stage
+      const key=[book,level,recoveryLocked?"locked":multiplier>1?"raised":"base"].join("/")
+      record((blockRounds[key]??=cohort())[period])
+    }
     if(trade.stage==="live"){
       record(continuation[period])
       if(trade.executed)record(continuationFunded[period])
@@ -245,6 +252,13 @@ function run({files,family,profile,scenario}: Job) {
   if(scenario.market)engine.processMarketCandles(Object.fromEntries(inputs.map(input=>[input.symbol,input.bars])))
   else engine.processCandles(symbol,bars,{eventLimit:0})
   const snapshot = engine.snapshot({laneStage:"exec"})
+  const baseReview = scenario.reviewBase ? engine.snapshot({laneStage:"base",laneLimit:Infinity,positionLimit:0,sharedReadOnly:true})
+    .lanes.filter(lane=>lane.current&&lane.validated).map(lane=>{
+      if(!lane.qualified||lane.count!==lane.required||lane.profitFactor===null||lane.profitFactor<lane.minPF)
+        throw new Error(`Invalid Base qualification for ${lane.id}`)
+      return {id:lane.id,configId:lane.configId,geometry:lane.configId.split(".branch2",1)[0],symbol:lane.symbol,
+        side:lane.direction,coordination:lane.coordination,count:lane.count,pf:lane.profitFactor,pfState:lane.pfState,minPF:lane.minPF}
+    }) : undefined
   const executed = snapshot.stages.find(row=>row.stage==="exec")!.executed!
   const pendingMirrors=snapshot.positions.filter(position=>position.stage==="live"&&position.executed)
     .map(position=>position.parentPositionId).filter((id):id is string=>Boolean(id))
@@ -272,7 +286,7 @@ function run({files,family,profile,scenario}: Job) {
   }))
   return { symbol, ms:performance.now()-start, heapMiB:process.memoryUsage().heapUsed/2**20,
     tape,...(scenario.market&&{tapes:Object.fromEntries(inputs.map(input=>[input.symbol,input.tape]))}),
-    decisions,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
+    baseReview,blockRounds,decisions,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
     enoughSamples:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentEnoughSamples])),
     baseCandidates:snapshot.stages[0].baseCandidates,
     open:snapshot.positions.filter(position=>position.stage==="live"&&position.executed&&position.openedAt>=from).length,
@@ -322,12 +336,14 @@ async function main() {
   const stages:Record<string,Cohort> = {}, variants:Record<string,Cohort> = {}, groups:Record<string,Cohort> = {}
   const postStages:Record<string,Cohort> = {}, shortBooks:Record<string,Cohort> = {}, shortAccepted:Record<string,Cohort> = {}
   const postSigns:Record<string,Cohort> = {}, executedSigns:Record<string,Cohort> = {}
+  const blockRounds:Record<string,Cohort> = {}
   const detail:Record<string,Cohort> = {}, hourly:Record<string,Cohort> = {}, detailCatalog = new Set<string>()
   const shortCoverage:Record<string,{sets:number;ready:number}> = {}
   const shortUnique:Record<string,{fit:number;holdout:number}> = {}
   // Worker completion order must not change floating-point sums across repeated replays.
   results.sort((a,b)=>a.symbol.localeCompare(b.symbol))
   for (const result of results) {
+    merge(blockRounds,result.blockRounds)
     merge(stages,result.stages); merge(variants,result.variants); merge(groups,result.groups)
     merge(postStages,result.postStages); merge(shortBooks,result.shortBooks); merge(shortAccepted,result.shortAccepted)
     merge(postSigns,result.postSigns); merge(executedSigns,result.executedSigns)
@@ -360,6 +376,7 @@ async function main() {
   writeFileSync(output,JSON.stringify({
     profile:profileText,family:familyText, symbols:files.length,workers,durationMs:performance.now()-fullDuration,
     warmupMinutes, fitMinutes, holdoutMinutes:tapeMinutes-warmupMinutes-fitMinutes, settings:scenario.settings,
+    blockRounds:scoredCohorts(blockRounds),
     stages:scoredCohorts(stages),postStages:scoredCohorts(postStages),groups:scoredCohorts(groups),
     signedWindows:{postStage:scoredCohorts(postSigns),executedByAncestor:scoredCohorts(executedSigns)},
     ...(scenario.detailed&&{detailCatalog:[...detailCatalog].sort(),details:scoredCohorts(detail),hourly:scoredCohorts(hourly)}),

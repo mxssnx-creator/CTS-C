@@ -1,3 +1,4 @@
+import { STABLE03_SOURCES } from "./stable03-sources"
 import { FLOW_SOURCES } from "./flow-sources"
 import { trendBreakoutProfile } from "../cts-trend-breakout/signals.mjs"
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, RSI_CONTINUATION_SOURCES, SAR_CONTINUATION_SOURCES } from "./oscillator-sources"
@@ -54,6 +55,7 @@ export const RESEARCH_TACTIC_SOURCES: readonly { id:string; label:string; kind:"
   MICRO_ADX_PULLBACK,
   ...STRUCTURE_SOURCES,
   ...FLOW_SOURCES,
+  ...STABLE03_SOURCES,
   ...ENSEMBLE_SOURCES,
   ...MICRO_CONTRARIAN_SOURCES,
 ]

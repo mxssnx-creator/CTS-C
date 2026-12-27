@@ -1,0 +1,253 @@
+{
+  "tapeMinutes": 33120,
+  "warmupMinutes": 7200,
+  "fitMinutes": 11520,
+  "groupSources": true,
+  "detailed": true,
+  "settings": {
+    "stageGateMode": "exec-branches",
+    "stageWindowScope": "context",
+    "stageMinSamples": 5,
+    "stageMinPF": {
+      "base": 1.04,
+      "main": 1.07,
+      "real": 1.1
+    },
+    "execMinPF": 1.1,
+    "execEndWindow": 5,
+    "execEndCounts": [
+      5
+    ],
+    "coordinations": {
+      "axis": {
+        "enabled": false,
+        "previous": 8,
+        "last": 3,
+        "outcome": "any",
+        "reference": "base"
+      },
+      "block": {
+        "enabled": false,
+        "behavior": "rounds",
+        "steps": 4,
+        "ratio": 0.15,
+        "size": 3,
+        "mode": "shared",
+        "maxMultiplier": 1.6,
+        "pauseRounds": 1,
+        "auto": {
+          "enabled": true,
+          "lastN": 18,
+          "minSamples": 5,
+          "minPF": 1.1
+        }
+      },
+      "dca": {
+        "enabled": false,
+        "steps": 2,
+        "distancePct": 0.25,
+        "multiplier": 0.25,
+        "budgetMode": "shared"
+      },
+      "relate": {
+        "enabled": false,
+        "steps": 2,
+        "stepMode": "wins",
+        "lastN": 60,
+        "minTrades": 60,
+        "minPF": 1.1,
+        "ratio": 0.2,
+        "maxMultiplier": 1.4,
+        "maxSlRatio": 0.5
+      }
+    },
+    "catalog": {
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "g03-wick",
+        "g03-quarter-fade",
+        "wick-volume-reversal",
+        "g03-narrow",
+        "g03-tema",
+        "h-band",
+        "g03-activity",
+        "g03-quarter-follow",
+        "g03-confirmed",
+        "g03-efficiency",
+        "g03-supertrend",
+        "overlap-volume-break"
+      ],
+      "strategyWinningPairs": [
+        "g03-wick|Micro|1|1",
+        "g03-wick|Micro|2|1",
+        "g03-wick|Micro|3|2",
+        "g03-wick|Micro|4|2",
+        "g03-wick|Micro|5|3",
+        "g03-wick|Micro|6|3",
+        "g03-quarter-fade|Micro|1|1",
+        "g03-quarter-fade|Micro|2|1",
+        "g03-quarter-fade|Micro|3|2",
+        "g03-quarter-fade|Micro|4|2",
+        "g03-quarter-fade|Micro|5|3",
+        "g03-quarter-fade|Micro|6|3",
+        "wick-volume-reversal|Micro|1|1",
+        "wick-volume-reversal|Micro|2|1",
+        "wick-volume-reversal|Micro|3|2",
+        "wick-volume-reversal|Micro|4|2",
+        "wick-volume-reversal|Micro|5|3",
+        "wick-volume-reversal|Micro|6|3",
+        "g03-narrow|Micro|1|1",
+        "g03-narrow|Micro|2|1",
+        "g03-narrow|Micro|3|2",
+        "g03-narrow|Micro|4|2",
+        "g03-narrow|Micro|5|3",
+        "g03-narrow|Micro|6|3",
+        "g03-tema|Micro|1|1",
+        "g03-tema|Micro|2|1",
+        "g03-tema|Micro|3|2",
+        "g03-tema|Micro|4|2",
+        "g03-tema|Micro|5|3",
+        "g03-tema|Micro|6|3",
+        "h-band|Micro|1|1",
+        "h-band|Micro|2|1",
+        "h-band|Micro|3|2",
+        "h-band|Micro|4|2",
+        "h-band|Micro|5|3",
+        "h-band|Micro|6|3",
+        "g03-activity|Micro|1|1",
+        "g03-activity|Micro|2|1",
+        "g03-activity|Micro|3|2",
+        "g03-activity|Micro|4|2",
+        "g03-activity|Micro|5|3",
+        "g03-activity|Micro|6|3",
+        "g03-quarter-follow|Micro|1|1",
+        "g03-quarter-follow|Micro|2|1",
+        "g03-quarter-follow|Micro|3|2",
+        "g03-quarter-follow|Micro|4|2",
+        "g03-quarter-follow|Micro|5|3",
+        "g03-quarter-follow|Micro|6|3",
+        "g03-confirmed|Micro|1|1",
+        "g03-confirmed|Micro|2|1",
+        "g03-confirmed|Micro|3|2",
+        "g03-confirmed|Micro|4|2",
+        "g03-confirmed|Micro|5|3",
+        "g03-confirmed|Micro|6|3",
+        "g03-efficiency|Micro|1|1",
+        "g03-efficiency|Micro|2|1",
+        "g03-efficiency|Micro|3|2",
+        "g03-efficiency|Micro|4|2",
+        "g03-efficiency|Micro|5|3",
+        "g03-efficiency|Micro|6|3",
+        "g03-supertrend|Micro|1|1",
+        "g03-supertrend|Micro|2|1",
+        "g03-supertrend|Micro|3|2",
+        "g03-supertrend|Micro|4|2",
+        "g03-supertrend|Micro|5|3",
+        "g03-supertrend|Micro|6|3",
+        "overlap-volume-break|Micro|1|1",
+        "overlap-volume-break|Micro|2|1",
+        "overlap-volume-break|Micro|3|2",
+        "overlap-volume-break|Micro|4|2",
+        "overlap-volume-break|Micro|5|3",
+        "overlap-volume-break|Micro|6|3"
+      ],
+      "strategyEnabledRanges": [
+        "Micro"
+      ],
+      "strategyRangeTpSteps": {
+        "Micro": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Micro": [
+          1,
+          2,
+          3
+        ]
+      },
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "main": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "real": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "exec": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        }
+      },
+      "strategySignalPeriods": [
+        10
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategyGeometry": "steps",
+      "strategyPriceDistancesEnabled": false,
+      "stepAddsCosts": true,
+      "autoPfEnabled": true,
+      "cashPfGates": true
+    }
+  },
+  "reviewBase": true
+}
