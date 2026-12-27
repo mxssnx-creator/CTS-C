@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 20180)
-Total output lines: 636
-
 "use client"
 import { TREND_BREAKOUT_SOURCES } from "../../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "@/shared/cts-reversal/reversal"
@@ -38,7 +35,7 @@ import { SELECTABLE_STOP_DISTANCE_PCTS, SELECTABLE_TRAIL_DISTANCE_PCTS } from "@
 import { EXEC_END_COUNT_OPTIONS } from "@/core/tp-end"
 import { BRANCH_COORDINATIONS, type StageCoordinations } from "@/core/stage-branches"
 import { THIN_COORDINATIONS, thinWindows, squeezeDraft } from "@/core/thin-settings"
-import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
+import { signedWindow, checkExecWindows, type SelectedWindow, comparisonWindows, DEFAULT_EXEC_WINDOWS, LEGACY_MEASURED_WINDOWS, SPEC_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, EXEC_LONG_COUNTS, MAIN_LONG_COUNTS, EXEC_LAST_COUNTS, EXEC_LONG_MODES, EXEC_OUTCOMES, POSITIVE_EXEC_OUTCOME, LAST_N_STAGES, execPathCount, stageShortCounts, type ExecWindows, type LastNGrid } from "@/core/last-n-grid"
 
 const EXIT_LABELS: Record<ExitMode, string> = {
   fixed: "Fixed TP and SL",
@@ -97,7 +94,7 @@ function NextWindowEditor({stage,rows,update,preferTp=false}:{stage:keyof ExecWi
     <legend>Next · {label}</legend>
     <p>A signed Last signal starts one run. Each entry must still pass Long, Short and the current PF checks. After the limit, Last must clear before another run. Other windows continue independently.</p>
     <div className="mt-2 flex flex-wrap items-end gap-2">
-      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:[0,...EXEC_LONG_COUNTS])}
+      {field("Long",long,setLong,stage==="base"?EXEC_LONG_COUNTS:stage==="main"?[0,...MAIN_LONG_COUNTS]:[0,...EXEC_LONG_COUNTS])}
       {field("Short",short,setShort,stageShortCounts(stage).flatMap(n=>n?[n,-n]:[0]))}
       {field("Last",last,setLast,[1,2,3,4,5,-1,-2,-3,-4,-5])}
       {field("Count",count,setCount,[1,2,3,4,5])}
@@ -367,7 +364,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {enumField("strategyGeometry", "Distance geometry", [{ value: "steps", label: "Static steps · 1 step = 0.1% of entry price plus costs (default)" }, { value: "cost-ratio", label: "Cost-ratio · TP = cost × multiplier, SL = TP × ratio (earlier model)" }], changeGeometry)}
             {stepGeometry ? <StepGeometryControls draft={draft} change={change} /> : <>
             <MultiChoice title="Take-profit cost multiples" description="TP distance = estimated round-trip position cost × selected multiplier. Only steps within enabled ranges produce configurations." values={STEPS} selected={selected("strategyTpSteps")} onChange={value => change("strategyTpSteps", value)} />
-            <label className="flex items-center gap…180 tokens truncated…rice gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+            <label className="flex items-center gap-3 text-xs"><input type="checkbox" checked={draft.strategyPriceDistancesEnabled === true} onChange={event => change("strategyPriceDistancesEnabled", event.target.checked)} />Use price percentages for stop-loss and trailing</label>
+            {draft.strategyPriceDistancesEnabled === true ? <>
+              <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
+              <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
             </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />

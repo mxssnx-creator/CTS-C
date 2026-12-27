@@ -1890,7 +1890,7 @@ export class TradingEngine {
     return eventIndex?[...events.slice(eventIndex),...events.slice(0,eventIndex)]:events
   }
   /** Process multi-symbol research candles in one causal order. All series are checked before mutation. */
-  processMarketCandles(series: Readonly<Record<string, readonly Candle[]>>): void {
+  processMarketCandles(series: Readonly<Record<string, readonly Candle[]>>, options: Pick<CandleProcessing,"allowExecution"|"eventObserver"> = {}): void {
     const entries=Object.entries(series).map(([symbol,bars])=>({symbol:normalizeSymbol(symbol),bars,index:0}))
     const allowed=new Set(this.managedSymbols()), seen=new Set<string>()
     for(const entry of entries){
@@ -1903,14 +1903,15 @@ export class TradingEngine {
       entry.index=index<0?bars.length:index
     }
     entries.sort((a,b)=>a.symbol<b.symbol?-1:a.symbol>b.symbol?1:0)
+    const processing: CandleProcessing = {...options, eventLimit: 0}
     const drain=(batch:typeof entries,signals?:ReadonlyMap<string,PortedHistory>)=>{
       for(;;){
         let first:typeof entries[number]|undefined
         for(const entry of batch)if(entry.index<entry.bars.length&&(!first||entry.bars[entry.index].timestamp<first.bars[first.index].timestamp))first=entry
         if(!first)return
         const bars=[first.bars[first.index++]],prepared=signals?.get(first.symbol)
-        if(prepared)this.processObservedCandles(first.symbol,bars,{eventLimit:0},prepared)
-        else this.processCandles(first.symbol,bars,{eventLimit:0})
+        if(prepared)this.processObservedCandles(first.symbol,bars,processing,prepared)
+        else this.processCandles(first.symbol,bars,processing)
       }
     }
     const referenceFrames=new Set(entries.flatMap(({symbol})=>this.signalsBySymbol.get(symbol)?.catalog.minute.ported

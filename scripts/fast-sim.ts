@@ -54,8 +54,8 @@ const median = (v: number[]) => { if (!v.length) return NaN; const s = [...v].so
 const pct = (v: number[], q: number) => { if (!v.length) return NaN; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))] }
 const familyOf = (c?: StrategyConfig) => !c ? 'unmapped' : c.execProfile ? `exec:${c.execProfile}` : c.exitMode === 'bracket-trail-fixed' ? 'trail-fixed' : c.exitMode === 'bracket-trail-dynamic' ? 'trail-dyn' : c.exitMode ?? (c.trailing ? 'trailing' : 'fixed')
 const baseId = (id: string) => id.split('.')[0]
-const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number;pause?:number;next?:number}) =>
-  `${stage}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}/${policy.pause??0}/${policy.next??0}`
+const windowKey = (stage: string, policy: {long:number;short:number;minimal:number;shortPolarity:string;minimalPolarity:string;shortMinWins?:number;pause?:number;next?:number;coordination?:string}) =>
+  `${stage}${policy.coordination?`/${policy.coordination}`:''}/${policy.long}/${policy.short}/${policy.minimal}/${policy.shortPolarity}/${policy.minimalPolarity}/${policy.shortMinWins??0}/${policy.pause??0}/${policy.next??0}`
 const measuredPf = (row?: ReturnType<typeof describeProfitFactor> | null) =>
   row?.pfState === 'finite' ? row.profitFactor : null
 function configuredWindowRows(windows: ExecWindows) {
@@ -160,7 +160,7 @@ async function main() {
   const all = {stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
   const entryNotional = new Map<string, number[]>()
   const chunkMs: number[] = []
-  let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0
+  let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0, blockedLaneSpawns = 0
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
@@ -186,16 +186,16 @@ async function main() {
       }
     }
     let t0 = performance.now()
-    for (let at = 0; at < prehistBars; at += 240) for (const s of symbols) engine.processCandles(s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240)), {allowExecution: false, eventLimit: 0})
+    for (let at = 0; at < prehistBars; at += 240) {
+      const batch = Object.fromEntries(symbols.map(s => [s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240))]))
+      engine.processMarketCandles(batch, {allowExecution: false})
+    }
     const prehistWindowMs = performance.now() - t0; prehistMs += prehistWindowMs
     const before = engine.snapshot({laneLimit: 0, positionLimit: 0})
     const win = {stage: new Map<string, Acc>(), trades: [] as ClosedTrade[]}
     const counters = {events: 0, opened: 0, added: 0, closed: 0, qualified: 0, execution: 0}
     t0 = performance.now()
-    for (let at = 0; at < simBars; at += chunk) for (const s of symbols) {
-      const slice = feeds.get(s)!.slice(simStart + at, simStart + Math.min(simBars, at + chunk))
-      const c0 = performance.now()
-      engine.processCandles(s, slice, {allowExecution: true,eventLimit:0,eventObserver:(e) => {
+    const observeEvent = (e: EngineEvent) => {
         counters.events++
         if (e.type === 'opened') { counters.opened++; bucket(all.stage, e.stage).entries++ }
         else if (e.type === 'added') { counters.added++; bucket(all.stage, e.stage).adds++ }
@@ -264,17 +264,25 @@ async function main() {
             }
           }
         }
-      }})
+    }
+    for (let at = 0; at < simBars; at += chunk) {
+      const batch = Object.fromEntries(symbols.map(s => [s, feeds.get(s)!.slice(simStart + at, simStart + Math.min(simBars, at + chunk))]))
+      const c0 = performance.now()
+      engine.processMarketCandles(batch, {allowExecution: true, eventObserver: observeEvent})
       chunkMs.push(performance.now() - c0)
-      totalSimCandles += slice.length
+      totalSimCandles += Object.values(batch).reduce((sum, slice) => sum + slice.length, 0)
       peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed); peakRss = Math.max(peakRss, process.memoryUsage().rss)
     }
     const winSimMs = performance.now() - t0; simMs += winSimMs
     const guard = engine.laneGuardStatus()
-    if (guard && guard.blockedSpawns > 0) console.log(`WARNING window ${windows - 1 - w}: the memory guard refused ${guard.blockedSpawns} new lanes (heap ${guard.heapMB} of ${guard.limitMB} MB); this window's results are degraded`)
+    if (guard && guard.blockedSpawns > 0) {
+      blockedLaneSpawns += guard.blockedSpawns
+      console.log(`WARNING window ${windows - 1 - w}: the memory guard refused ${guard.blockedSpawns} new lanes (heap ${guard.heapMB} of ${guard.limitMB} MB); this window's results are degraded`)
+      check('memory guard did not block lane spawns', false, () => `${guard.blockedSpawns} lane spawns refused at ${guard.heapMB}/${guard.limitMB} MB`)
+    } else check('memory guard did not block lane spawns', true, () => '')
     // The full per-lane UI view is expensive at this grid size. Reports need only
     // the compact per-policy totals, which snapshot computes in its existing pass.
-    const after = engine.snapshot({laneLimit: 0, positionLimit: 0, includeLastNPolicies:true})
+    const after = engine.snapshot({laneLimit: 0, positionLimit: 0, includeLastNPolicies:true, lastNByCoordination:true, includeCoordinationStats:true})
     // The engine's own counters must agree with the event stream for stages that emit every close.
     for (const st of after.stages) {
       const b = before.stages.find(x => x.stage === st.stage)!
@@ -317,7 +325,7 @@ async function main() {
     }))
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
       prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
-      stages,
+      stages, coordinationMetrics: after.coordinationStats,
       allAvailableStages: allAvailableStageMetrics(after.stages), lastNConfigs: allAvailableWindowRows(engine,after)})
   }
 
@@ -335,8 +343,8 @@ async function main() {
     console.log('  stage     closes       PF         net   post closes   post PF   executed   exec PF')
     for(const s of w.allAvailableStages)console.log(`  ${s.stage.padEnd(8)}${String(s.closed).padStart(8)}${String(s.profitFactor??'n/a').padStart(10)}${s.netPnl.toFixed(4).padStart(13)}${String(s.postClosed??'').padStart(13)}${String(s.postProfitFactor??'n/a').padStart(10)}${String(s.executedClosed??'').padStart(10)}${String(s.executedProfitFactor??'n/a').padStart(10)}`)
     console.log(`\nDetailed Last-N policies across all available samples (window ${w.window}; siblings share market paths)`)
-    console.log('  stage long short last shortPol lastPol pause next lanes closes allPF gatePF     net qualified postCl postPF')
-    for(const r of w.lastNConfigs)console.log(`  ${r.stage.padEnd(5)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.pause??0).padStart(5)} ${String(r.next??0).padStart(4)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
+    console.log('  stage/coord long short last shortPol lastPol pause next lanes closes allPF gatePF     net qualified postCl postPF')
+    for(const r of w.lastNConfigs)console.log(`  ${(r.stage+(r.coordination?'/'+r.coordination:'' )).padEnd(14)} ${String(r.long).padStart(5)} ${String(r.short).padStart(5)} ${String(r.minimal).padStart(4)} ${r.shortPolarity.padEnd(8)} ${r.minimalPolarity.padEnd(7)} ${String(r.pause??0).padStart(5)} ${String(r.next??0).padStart(4)} ${String(r.lanes).padStart(5)} ${String(r.closed).padStart(6)} ${String(r.profitFactor??'n/a').padStart(5)} ${String(r.gateProfitFactor??'n/a').padStart(6)} ${r.netPnl.toFixed(4).padStart(9)} ${String(r.qualifiedLanes).padStart(9)} ${String(r.postClosed).padStart(6)} ${String(r.postProfitFactor??'n/a').padStart(7)}`)
   }
   table('Live and exec by exit reason (range / family / reason)', [...all.liveReason].filter(([k]) => k.startsWith('live/') || k.startsWith('exec/')).map(([k, a]) => [k, a.row()]))
   const configRows = [...all.config].filter(([, a]) => a.n >= minCloses).map(([k, a]) => [k, a.row()] as [string, ReturnType<Acc['row']>])
@@ -347,7 +355,7 @@ async function main() {
   console.log('\nInvariants')
   let failed = 0
   for (const [name, c] of [...checks].sort((a, b) => a[0].localeCompare(b[0]))) { failed += c.fail ? 1 : 0; console.log(`  ${c.fail ? 'FAIL' : 'ok  '} ${name}  (${c.pass} ok, ${c.fail} failed)${c.fail ? '\n        e.g. ' + c.examples.join('\n             ') : ''}`) }
-  report.summary = {symbols, configsPerSymbol: catalogCount, simCandles: totalSimCandles, prehistMs, simMs, candlesPerSecond: totalSimCandles / simSeconds, chunkP50Ms: pct(chunkMs, .5), chunkP95Ms: pct(chunkMs, .95), peakHeapMB: peakHeap / 1e6, peakRssMB: peakRss / 1e6, failedInvariants: failed}
+  report.summary = {symbols, configsPerSymbol: catalogCount, simCandles: totalSimCandles, prehistMs, simMs, candlesPerSecond: totalSimCandles / simSeconds, chunkP50Ms: pct(chunkMs, .5), chunkP95Ms: pct(chunkMs, .95), peakHeapMB: peakHeap / 1e6, peakRssMB: peakRss / 1e6, blockedLaneSpawns, failedInvariants: failed}
   report.tables = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, Object.fromEntries([...m].map(([key, a]) => [key, a.row()]))]))
   report.invariants = Object.fromEntries(checks)
   flushNdjson()

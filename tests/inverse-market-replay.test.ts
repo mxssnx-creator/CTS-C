@@ -7,7 +7,7 @@ import { validateConfiguration } from "../core/settings-schema"
 import { entryOnsets, portedStates } from "../shared/cts-indications"
 import { alignedSourceStates } from "../shared/cts-indications/aligned"
 import { waveBars } from "../shared/cts-indications/fixtures"
-import type { Candle, ClosedTrade } from "../core/types"
+import type { Candle, ClosedTrade, EngineEvent } from "../core/types"
 
 const first="AAVE-USDT", anchor="ETH-USDT"
 const relative=["inverse-pair-eth-spread-10","inverse-market-residual-10"]
@@ -74,9 +74,12 @@ test("direct Activity sources are selectable and preserve their closed prefix",(
 
 test("synchronized market replay gives the first symbol the reference at the same close and resumes exactly",()=>{
   const {own,peer}=tape(4800)
-  const engine=new TradingEngine(settings), firstRun:ClosedTrade[]=[]
+  const engine=new TradingEngine(settings), firstRun:ClosedTrade[]=[], replayEvents:EngineEvent[]=[]
   engine.observeStageCloses(trade=>firstRun.push(trade))
-  engine.processMarketCandles({[first]:own,[anchor]:peer})
+  engine.processMarketCandles({[first]:own,[anchor]:peer},{eventObserver:event=>replayEvents.push(event)})
+  assert.ok(replayEvents.some(event=>event.type==="opened"),"market replay forwards opened events to the stream observer")
+  assert.ok(replayEvents.some(event=>event.type==="closed"),"market replay forwards closed events to the stream observer")
+  assert.equal(replayEvents.filter(event=>event.type==="closed").length,firstRun.length,"stream and stage-close observers see the same close count")
   const expectedSource=generateStrategyCatalog("bingx-x02",settings.catalog).find(config=>config.indicationSourceId===relative[0])!.id
   assert.ok(firstRun.some(trade=>trade.symbol===first&&trade.configId===expectedSource),"the first symbol must use ETH available at the same decision close")
   assert.ok(firstRun.every(trade=>trade.symbol!==anchor||trade.configId!==expectedSource),"an anchor does not trade against itself")
