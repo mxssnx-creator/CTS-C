@@ -221,6 +221,10 @@ function run({files,family,profile,scenario}: Job) {
       if(trade.stage==="live"){
         for (const {key} of signed!) record((executedSigns[key]??=cohort())[period])
         record(stages.executed[period])
+        if (detailKeys) {
+          const hour = Math.floor((trade.closedAt-1)/3_600_000)*3_600_000
+          record((hourly[`executed/${hour}`]??=cohort())[period])
+        }
       }
       if(trade.stage==="live"){
       const key = [trade.symbol,trade.configId,trade.coordination,trade.direction].join("/")
