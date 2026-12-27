@@ -184,6 +184,8 @@ async function main() {
         stageLastN:effective.stageLastN,stageMinPF:effective.stageMinPF,execMinPF:effective.execMinPF??DEFAULT_EXEC_MIN_PF,
         execEndWindow:effective.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:effective.execEndMinPF??effective.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:effective.rangeMinPF??{},
         tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??2,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthFactor:catalog.stageMinPfGrowthFactor??1,
+        tpStepPfMultipliers:structuredClone(catalog.tpStepPfMultipliers??{}),tpStepStagePfFloors:structuredClone(catalog.tpStepStagePfFloors??{}),cashPfGates:catalog.cashPfGates===true,
+        stageEdgeEnabled:effective.stageEdgeEnabled===true,strategyCoordinationTuning:catalog.strategyCoordinationTuning??[],
         strategyExecWindows:catalog.strategyExecWindows,strategyStageCoordinations:catalog.strategyStageCoordinations,
         volumeFactor:effective.volumeFactor,volumeRatios:effective.volumeRatios,coordinations:effective.coordinations,
         strategy:{geometry:catalog.strategyGeometry,ranges:values("range"),indicationTypes:values("type"),indicationSources:values("indicationSourceId"),

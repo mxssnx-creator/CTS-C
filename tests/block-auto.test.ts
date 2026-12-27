@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { blockStepVerdict, settleBlockSteps } from "../core/block-auto"
+import { blockPyramidStepRatio, blockStepVerdict, checkBlockPyramidAdd, settleBlockSteps } from "../core/block-auto"
 import { blockRoundBudget } from "../core/block-rounds"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
 import { flatEngineSettings, validateConfiguration } from "../core/settings-schema"
@@ -87,9 +87,29 @@ test("Block rounds gate each budget increase and score held levels once at the p
   assert.equal(blockRoundBudget({ ...lane, blockStepReturns: undefined }, block), 1)
 })
 
+test("Block pyramid Auto scales each independently qualified add from half to its ratio ceiling",()=>{
+  const policy={...settings("pyramid").coordinations.block,ratio:.2,auto:{...auto,minSamples:2,minPF:1.1}}
+  const lane={blockStepReturns:[[1.1,-1],[2.2,-1],[.9,-1]]} as LaneState
+  assert.ok(Math.abs(blockPyramidStepRatio(lane,1,policy)-.1)<1e-12,"at the PF floor, Auto uses half the configured ratio")
+  assert.ok(Math.abs(blockPyramidStepRatio(lane,2,policy)-.2)<1e-12,"at twice the PF floor, Auto uses the full ratio")
+  assert.equal(blockPyramidStepRatio(lane,3,policy),0,"a step below its own PF floor cannot add volume")
+  assert.equal(blockPyramidStepRatio({blockStepReturns:[[1,1]]} as LaneState,1,policy),.2,"a no-loss qualified window reaches the cap")
+  assert.equal(blockPyramidStepRatio(lane,1,{...policy,auto:{...policy.auto,enabled:false}}),.2,"manual sizing keeps the configured ratio")
+})
+
+test("a held Block trigger is recorded once and cannot fabricate evidence for deeper add levels",()=>{
+  const policy={...settings("pyramid").coordinations.block,steps:3,triggerTpRatio:.1}
+  const lane={blockStepReturns:[[],[.5,.5,.5],[.5,.5,.5]]} as LaneState
+  const position={direction:"long",fills:[{price:100,quantity:1,timestamp:1,kind:"entry"}],lastAddPrice:100,
+    takeProfitPct:1,addedSteps:0,blockProbePrices:undefined} as unknown as import("../core/types").PaperPosition
+  assert.equal(checkBlockPyramidAdd(lane,position,100.2,policy),false,"unknown step evidence must hold the add")
+  assert.deepEqual(position.blockProbePrices,[100.2])
+  assert.equal(checkBlockPyramidAdd(lane,position,100.5,policy),false,"a blocked first add must not probe steps two and three")
+  assert.deepEqual(position.blockProbePrices,[100.2])
+})
+
 test("manual Block keeps its existing Set IDs and new Auto settings form a distinct policy", () => {
   const manual = settings("pyramid", false)
-  delete manual.coordinations.block.auto
   const engine = new TradingEngine(manual)
   engine.processCandles(symbol, bars.slice(0, 180))
   const ids = () => engine.snapshot().lanes.filter(lane => lane.coordination === "block" && lane.current).map(lane => lane.id)

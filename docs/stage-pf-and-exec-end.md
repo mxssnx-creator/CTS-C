@@ -2,13 +2,19 @@
 
 ## Minimum PF formula
 
-The TP-step slider is 1 to 10 in 0.5 increments. Its default, 2, means 20% of each TP percentage move is added to neutral PF 1. A static-geometry TP step is `stepUnitPct` percent of market price (default 0.1%), so:
+The TP-step slider is 1 to 10 in 0.2 increments. Its default, 2, means 20% of each TP percentage move is added to neutral PF 1. A static-geometry TP step is `stepUnitPct` percent of market price (default 0.1%). Each TP step has an above-neutral Base floor; Main, Real and Exec progress upward independently for that TP step:
 
-`Base floor = max(configured Base PF, range PF, 1 + TP steps × stepUnitPct × slider / 10)`
+`TP lift = TP steps × stepUnitPct × slider / 10`
 
-With TP step 3, unit 0.1%, and slider 2, the default TP-derived Base floor is 1.06. A legacy cost-ratio configuration uses its actual TP percent rather than interpreting its cost multiple as a market-price step.
+`Base TP = max(1, configured Base PF, range PF, 1 + TP lift)`
 
-Each later stage raises the previous floor's excess over 1 by `growth factor × 10%`. The setting accepts 1–10 in 0.5 increments and defaults to 1 (10%). A Base floor of 1.20 therefore produces Main 1.22, Real 1.242, and Exec 1.2662 unless a higher configured floor applies. A range minimum, stage minimum, explicit per-config floor, and Auto PF floor can each raise the requirement.
+With TP step 3, unit 0.1%, and default slider 2, Base starts at 1.06, Main at 1.066, Real at 1.0726, and Exec at 1.07986. TP1, TP2, etc. each get their own threshold from their exact configured distance and optional per-step override. A legacy cost-ratio configuration uses its actual TP percent rather than interpreting its cost multiple as a market-price step.
+
+Each later stage raises the previous floor's excess over 1 by `growth factor × 10%`. The setting accepts 1–10 in 0.5 increments and defaults to 1 (10%). A Base floor of 1.20 therefore produces Main 1.22, Real 1.242, and Exec 1.2662 unless a higher configured floor applies. `tpStepPfMultipliers` can override the slope for one exact TP step. `tpStepStagePfFloors` can override Base, Main, Real or Exec for one TP step; overrides cannot be below 1 or the parent stage's minimum. Range and Auto PF floors can raise the requirement. Explicit stage overrides are included in lane identity, so new thresholds never reuse old evidence.
+
+### Block and Axis remain independent General branches
+
+Normal, Axis and Block are separate siblings from each qualified General parent. The default Axis branch requires a positive recent record. Block Auto uses each add level's own closed evidence; at the level PF floor it starts at half the configured add ratio, and at twice the floor it reaches the full ratio. A held or warming step adds no volume and cannot create evidence for deeper steps. These sizing rules affect only their own coordination books.
 
 ## Independent stage windows
 

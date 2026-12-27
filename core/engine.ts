@@ -2,7 +2,7 @@ import { coolingDown, newTiming, settleTiming } from "./set-timing"
 import {checkExecEndCounts,checkTpEndWindows,endCounts,endSamples,endShort,endEvidenceMinimum,tpEndFloor} from "./tp-end"
 import {blockPrefix,blockRequired,blockPolicyKey,checkBlockPolicy,evaluateBlocks,type BlockPolicy,type BlockPrefix} from "../shared/cts-lastn/blocks.ts";
 import {blockRoundBudget,settleBlockRound,consumeBlockPause} from "./block-rounds"
-import { checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
+import { blockPyramidStepRatio, checkBlockPyramidAdd, settleBlockSteps } from "./block-auto"
 import { checkCoordinationTuning, mergeCoordinationTuning, validateCoordinationPolicies, tuningKey, type CoordinationTuning } from "./coordination-tuning"
 import { DEFAULT_RELATE, relateAllocation } from "./relate"
 import { dcaStepVerdict, observeDcaStep, settleDcaSteps } from "./dca-auto"
@@ -20,7 +20,7 @@ import { isFixedTrailing, observedExit, observedExitInto } from "./exits"
 import { ConfigStageWindows, type WindowEvidence } from "./config-stage-windows"
 import { compactLaneV4, encodeCheckpointConfigs, type LaneCheckpointPayload } from "./lane-checkpoint-codec"
 import { AUTO_PF_DEFAULTS, autoPfEvidence, autoPfMinimum, validAutoPfEvidence, type AutoPfPolicy } from "./auto-pf"
-import { checkTpStepPfMultipliers, progressiveStagePfFloors } from "./stage-pf"
+import { checkTpStepPfMultipliers, checkTpStepStagePfFloors, DEFAULT_TP_STEP_STAGE_PF_FLOORS, normalizeTpStepPfMultiplier, progressiveStagePfFloors } from "./stage-pf"
 import type { Candle, ClosedTrade, Coordination, Direction, EndGateCheck, EndGateProof, EngineEvent, EngineSettings, EngineSnapshot, EngineState, ExecutionIntent, LaneState, LastNPolicyMetrics, PaperPosition, Stage, StageWindowScope, StrategyConfig,GateProof,LaneGuardStatus } from "./types"
 
 export const STAGES: readonly Stage[] = [...EXEC_EVALUATION_STAGES, "live"]
@@ -88,16 +88,16 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   stageWindowScope:"context", microStageWindowScope:"inherit",
   liveEntryMode:'independent',
   stageMinPF: { base: 1, main: 1, real: 1 }, stageMinSamples:12, stageEdgeEnabled:false, execEndCounts:[5,10,20], maxSamples: 250,
-  catalog: { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
-  coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "any",reference:'same-stage' },
-    block: { enabled: true, steps: 3, ratio: .2, mode: "shared" },
+  catalog: { ...AUTO_PF_DEFAULTS, cashPfGates: true, tpStepMinPfMultiplier: 2, tpStepStagePfFloors: structuredClone(DEFAULT_TP_STEP_STAGE_PF_FLOORS), stageMinPfGrowthFactor: 1, stepUnitPct: .1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyTpSteps: [3, 5, 8, 12, 18, 24, 30], strategySlRatios: [.6, 1, 1.4] },
+  coordinations: { axis: { enabled: true, previous: 8, last: 3, outcome: "positive",reference:'same-stage' },
+    block: { enabled: true, steps: 3, ratio: .2, mode: "shared", auto: { enabled: true, lastN: 8, minSamples: 4, minPF: 1.1 } },
     dca: { enabled: true, steps: 2, distancePct: 1, multiplier: 2 }, relate: DEFAULT_RELATE },
 }
 /**
  * Catalog of a new runtime: the static step geometry. `DEFAULT_ENGINE_SETTINGS` keeps the balanced cost-ratio catalog
  * that research fixtures and library callers rely on.
  */
-export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, tpStepMinPfMultiplier: 2, stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
+export const STEP_ENGINE_CATALOG: Record<string, unknown> = { ...AUTO_PF_DEFAULTS, cashPfGates: true, tpStepMinPfMultiplier: 2, tpStepStagePfFloors: structuredClone(DEFAULT_TP_STEP_STAGE_PF_FLOORS), stageMinPfGrowthFactor: 1, strategyExecSingleEntry: DEFAULT_EXEC_SINGLE_ENTRY, strategyGeometry: "steps", strategyMaxSlTpRatio: MAX_SL_TP_RATIO.default, strategyExecWindows: structuredClone(DEFAULT_EXEC_WINDOWS) }
 export function normalizeSymbol(symbol: string): string {
   const value = symbol.trim().toUpperCase().replace("/", "-").replace("_", "-")
   return /^[A-Z0-9]+USDT$/.test(value) ? `${value.slice(0, -4)}-USDT` : value
@@ -134,9 +134,10 @@ export function validateEngineSettings(input: Partial<EngineSettings> = {}): Eng
   if((settings.stageMinSamples??12)>settings.maxSamples)throw Error("Minimum stage PF samples exceed retained samples")
   if(settings.catalog.tpStepPfMultipliers!==undefined)
     settings.catalog.tpStepPfMultipliers=checkTpStepPfMultipliers(settings.catalog.tpStepPfMultipliers)
-  finite(Number(settings.catalog.tpStepMinPfMultiplier ?? 2), "TP-step PF multiplier", 1, 10)
+  settings.catalog.tpStepStagePfFloors=checkTpStepStagePfFloors(settings.catalog.tpStepStagePfFloors??{})
+  settings.catalog.tpStepMinPfMultiplier=normalizeTpStepPfMultiplier(Number(settings.catalog.tpStepMinPfMultiplier??2))
   finite(Number(settings.catalog.stageMinPfGrowthFactor ?? 1), "stage PF growth factor", 1, 10)
-  for (const [name,value] of [["TP-step PF multiplier",Number(settings.catalog.tpStepMinPfMultiplier??2)],["stage PF growth factor",Number(settings.catalog.stageMinPfGrowthFactor??1)]] as const) {
+  for (const [name,value] of [["stage PF growth factor",Number(settings.catalog.stageMinPfGrowthFactor??1)]] as const) {
     if (Math.abs((value - 1) * 2 - Math.round((value - 1) * 2)) > 1e-8) throw new Error(`Invalid ${name}; use 0.5 steps`)
   }
   checkStageCoordinations(settings.catalog.strategyStageCoordinations)
@@ -822,7 +823,7 @@ export class TradingEngine {
         parameters = manual
       }
       this.economicsIds[coordination] = hashId(JSON.stringify(budgetKey(coordination,parameters)))
-      const pfPolicy=[s.rangeMinPF,s.stageMinSamples??12,s.execMinPF,s.execEndWindow,s.execEndCounts,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??2,s.catalog.stageMinPfGrowthFactor??1]
+      const pfPolicy=[s.rangeMinPF,s.stageMinSamples??12,s.execMinPF,s.execEndWindow,s.execEndCounts,s.execEndMinPF,s.catalog.stepUnitPct??.1,s.catalog.tpStepMinPfMultiplier??2,s.catalog.tpStepPfMultipliers??{},s.catalog.tpStepStagePfFloors??{},s.catalog.stageMinPfGrowthFactor??1]
       this.coordinationIds[coordination] = hashId(JSON.stringify([s.volumeFactor,s.volumeRatios?.[coordination]??1,coordination==='axis'?s.volumeRatios?.normal:undefined,parameters,s.stageLastN,s.stageMinPF,pfPolicy,...(s.stageBlocks&&Object.keys(s.stageBlocks).length?[s.stageBlocks]:[])]))
       this.processedCoordinationIds[coordination]=hashId(this.coordinationIds[coordination]+':processed-sets-v1')
     }
@@ -1445,8 +1446,9 @@ export class TradingEngine {
     const block = sizing.block
     if (lane.coordination === "block" && block.behavior !== "rounds" && open.addedSteps < block.steps &&
       (!block.auto?.enabled || this.currentLane(lane)) && checkBlockPyramidAdd(lane, open, candle.close, block)) {
-      const requested=block.addBasis==="quantity" ? open.fills[0].quantity*block.ratio*candle.close
-        : sizing.baseBudget*block.ratio/(block.mode==="shared"?1+block.steps*block.ratio:1)
+      const stepRatio=blockPyramidStepRatio(lane,open.addedSteps+1,block)
+      const requested=block.addBasis==="quantity" ? open.fills[0].quantity*stepRatio*candle.close
+        : sizing.baseBudget*stepRatio/(block.mode==="shared"?1+block.steps*block.ratio:1)
       // A capped pyramid either adds an entire configured tranche or skips it.
       // No partial/redefined ratios are sent to the exchange.
       const ceiling=block.mode==="shared"?1:block.pyramidBudgetCap

@@ -7,16 +7,27 @@ export function blockStepVerdict(lane: LaneState, step: number, policy: StepAuto
   return stepVerdict(lane.blockStepReturns?.[step - 1] ?? [], step, policy)
 }
 
+/** Auto treats the configured Block ratio as a ceiling. At its PF floor it
+ * allocates half that ratio; it reaches the full ratio at twice the floor.
+ * Each Block level reads only its own closed-position evidence. */
+export function blockPyramidStepRatio(lane: LaneState, step: number, settings: BlockSettings): number {
+  if (!settings.auto?.enabled) return settings.ratio
+  const verdict = blockStepVerdict(lane, step, settings.auto)
+  if (verdict.state !== "qualified" || verdict.profitFactor === null) return 0
+  return settings.ratio * Math.min(1, verdict.profitFactor / (2 * settings.auto.minPF))
+}
+
 export function checkBlockPyramidAdd(lane: LaneState, position: PaperPosition, price: number, settings: BlockSettings): boolean {
   const probes = position.blockProbePrices
-  const reference = probes ? probes.at(-1) ?? position.fills[0].price : position.lastAddPrice
+  const reference = probes?.at(-1) ?? position.lastAddPrice
   const sign = position.direction === "long" ? 1 : -1
   const favorableMove = sign * (price - reference) / reference * 100
   if (!(favorableMove >= (settings.triggerTpRatio===undefined?position.takeProfitPct/(settings.steps+1):position.takeProfitPct*settings.triggerTpRatio))) return false
   if (!settings.auto?.enabled) return true
-  if (!probes || probes.length >= settings.steps) return false
-  const step = probes.push(price)
-  return step === position.addedSteps + 1 && blockStepVerdict(lane, step, settings.auto).state === "qualified"
+  const step = position.addedSteps + 1
+  if (step > settings.steps || (probes?.length ?? 0) >= step) return false
+  ;(position.blockProbePrices ??= []).push(price)
+  return blockStepVerdict(lane, step, settings.auto).state === "qualified"
 }
 
 export function settleBlockSteps(lane: LaneState, position: PaperPosition, exitPrice: number, netReturnPct: number): void {
