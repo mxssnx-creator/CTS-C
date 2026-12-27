@@ -125,7 +125,7 @@ test("a neutral display value on flat history never qualifies a PF 1 window",()=
 })
 
 test("Edge uses the individual TP floor on the same closed Set including any stronger overrides",()=>{
-  for(const [factor,passes] of [[2,true],[4,false]] as const){
+  for(const [factor,passes,minimum] of [[2,true,1.06],[4,false,1.12]] as const){
     const settings=cfg()
   Object.assign(settings.catalog,{strategyGeometry:"steps",strategyRangeTpSteps:{Micro:[3]},strategyRangeSlSteps:{Micro:[2]}})
     settings.catalog.tpStepPfMultipliers={"3":factor}
@@ -135,7 +135,7 @@ test("Edge uses the individual TP floor on the same closed Set including any str
     assert(lane.closedCount>=12)
     lane.edge={count:lane.closedCount,profit:108,loss:100}
     const gate=engine.stageWindow(lane,"base",Infinity)
-    assert.equal(gate.minPF,1+3*factor/100)
+    assert.ok(Math.abs(gate.minPF-minimum)<1e-12)
     assert.equal(gate.qualified,passes)
     lane.edge.count--
     assert.equal(engine.stageWindow(lane,"base",Infinity).qualified,false)

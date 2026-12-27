@@ -1,0 +1,359 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>CTS-C TP-step PF 30-sample sensitivity audit</title><style>body{font:14px/1.45 system-ui,sans-serif;margin:16px auto;max-width:1280px;padding:0 16px;color:#1b1f24;background:#fff}table{border-collapse:collapse;width:100%;margin:4px 0 22px}th,td{border:1px solid #d0d7de;padding:3px 7px;text-align:left}th{background:#f3f5f7;cursor:pointer;position:sticky;top:0}td.n{text-align:right;font-variant-numeric:tabular-nums}.good{color:#116329;font-weight:600}.ok{color:#7d5a00}.bad{color:#a40e26;font-weight:600}.note{color:#57606a}h2{margin-top:34px;border-bottom:2px solid #d0d7de}h3{margin:18px 0 2px}@media(prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}th{background:#161b22}th,td{border-color:#30363d}.good{color:#56d364}.ok{color:#e3b341}.bad{color:#ff7b72}.note{color:#8b949e}h2{border-color:#30363d}}</style></head><body><h1>CTS-C TP-step PF 30-sample sensitivity audit</h1><p>5 symbols, 240 h of prehistory, 720 h of trading, 126 configurations per symbol, 216,000 candles at 1107 per second, peak heap 369 MB, chunk p50/p95 3109/4497 ms, invariants failed: 0.</p><p class=good>Memory guard: engaged=False, refused lane spawns=0, heap 269 of 2349 MB.</p><nav><a href='#base'>base</a> · <a href='#main'>main</a> · <a href='#real'>real</a></nav><p class=note>Every close is net of the modeled round-trip cost. PF = profit / loss of the net returns of the closes; cash PF weights by position size. Orders = entries + additions + closes. Symbols: BTC-USDT, ETH-USDT, SOL-USDT, XRP-USDT, DOGE-USDT</p><p class=note>Gate validation is per independent Set and lane. The lowest and highest PF columns show the actual validated-set range; the floor columns show each set's effective required PF range. Pooled gate PF is descriptive and is not compared with one shared floor. After a child Set has a full closed-outcome window, new entries pause until its own PF passes again. Funded Exec and Live DCA/Block pairs also pause additions together when this continuation window fails, while protective exits stay active. Post-stage PF measures realized continuation after admission and can move after a trade closes.</p><details><summary>Exact effective simulation settings</summary><pre class=settings>{
+  &quot;cashPfGates&quot;: true,
+  &quot;coordinations&quot;: {
+    &quot;axis&quot;: {
+      &quot;enabled&quot;: true,
+      &quot;last&quot;: 3,
+      &quot;outcome&quot;: &quot;positive&quot;,
+      &quot;previous&quot;: 8,
+      &quot;reference&quot;: &quot;same-stage&quot;
+    },
+    &quot;block&quot;: {
+      &quot;auto&quot;: {
+        &quot;enabled&quot;: true,
+        &quot;lastN&quot;: 8,
+        &quot;minPF&quot;: 1.1,
+        &quot;minSamples&quot;: 4
+      },
+      &quot;enabled&quot;: true,
+      &quot;mode&quot;: &quot;shared&quot;,
+      &quot;ratio&quot;: 0.2,
+      &quot;steps&quot;: 3
+    },
+    &quot;dca&quot;: {
+      &quot;distancePct&quot;: 1,
+      &quot;enabled&quot;: false,
+      &quot;multiplier&quot;: 2,
+      &quot;steps&quot;: 2
+    },
+    &quot;relate&quot;: {
+      &quot;enabled&quot;: false,
+      &quot;lastN&quot;: 250,
+      &quot;maxMultiplier&quot;: 2,
+      &quot;maxSlRatio&quot;: 0.5,
+      &quot;minPF&quot;: 1.01,
+      &quot;minTrades&quot;: 60,
+      &quot;ratio&quot;: 0.2,
+      &quot;stepMode&quot;: &quot;loss&quot;,
+      &quot;steps&quot;: 5
+    }
+  },
+  &quot;execEndMinPF&quot;: 1,
+  &quot;execEndWindow&quot;: 20,
+  &quot;execMinPF&quot;: 1,
+  &quot;microStageWindowScope&quot;: &quot;inherit&quot;,
+  &quot;rangeMinPF&quot;: {},
+  &quot;stageEdgeEnabled&quot;: false,
+  &quot;stageGateMode&quot;: &quot;exec-branches&quot;,
+  &quot;stageLastN&quot;: {
+    &quot;base&quot;: 20,
+    &quot;main&quot;: 8,
+    &quot;real&quot;: 8
+  },
+  &quot;stageMinPF&quot;: {
+    &quot;base&quot;: 1,
+    &quot;main&quot;: 1,
+    &quot;real&quot;: 1
+  },
+  &quot;stageMinPfGrowthFactor&quot;: 1,
+  &quot;stageWindowScope&quot;: &quot;config&quot;,
+  &quot;stepUnitPct&quot;: 0.1,
+  &quot;strategy&quot;: {
+    &quot;enabledRanges&quot;: [
+      &quot;Micro&quot;
+    ],
+    &quot;exitModes&quot;: [
+      &quot;fixed&quot;
+    ],
+    &quot;geometry&quot;: &quot;steps&quot;,
+    &quot;indicationSources&quot;: [
+      &quot;rsi-reclaim-21-15&quot;,
+      &quot;tactic-dca-vwap-8-percent-1-4-1&quot;,
+      &quot;tactic-dca-sweep-8-percent-0.5-8-1&quot;,
+      &quot;tactic-dca-sweep-40-percent-0.5-10-0.5&quot;,
+      &quot;tactic-dca-sweep-20-atr-1-11-0.5&quot;,
+      &quot;tactic-dca-sweep-20-atr-1-11-0.25&quot;,
+      &quot;tactic-dca-sweep-40-percent-1-1-0.5&quot;
+    ],
+    &quot;indicationTypes&quot;: [
+      &quot;MA_Cross&quot;,
+      &quot;Trend&quot;,
+      &quot;Tactic&quot;
+    ],
+    &quot;maxSlTpRatio&quot;: 2.5,
+    &quot;ranges&quot;: [
+      &quot;Micro&quot;
+    ],
+    &quot;signalPeriods&quot;: [
+      10
+    ],
+    &quot;signalTimeframes&quot;: [
+      1
+    ],
+    &quot;slSteps&quot;: [
+      1,
+      3,
+      5
+    ],
+    &quot;stepAddsCosts&quot;: true,
+    &quot;tpSteps&quot;: [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  &quot;strategyCoordinationTuning&quot;: [],
+  &quot;strategyExecWindows&quot;: {
+    &quot;base&quot;: {
+      &quot;last&quot;: [
+        0,
+        1,
+        4
+      ],
+      &quot;lastOutcomes&quot;: [
+        &quot;positive&quot;
+      ],
+      &quot;long&quot;: [
+        0,
+        10,
+        30,
+        50
+      ],
+      &quot;selected&quot;: [
+        {
+          &quot;last&quot;: 0,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 4,
+          &quot;long&quot;: 50,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;pause&quot;: 1,
+          &quot;short&quot;: 4,
+          &quot;shortPolarity&quot;: &quot;negative&quot;
+        },
+        {
+          &quot;last&quot;: 1,
+          &quot;long&quot;: 30,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 4,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 1,
+          &quot;long&quot;: 10,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;pause&quot;: 4,
+          &quot;short&quot;: 4,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        }
+      ],
+      &quot;short&quot;: [
+        0,
+        4
+      ]
+    },
+    &quot;exec&quot;: {
+      &quot;last&quot;: [
+        0,
+        2,
+        3
+      ],
+      &quot;lastOutcomes&quot;: [
+        &quot;positive&quot;,
+        &quot;negative&quot;
+      ],
+      &quot;long&quot;: [
+        &quot;none&quot;
+      ],
+      &quot;selected&quot;: [
+        {
+          &quot;last&quot;: 0,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 2,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 2,
+          &quot;long&quot;: 20,
+          &quot;minimalPolarity&quot;: &quot;negative&quot;,
+          &quot;pause&quot;: 2,
+          &quot;short&quot;: 4,
+          &quot;shortPolarity&quot;: &quot;negative&quot;,
+          &quot;tpStep&quot;: 1
+        },
+        {
+          &quot;last&quot;: 3,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;pause&quot;: 3,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;,
+          &quot;tpStep&quot;: 10
+        },
+        {
+          &quot;last&quot;: 2,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 12,
+          &quot;shortPolarity&quot;: &quot;positive&quot;,
+          &quot;tpStep&quot;: 8
+        }
+      ],
+      &quot;short&quot;: [
+        0,
+        4,
+        12
+      ]
+    },
+    &quot;main&quot;: {
+      &quot;last&quot;: [
+        0,
+        1,
+        2,
+        3
+      ],
+      &quot;lastOutcomes&quot;: [
+        &quot;positive&quot;,
+        &quot;negative&quot;
+      ],
+      &quot;long&quot;: [
+        &quot;none&quot;
+      ],
+      &quot;selected&quot;: [
+        {
+          &quot;last&quot;: 0,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 1,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 2,
+          &quot;long&quot;: 20,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;pause&quot;: 3,
+          &quot;short&quot;: 4,
+          &quot;shortPolarity&quot;: &quot;negative&quot;,
+          &quot;tpStep&quot;: 1
+        },
+        {
+          &quot;last&quot;: 2,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;negative&quot;,
+          &quot;pause&quot;: 5,
+          &quot;short&quot;: 12,
+          &quot;shortPolarity&quot;: &quot;positive&quot;,
+          &quot;tpStep&quot;: 6
+        },
+        {
+          &quot;last&quot;: 3,
+          &quot;long&quot;: 10,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 8,
+          &quot;shortPolarity&quot;: &quot;negative&quot;,
+          &quot;tpStep&quot;: 10
+        }
+      ],
+      &quot;short&quot;: [
+        0,
+        4,
+        8,
+        12
+      ]
+    },
+    &quot;real&quot;: {
+      &quot;last&quot;: [
+        0,
+        1,
+        3,
+        4
+      ],
+      &quot;lastOutcomes&quot;: [
+        &quot;positive&quot;,
+        &quot;negative&quot;
+      ],
+      &quot;long&quot;: [
+        &quot;none&quot;
+      ],
+      &quot;selected&quot;: [
+        {
+          &quot;last&quot;: 0,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 1,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;
+        },
+        {
+          &quot;last&quot;: 1,
+          &quot;long&quot;: 20,
+          &quot;minimalPolarity&quot;: &quot;negative&quot;,
+          &quot;pause&quot;: 2,
+          &quot;short&quot;: 8,
+          &quot;shortPolarity&quot;: &quot;negative&quot;,
+          &quot;tpStep&quot;: 1
+        },
+        {
+          &quot;last&quot;: 3,
+          &quot;long&quot;: 20,
+          &quot;minimalPolarity&quot;: &quot;negative&quot;,
+          &quot;pause&quot;: 2,
+          &quot;short&quot;: 0,
+          &quot;shortPolarity&quot;: &quot;positive&quot;,
+          &quot;tpStep&quot;: 10
+        },
+        {
+          &quot;last&quot;: 4,
+          &quot;long&quot;: 0,
+          &quot;minimalPolarity&quot;: &quot;positive&quot;,
+          &quot;pause&quot;: 4,
+          &quot;short&quot;: 8,
+          &quot;shortPolarity&quot;: &quot;positive&quot;,
+          &quot;tpStep&quot;: 14
+        }
+      ],
+      &quot;short&quot;: [
+        0,
+        8
+      ]
+    }
+  },
+  &quot;tpStepMinPfMultiplier&quot;: 2,
+  &quot;tpStepPfMultipliers&quot;: {},
+  &quot;tpStepStagePfFloors&quot;: {},
+  &quot;volumeFactor&quot;: 0.01,
+  &quot;volumeRatios&quot;: {
+    &quot;axis&quot;: 1,
+    &quot;block&quot;: 1,
+    &quot;dca&quot;: 1,
+    &quot;normal&quot;: 1,
+    &quot;relate&quot;: 1
+  }
+}</pre></details><section><h3>Effective TP-specific minimum PF by stage (before each Set’s Auto PF raise)</h3><table><thead><tr><th>range</th><th>TP step</th><th>step multiplier</th><th>Base min PF</th><th>Main min PF</th><th>Real min PF</th><th>Exec min PF</th></tr></thead><tbody><tr><td>Micro</td><td>1</td><td>2</td><td>1.0200</td><td>1.0220</td><td>1.0242</td><td>1.0266</td></tr><tr><td>Micro</td><td>2</td><td>2</td><td>1.0400</td><td>1.0440</td><td>1.0484</td><td>1.0532</td></tr><tr><td>Micro</td><td>3</td><td>2</td><td>1.0600</td><td>1.0660</td><td>1.0726</td><td>1.0799</td></tr><tr><td>Micro</td><td>4</td><td>2</td><td>1.0800</td><td>1.0880</td><td>1.0968</td><td>1.1065</td></tr><tr><td>Micro</td><td>5</td><td>2</td><td>1.1000</td><td>1.1100</td><td>1.1210</td><td>1.1331</td></tr></tbody></table></section><h2>Run window 0 · 2026-11-27T16:09:00.000Z — 2026-12-27T16:08:00.000Z</h2><p>Events: 3,040,674; opens 1,503,698; adds 33,514; closes 1,503,462; intents 0; Live net 0.0000 USDT; Live max drawdown 0.0000 USDT; engine max drawdown 0.000%.</p><p class=note>Exec End, evaluated immediately before Live eligibility: Short 20 only (Long 0, Last 0); config evidence scope; configured floor 1.000, raised by any higher Exec-stage or Auto PF floor. This offline paper replay produced 0 execution intents; Exec accepted closes 0 (PF -). No exchange orders are sent by this simulator.</p><section><h3>Current gate state at end of window</h3><table><thead><tr><th>stage</th><th>current lanes</th><th>enough samples</th><th>enough %</th><th>qualified</th><th>qualified %</th><th>closes in window</th><th>PF in window</th></tr></thead><tbody><tr><td>base</td><td>2515</td><td>1466</td><td>58.2903</td><td>0</td><td>0</td><td>1482289</td><td>0.452</td></tr><tr><td>main</td><td>6390</td><td>32</td><td>0.5008</td><td>0</td><td>0</td><td>21165</td><td>0.549</td></tr><tr><td>real</td><td>12</td><td>0</td><td>0</td><td>0</td><td>0</td><td>8</td><td>—</td></tr><tr><td>exec</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>live</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td><td>0</td><td>—</td></tr></tbody></table></section><section><h3>All available outcomes, including prehistory and post-stage children</h3><table><thead><tr><th>stage</th><th>closes</th><th>lifetime PF</th><th>pooled validated PF</th><th>minimum set floor</th><th>maximum set floor</th><th>minimum set PF</th><th>maximum set PF</th><th>all validated sets pass</th><th>net PnL</th><th>post closes</th><th>post PF</th><th>executed closes</th><th>executed PF</th></tr></thead><tbody><tr><td>base</td><td>2379280</td><td>0.4534932794668655</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-418.7703439538021</td><td>5531</td><td>0.5375046750987245</td><td>—</td><td>—</td></tr><tr><td>main</td><td>23843</td><td>0.5353387039235907</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-7.496755457012078</td><td>2</td><td>—</td><td>—</td><td>—</td></tr><tr><td>real</td><td>8</td><td>—</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0.010167272816241232</td><td>0</td><td>—</td><td>—</td><td>—</td></tr><tr><td>exec</td><td>0</td><td>—</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>live</td><td>0</td><td>—</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td></tr></tbody></table></section><section><h3>Every configured Last-N lane policy</h3><table><thead><tr><th>stage</th><th>Long</th><th>Short</th><th>Last</th><th>Short outcome</th><th>Last outcome</th><th>Short min wins</th><th>Pause</th><th>lanes</th><th>closes</th><th>all PF</th><th>pooled gate PF</th><th>valid sets</th><th>min set PF</th><th>max set PF</th><th>min floor</th><th>max floor</th><th>all sets pass</th><th>config PF</th><th>config min set PF</th><th>config max set PF</th><th>config min floor</th><th>config max floor</th><th>config sets pass</th><th>net PnL</th><th>qualified lanes</th><th>post closes</th><th>post PF</th><th>cash closes</th><th>cash PF</th></tr></thead><tbody><tr><td>base</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>base</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>742</td><td>473196</td><td>0.445742531069487</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-103.35206735641256</td><td>0</td><td>1940</td><td>0.5730474766381272</td><td>1940</td><td>0.5730474766381269</td></tr><tr><td>base</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>742</td><td>472898</td><td>0.44175194575838134</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-64.9330871127819</td><td>0</td><td>1911</td><td>0.5424882417289798</td><td>1911</td><td>0.5717674456713965</td></tr><tr><td>base</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>280</td><td>12025</td><td>0.5839245985214162</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-2.702353571605324</td><td>0</td><td>84</td><td>0.40060329046621507</td><td>84</td><td>0.40060329046621523</td></tr><tr><td>base</td><td>10</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>4</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>base</td><td>10</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>4</td><td>192</td><td>383933</td><td>0.4502169557516181</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-52.007726331332755</td><td>0</td><td>353</td><td>0.4906136403452869</td><td>353</td><td>0.5162527390039109</td></tr><tr><td>base</td><td>10</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>4</td><td>195</td><td>387330</td><td>0.45418118445532873</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-83.57736776471788</td><td>0</td><td>373</td><td>0.5509401669818371</td><td>373</td><td>0.5509401669818365</td></tr><tr><td>base</td><td>10</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>4</td><td>28</td><td>2100</td><td>0.8038432529117218</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.21202817844691188</td><td>0</td><td>42</td><td>0.23218557790966457</td><td>42</td><td>0.23218557790966446</td></tr><tr><td>base</td><td>30</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>base</td><td>30</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>129</td><td>253986</td><td>0.4622658709578691</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-54.170362206371415</td><td>0</td><td>308</td><td>0.6246029860634601</td><td>308</td><td>0.6246029860634592</td></tr><tr><td>base</td><td>30</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>122</td><td>243345</td><td>0.45839906531714375</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-32.503924199010896</td><td>0</td><td>304</td><td>0.6045188367336057</td><td>304</td><td>0.6282006746114629</td></tr><tr><td>base</td><td>30</td><td>4</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>18</td><td>1507</td><td>0.80924504570261</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.15276129214747103</td><td>0</td><td>43</td><td>0.4730598097066679</td><td>43</td><td>0.47305980970666806</td></tr><tr><td>base</td><td>50</td><td>4</td><td>4</td><td>negative</td><td>positive</td><td>—</td><td>1</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>base</td><td>50</td><td>4</td><td>4</td><td>negative</td><td>positive</td><td>—</td><td>1</td><td>32</td><td>76799</td><td>0.46910871148060107</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-10.116652602301137</td><td>0</td><td>81</td><td>0.24365679092920645</td><td>81</td><td>0.25030397880601696</td></tr><tr><td>base</td><td>50</td><td>4</td><td>4</td><td>negative</td><td>positive</td><td>—</td><td>1</td><td>29</td><td>71583</td><td>0.47297023121828646</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-14.99846235677132</td><td>0</td><td>73</td><td>0.23206039835142359</td><td>73</td><td>0.23206039835142359</td></tr><tr><td>base</td><td>50</td><td>4</td><td>4</td><td>negative</td><td>positive</td><td>—</td><td>1</td><td>6</td><td>578</td><td>0.8629272670159953</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.04355098190309765</td><td>0</td><td>19</td><td>0.1819722568686663</td><td>19</td><td>0.1819722568686663</td></tr><tr><td>exec</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>exec</td><td>0</td><td>0</td><td>2</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>exec</td><td>0</td><td>0</td><td>3</td><td>positive</td><td>positive</td><td>—</td><td>3</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>exec</td><td>0</td><td>12</td><td>2</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>exec</td><td>20</td><td>4</td><td>2</td><td>negative</td><td>negative</td><td>—</td><td>2</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>5530</td><td>0.5471607695008377</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-2.062703124504828</td><td>0</td><td>1</td><td>—</td><td>1</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>201</td><td>0.381092190868499</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.13893035756306482</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>5524</td><td>0.5440579031533941</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-1.297033460372885</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>5530</td><td>0.5471607695008377</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-2.062703124504828</td><td>0</td><td>1</td><td>—</td><td>1</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>201</td><td>0.381092190868499</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.13893035756306482</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>1004</td><td>5524</td><td>0.5440579031533941</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-1.297033460372885</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>0</td><td>12</td><td>2</td><td>positive</td><td>negative</td><td>—</td><td>5</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>10</td><td>8</td><td>3</td><td>negative</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>20</td><td>4</td><td>2</td><td>negative</td><td>positive</td><td>—</td><td>3</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>20</td><td>4</td><td>2</td><td>negative</td><td>positive</td><td>—</td><td>3</td><td>122</td><td>663</td><td>0.42311093164314345</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.30547769513226936</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>20</td><td>4</td><td>2</td><td>negative</td><td>positive</td><td>—</td><td>3</td><td>122</td><td>7</td><td>0.8403252782542083</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.0010245342024735996</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>main</td><td>20</td><td>4</td><td>2</td><td>negative</td><td>positive</td><td>—</td><td>3</td><td>122</td><td>663</td><td>0.4212285908183319</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>-0.19291934279579523</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>2</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0.003128391635766533</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>0</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>0</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>2</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0.001955244772354083</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>2</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0.003128391635766533</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>0</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>0</td><td>1</td><td>positive</td><td>positive</td><td>—</td><td>0</td><td>2</td><td>2</td><td>—</td><td>—</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0.001955244772354083</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>0</td><td>8</td><td>4</td><td>positive</td><td>positive</td><td>—</td><td>4</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>20</td><td>0</td><td>3</td><td>positive</td><td>negative</td><td>—</td><td>2</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr><tr><td>real</td><td>20</td><td>8</td><td>1</td><td>negative</td><td>negative</td><td>—</td><td>2</td><td>0</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>0</td><td>0</td><td>0</td><td>—</td><td>0</td><td>—</td></tr></tbody></table></section><section><h3>Stages</h3><table class=sortable><thead><tr><th>stage</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>base</td><td class='n'>1,482,289</td><td class='n'>34.5</td><td class='n bad'>0.452</td><td class='n'>0.454</td><td class='n bad'>-0.1084</td><td class='n'>-260.990</td><td class='n'>11.8</td><td class='n'>1,482,525</td><td class='n'>32,852</td><td class='n'>2,997,666</td></tr><tr><td>main</td><td class='n'>21,165</td><td class='n'>47.0</td><td class='n bad'>0.549</td><td class='n'>0.550</td><td class='n bad'>-0.1887</td><td class='n'>-6.534</td><td class='n'>6.0</td><td class='n'>21,165</td><td class='n'>662</td><td class='n'>42,992</td></tr><tr><td>real</td><td class='n'>8</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.010</td><td class='n'>7.0</td><td class='n'>8</td><td class='n'>0</td><td class='n'>16</td></tr></tbody></table></section><h2 id='base'>Stage base</h2><section><h3>Coordinations · base</h3><table class=sortable><thead><tr><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>normal</td><td class='n'>736,991</td><td class='n'>34.5</td><td class='n bad'>0.453</td><td class='n'>0.453</td><td class='n bad'>-0.1078</td><td class='n'>-158.878</td><td class='n'>11.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>736,991</td></tr><tr><td>block</td><td class='n'>734,178</td><td class='n'>34.3</td><td class='n bad'>0.448</td><td class='n'>0.453</td><td class='n bad'>-0.1088</td><td class='n'>-99.498</td><td class='n'>11.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>734,178</td></tr><tr><td>axis</td><td class='n'>11,120</td><td class='n'>42.3</td><td class='n bad'>0.578</td><td class='n'>0.578</td><td class='n bad'>-0.1175</td><td class='n'>-2.613</td><td class='n'>8.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>11,120</td></tr></tbody></table></section><section><h3>Indication types · base</h3><table class=sortable><thead><tr><th>type</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td class='n'>1,238,346</td><td class='n'>34.6</td><td class='n bad'>0.457</td><td class='n'>0.460</td><td class='n bad'>-0.1091</td><td class='n'>-219.455</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,238,346</td></tr><tr><td>MA_Cross</td><td class='n'>241,943</td><td class='n'>33.6</td><td class='n bad'>0.420</td><td class='n'>0.423</td><td class='n bad'>-0.1045</td><td class='n'>-41.152</td><td class='n'>12.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>241,943</td></tr><tr><td>Tactic</td><td class='n'>2,000</td><td class='n'>42.8</td><td class='n bad'>0.594</td><td class='n'>0.594</td><td class='n bad'>-0.1179</td><td class='n'>-0.383</td><td class='n'>7.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,000</td></tr></tbody></table></section><section><h3>Types by coordination · base</h3><table class=sortable><thead><tr><th>type</th><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td>normal</td><td class='n'>614,852</td><td class='n'>34.6</td><td class='n bad'>0.458</td><td class='n'>0.458</td><td class='n bad'>-0.1085</td><td class='n'>-133.365</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>614,852</td></tr><tr><td>Trend</td><td>block</td><td class='n'>614,438</td><td class='n'>34.5</td><td class='n bad'>0.453</td><td class='n'>0.458</td><td class='n bad'>-0.1096</td><td class='n'>-83.857</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>614,438</td></tr><tr><td>MA_Cross</td><td>normal</td><td class='n'>121,139</td><td class='n'>33.6</td><td class='n bad'>0.420</td><td class='n'>0.420</td><td class='n bad'>-0.1043</td><td class='n'>-25.278</td><td class='n'>12.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>121,139</td></tr><tr><td>MA_Cross</td><td>block</td><td class='n'>118,740</td><td class='n'>33.4</td><td class='n bad'>0.417</td><td class='n'>0.422</td><td class='n bad'>-0.1050</td><td class='n'>-15.494</td><td class='n'>12.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>118,740</td></tr><tr><td>Trend</td><td>axis</td><td class='n'>9,056</td><td class='n'>42.4</td><td class='n bad'>0.580</td><td class='n'>0.580</td><td class='n bad'>-0.1233</td><td class='n'>-2.233</td><td class='n'>8.2</td><td class='n'>0</td><td class='n'>0</td><td class='n'>9,056</td></tr><tr><td>MA_Cross</td><td>axis</td><td class='n'>2,064</td><td class='n'>41.9</td><td class='n bad'>0.569</td><td class='n'>0.569</td><td class='n bad'>-0.0920</td><td class='n'>-0.380</td><td class='n'>11.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,064</td></tr><tr><td>Tactic</td><td>normal</td><td class='n'>1,000</td><td class='n'>42.8</td><td class='n bad'>0.595</td><td class='n'>0.595</td><td class='n bad'>-0.1176</td><td class='n'>-0.235</td><td class='n'>7.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,000</td></tr><tr><td>Tactic</td><td>block</td><td class='n'>1,000</td><td class='n'>42.8</td><td class='n bad'>0.593</td><td class='n'>0.593</td><td class='n bad'>-0.1183</td><td class='n'>-0.148</td><td class='n'>7.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,000</td></tr></tbody></table></section><section><h3>Ranges and exit families · base</h3><table class=sortable><thead><tr><th>range</th><th>exit family</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro</td><td>fixed</td><td class='n'>1,482,289</td><td class='n'>34.5</td><td class='n bad'>0.452</td><td class='n'>0.454</td><td class='n bad'>-0.1084</td><td class='n'>-260.990</td><td class='n'>11.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,482,289</td></tr></tbody></table></section><section><h3>Take-profit and stop steps (1 step = 0.1 % of price) · base</h3><table class=sortable><thead><tr><th>range / TP / SL steps</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro tp1 sl3</td><td class='n'>121,353</td><td class='n'>42.6</td><td class='n bad'>0.426</td><td class='n'>0.427</td><td class='n bad'>-0.1085</td><td class='n'>-21.440</td><td class='n'>10.4</td><td class='n'>0</td><td class='n'>0</td><td class='n'>121,353</td></tr><tr><td>Micro tp2 sl3</td><td class='n'>116,096</td><td class='n'>36.5</td><td class='n bad'>0.460</td><td class='n'>0.463</td><td class='n bad'>-0.1074</td><td class='n'>-20.164</td><td class='n'>11.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>116,096</td></tr><tr><td>Micro tp2 sl5</td><td class='n'>115,813</td><td class='n'>36.8</td><td class='n bad'>0.464</td><td class='n'>0.466</td><td class='n bad'>-0.1054</td><td class='n'>-19.883</td><td class='n'>12.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>115,813</td></tr><tr><td>Micro tp1 sl1</td><td class='n'>113,768</td><td class='n'>39.6</td><td class='n bad'>0.408</td><td class='n'>0.409</td><td class='n bad'>-0.1089</td><td class='n'>-20.067</td><td class='n'>8.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>113,768</td></tr><tr><td>Micro tp3 sl5</td><td class='n'>109,671</td><td class='n'>34.1</td><td class='n bad'>0.466</td><td class='n'>0.470</td><td class='n bad'>-0.1069</td><td class='n'>-19.053</td><td class='n'>13.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>109,671</td></tr><tr><td>Micro tp3 sl3</td><td class='n'>107,470</td><td class='n'>33.9</td><td class='n bad'>0.467</td><td class='n'>0.471</td><td class='n bad'>-0.1077</td><td class='n'>-18.821</td><td class='n'>12.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>107,470</td></tr><tr><td>Micro tp4 sl3</td><td class='n'>106,393</td><td class='n'>32.6</td><td class='n bad'>0.460</td><td class='n'>0.464</td><td class='n bad'>-0.1092</td><td class='n'>-18.909</td><td class='n'>13.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>106,393</td></tr><tr><td>Micro tp5 sl5</td><td class='n'>105,577</td><td class='n'>32.5</td><td class='n bad'>0.460</td><td class='n'>0.463</td><td class='n bad'>-0.1092</td><td class='n'>-18.758</td><td class='n'>14.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>105,577</td></tr><tr><td>Micro tp4 sl5</td><td class='n'>103,894</td><td class='n'>33.0</td><td class='n bad'>0.464</td><td class='n'>0.467</td><td class='n bad'>-0.1075</td><td class='n'>-18.131</td><td class='n'>13.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>103,894</td></tr><tr><td>Micro tp4 sl1</td><td class='n'>99,247</td><td class='n'>30.3</td><td class='n bad'>0.447</td><td class='n'>0.450</td><td class='n bad'>-0.1104</td><td class='n'>-17.495</td><td class='n'>10.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>99,247</td></tr><tr><td>Micro tp2 sl1</td><td class='n'>97,595</td><td class='n'>34.0</td><td class='n bad'>0.444</td><td class='n'>0.445</td><td class='n bad'>-0.1082</td><td class='n'>-17.204</td><td class='n'>9.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>97,595</td></tr><tr><td>Micro tp3 sl1</td><td class='n'>97,284</td><td class='n'>31.4</td><td class='n bad'>0.454</td><td class='n'>0.456</td><td class='n bad'>-0.1088</td><td class='n'>-17.217</td><td class='n'>10.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>97,284</td></tr><tr><td>Micro tp5 sl3</td><td class='n'>95,596</td><td class='n'>32.2</td><td class='n bad'>0.460</td><td class='n'>0.463</td><td class='n bad'>-0.1096</td><td class='n'>-17.168</td><td class='n'>13.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>95,596</td></tr><tr><td>Micro tp5 sl1</td><td class='n'>92,532</td><td class='n'>29.7</td><td class='n bad'>0.444</td><td class='n'>0.448</td><td class='n bad'>-0.1105</td><td class='n'>-16.682</td><td class='n'>11.2</td><td class='n'>0</td><td class='n'>0</td><td class='n'>92,532</td></tr></tbody></table></section><section><h3>Side · base</h3><table class=sortable><thead><tr><th>side</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>short</td><td class='n'>892,923</td><td class='n'>35.2</td><td class='n bad'>0.460</td><td class='n'>0.463</td><td class='n bad'>-0.1092</td><td class='n'>-158.543</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>892,923</td></tr><tr><td>long</td><td class='n'>589,366</td><td class='n'>33.3</td><td class='n bad'>0.439</td><td class='n'>0.441</td><td class='n bad'>-0.1072</td><td class='n'>-102.447</td><td class='n'>12.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>589,366</td></tr></tbody></table></section><section><h3>Winning symbols · base (mean net return per close above 0, at least 20 closes)</h3><table class=sortable><thead><tr><th>symbol</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td colspan=11>none</td></tr></tbody></table></section><section><h3>Losing symbols · base (worst first)</h3><table class=sortable><thead><tr><th>symbol</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>SOL-USDT</td><td class='n'>302,000</td><td class='n'>35.2</td><td class='n bad'>0.446</td><td class='n'>0.448</td><td class='n bad'>-0.1144</td><td class='n'>-56.595</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>302,000</td></tr><tr><td>DOGE-USDT</td><td class='n'>332,256</td><td class='n'>34.9</td><td class='n bad'>0.451</td><td class='n'>0.453</td><td class='n bad'>-0.1082</td><td class='n'>-58.372</td><td class='n'>11.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>332,256</td></tr><tr><td>BTC-USDT</td><td class='n'>305,912</td><td class='n'>33.8</td><td class='n bad'>0.461</td><td class='n'>0.464</td><td class='n bad'>-0.1080</td><td class='n'>-53.651</td><td class='n'>11.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>305,912</td></tr><tr><td>XRP-USDT</td><td class='n'>265,795</td><td class='n'>34.7</td><td class='n bad'>0.437</td><td class='n'>0.440</td><td class='n bad'>-0.1057</td><td class='n'>-45.422</td><td class='n'>12.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>265,795</td></tr><tr><td>ETH-USDT</td><td class='n'>276,326</td><td class='n'>33.6</td><td class='n bad'>0.464</td><td class='n'>0.467</td><td class='n bad'>-0.1050</td><td class='n'>-46.949</td><td class='n'>11.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>276,326</td></tr></tbody></table></section><h2 id='main'>Stage main</h2><section><h3>Coordinations · main</h3><table class=sortable><thead><tr><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>normal</td><td class='n'>10,384</td><td class='n'>47.1</td><td class='n bad'>0.555</td><td class='n'>0.555</td><td class='n bad'>-0.1848</td><td class='n'>-3.839</td><td class='n'>6.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>10,384</td></tr><tr><td>block</td><td class='n'>10,372</td><td class='n'>47.1</td><td class='n bad'>0.552</td><td class='n'>0.555</td><td class='n bad'>-0.1866</td><td class='n'>-2.416</td><td class='n'>6.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>10,372</td></tr><tr><td>axis</td><td class='n'>409</td><td class='n'>39.6</td><td class='n bad'>0.388</td><td class='n'>0.388</td><td class='n bad'>-0.3409</td><td class='n'>-0.279</td><td class='n'>3.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>409</td></tr></tbody></table></section><section><h3>Indication types · main</h3><table class=sortable><thead><tr><th>type</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td class='n'>17,005</td><td class='n'>45.3</td><td class='n bad'>0.517</td><td class='n'>0.517</td><td class='n bad'>-0.2312</td><td class='n'>-6.436</td><td class='n'>4.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>17,005</td></tr><tr><td>MA_Cross</td><td class='n'>4,160</td><td class='n'>53.8</td><td class='n bad'>0.913</td><td class='n'>0.916</td><td class='n bad'>-0.0150</td><td class='n'>-0.098</td><td class='n'>10.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4,160</td></tr></tbody></table></section><section><h3>Types by coordination · main</h3><table class=sortable><thead><tr><th>type</th><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td>normal</td><td class='n'>8,318</td><td class='n'>45.4</td><td class='n bad'>0.521</td><td class='n'>0.521</td><td class='n bad'>-0.2284</td><td class='n'>-3.799</td><td class='n'>4.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8,318</td></tr><tr><td>Trend</td><td>block</td><td class='n'>8,306</td><td class='n'>45.3</td><td class='n bad'>0.518</td><td class='n'>0.520</td><td class='n bad'>-0.2302</td><td class='n'>-2.395</td><td class='n'>4.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8,306</td></tr><tr><td>MA_Cross</td><td>normal</td><td class='n'>2,066</td><td class='n'>54.2</td><td class='n bad'>0.943</td><td class='n'>0.943</td><td class='n bad'>-0.0096</td><td class='n'>-0.040</td><td class='n'>10.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,066</td></tr><tr><td>MA_Cross</td><td>block</td><td class='n'>2,066</td><td class='n'>54.2</td><td class='n bad'>0.931</td><td class='n'>0.951</td><td class='n bad'>-0.0116</td><td class='n'>-0.022</td><td class='n'>10.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,066</td></tr><tr><td>Trend</td><td>axis</td><td class='n'>381</td><td class='n'>42.5</td><td class='n bad'>0.422</td><td class='n'>0.422</td><td class='n bad'>-0.3175</td><td class='n'>-0.242</td><td class='n'>3.2</td><td class='n'>0</td><td class='n'>0</td><td class='n'>381</td></tr><tr><td>MA_Cross</td><td>axis</td><td class='n'>28</td><td class='n'>0.0</td><td class='n bad'>0.000</td><td class='n'>0.000</td><td class='n bad'>-0.6593</td><td class='n'>-0.037</td><td class='n'>10.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>28</td></tr></tbody></table></section><section><h3>Ranges and exit families · main</h3><table class=sortable><thead><tr><th>range</th><th>exit family</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro</td><td>fixed</td><td class='n'>21,165</td><td class='n'>47.0</td><td class='n bad'>0.549</td><td class='n'>0.550</td><td class='n bad'>-0.1887</td><td class='n'>-6.534</td><td class='n'>6.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>21,165</td></tr></tbody></table></section><section><h3>Take-profit and stop steps (1 step = 0.1 % of price) · main</h3><table class=sortable><thead><tr><th>range / TP / SL steps</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro tp1 sl3</td><td class='n'>2,349</td><td class='n'>51.5</td><td class='n bad'>0.398</td><td class='n'>0.399</td><td class='n bad'>-0.2554</td><td class='n'>-0.978</td><td class='n'>4.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,349</td></tr><tr><td>Micro tp2 sl5</td><td class='n'>2,344</td><td class='n'>54.7</td><td class='n bad'>0.647</td><td class='n'>0.647</td><td class='n bad'>-0.1582</td><td class='n'>-0.608</td><td class='n'>5.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>2,344</td></tr><tr><td>Micro tp4 sl5</td><td class='n'>1,944</td><td class='n'>49.4</td><td class='n bad'>0.654</td><td class='n'>0.652</td><td class='n bad'>-0.1389</td><td class='n'>-0.449</td><td class='n'>8.4</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,944</td></tr><tr><td>Micro tp3 sl5</td><td class='n'>1,942</td><td class='n'>49.5</td><td class='n bad'>0.630</td><td class='n'>0.630</td><td class='n bad'>-0.1671</td><td class='n'>-0.534</td><td class='n'>6.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,942</td></tr><tr><td>Micro tp3 sl3</td><td class='n'>1,734</td><td class='n'>47.4</td><td class='n bad'>0.579</td><td class='n'>0.583</td><td class='n bad'>-0.1751</td><td class='n'>-0.493</td><td class='n'>5.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,734</td></tr><tr><td>Micro tp5 sl5</td><td class='n'>1,722</td><td class='n'>49.4</td><td class='n bad'>0.576</td><td class='n'>0.575</td><td class='n bad'>-0.1926</td><td class='n'>-0.544</td><td class='n'>8.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,722</td></tr><tr><td>Micro tp4 sl3</td><td class='n'>1,614</td><td class='n'>46.0</td><td class='n bad'>0.651</td><td class='n'>0.652</td><td class='n bad'>-0.1281</td><td class='n'>-0.339</td><td class='n'>7.3</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,614</td></tr><tr><td>Micro tp5 sl3</td><td class='n'>1,436</td><td class='n'>48.5</td><td class='n bad'>0.654</td><td class='n'>0.656</td><td class='n bad'>-0.1272</td><td class='n'>-0.297</td><td class='n'>7.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,436</td></tr><tr><td>Micro tp2 sl3</td><td class='n'>1,364</td><td class='n'>50.7</td><td class='n bad'>0.486</td><td class='n'>0.487</td><td class='n bad'>-0.2128</td><td class='n'>-0.475</td><td class='n'>5.4</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,364</td></tr><tr><td>Micro tp5 sl1</td><td class='n'>1,098</td><td class='n'>33.2</td><td class='n bad'>0.441</td><td class='n'>0.439</td><td class='n bad'>-0.2241</td><td class='n'>-0.405</td><td class='n'>6.1</td><td class='n'>0</td><td class='n'>0</td><td class='n'>1,098</td></tr><tr><td>Micro tp4 sl1</td><td class='n'>948</td><td class='n'>35.0</td><td class='n bad'>0.607</td><td class='n'>0.608</td><td class='n bad'>-0.1465</td><td class='n'>-0.226</td><td class='n'>5.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>948</td></tr><tr><td>Micro tp1 sl1</td><td class='n'>948</td><td class='n'>43.0</td><td class='n bad'>0.448</td><td class='n'>0.448</td><td class='n bad'>-0.2198</td><td class='n'>-0.340</td><td class='n'>2.8</td><td class='n'>0</td><td class='n'>0</td><td class='n'>948</td></tr><tr><td>Micro tp3 sl1</td><td class='n'>872</td><td class='n'>33.0</td><td class='n bad'>0.400</td><td class='n'>0.400</td><td class='n bad'>-0.2743</td><td class='n'>-0.389</td><td class='n'>3.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>872</td></tr><tr><td>Micro tp2 sl1</td><td class='n'>850</td><td class='n'>39.1</td><td class='n bad'>0.283</td><td class='n'>0.283</td><td class='n bad'>-0.3313</td><td class='n'>-0.458</td><td class='n'>3.4</td><td class='n'>0</td><td class='n'>0</td><td class='n'>850</td></tr></tbody></table></section><section><h3>Side · main</h3><table class=sortable><thead><tr><th>side</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>short</td><td class='n'>12,062</td><td class='n'>43.7</td><td class='n bad'>0.517</td><td class='n'>0.518</td><td class='n bad'>-0.2516</td><td class='n'>-4.971</td><td class='n'>4.2</td><td class='n'>0</td><td class='n'>0</td><td class='n'>12,062</td></tr><tr><td>long</td><td class='n'>9,103</td><td class='n'>51.3</td><td class='n bad'>0.627</td><td class='n'>0.628</td><td class='n bad'>-0.1055</td><td class='n'>-1.563</td><td class='n'>8.5</td><td class='n'>0</td><td class='n'>0</td><td class='n'>9,103</td></tr></tbody></table></section><section><h3>Winning symbols · main (mean net return per close above 0, at least 20 closes)</h3><table class=sortable><thead><tr><th>symbol</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td colspan=11>none</td></tr></tbody></table></section><section><h3>Losing symbols · main (worst first)</h3><table class=sortable><thead><tr><th>symbol</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>ETH-USDT</td><td class='n'>3,944</td><td class='n'>43.0</td><td class='n bad'>0.467</td><td class='n'>0.466</td><td class='n bad'>-0.2334</td><td class='n'>-1.509</td><td class='n'>6.6</td><td class='n'>0</td><td class='n'>0</td><td class='n'>3,944</td></tr><tr><td>SOL-USDT</td><td class='n'>3,246</td><td class='n'>48.1</td><td class='n bad'>0.521</td><td class='n'>0.521</td><td class='n bad'>-0.2242</td><td class='n'>-1.195</td><td class='n'>5.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>3,246</td></tr><tr><td>XRP-USDT</td><td class='n'>3,186</td><td class='n'>43.4</td><td class='n bad'>0.469</td><td class='n'>0.471</td><td class='n bad'>-0.2162</td><td class='n'>-1.120</td><td class='n'>7.9</td><td class='n'>0</td><td class='n'>0</td><td class='n'>3,186</td></tr><tr><td>DOGE-USDT</td><td class='n'>4,691</td><td class='n'>47.7</td><td class='n bad'>0.498</td><td class='n'>0.497</td><td class='n bad'>-0.2083</td><td class='n'>-1.596</td><td class='n'>6.4</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4,691</td></tr><tr><td>BTC-USDT</td><td class='n'>6,098</td><td class='n'>50.2</td><td class='n bad'>0.713</td><td class='n'>0.714</td><td class='n bad'>-0.1115</td><td class='n'>-1.114</td><td class='n'>4.7</td><td class='n'>0</td><td class='n'>0</td><td class='n'>6,098</td></tr></tbody></table></section><h2 id='real'>Stage real</h2><section><h3>Coordinations · real</h3><table class=sortable><thead><tr><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>normal</td><td class='n'>4</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.006</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4</td></tr><tr><td>block</td><td class='n'>4</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.004</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4</td></tr></tbody></table></section><section><h3>Indication types · real</h3><table class=sortable><thead><tr><th>type</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td class='n'>8</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.010</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8</td></tr></tbody></table></section><section><h3>Types by coordination · real</h3><table class=sortable><thead><tr><th>type</th><th>coordination</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Trend</td><td>normal</td><td class='n'>4</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.006</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4</td></tr><tr><td>Trend</td><td>block</td><td class='n'>4</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.004</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>4</td></tr></tbody></table></section><section><h3>Ranges and exit families · real</h3><table class=sortable><thead><tr><th>range</th><th>exit family</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro</td><td>fixed</td><td class='n'>8</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.010</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8</td></tr></tbody></table></section><section><h3>Take-profit and stop steps (1 step = 0.1 % of price) · real</h3><table class=sortable><thead><tr><th>range / TP / SL steps</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>Micro tp3 sl5</td><td class='n'>8</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.010</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8</td></tr></tbody></table></section><section><h3>Side · real</h3><table class=sortable><thead><tr><th>side</th><th>closes</th><th>win %</th><th>PF</th><th>cash PF</th><th>avg ret %</th><th>net</th><th>hold min</th><th>entries</th><th>adds</th><th>orders</th></tr></thead><tbody><tr><td>short</td><td class='n'>8</td><td class='n'>100.0</td><td class='n good'>999.000</td><td class='n'>999.000</td><td class='n good'>0.7821</td><td class='n'>0.010</td><td class='n'>7.0</td><td class='n'>0</td><td class='n'>0</td><td class='n'>8</td></tr></tbody></table></section><script>document.querySelectorAll('table.sortable').forEach(t=>t.querySelectorAll('th').forEach((h,i)=>h.addEventListener('click',()=>{const b=t.tBodies[0],rs=[...b.rows],d=h.dataset.d==='1'?-1:1;h.dataset.d=d===1?'1':'0';const v=r=>{const x=r.cells[i].textContent.replace(/,/g,'');return isNaN(parseFloat(x))||!/^-?[0-9.]/.test(x)?x:parseFloat(x)};rs.sort((a,c)=>{const p=v(a),q=v(c);return (p>q?1:p<q?-1:0)*d});rs.forEach(r=>b.appendChild(r))})))</script></body></html>

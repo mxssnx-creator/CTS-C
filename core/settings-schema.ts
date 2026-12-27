@@ -1,6 +1,6 @@
 import { checkCoordinationTuning } from "./coordination-tuning"
 import { checkEnsembleSelections, ensembleSelectionIndex } from "./ensemble-selection"
-import {checkTpStepPfMultipliers} from "./stage-pf"
+import {checkTpStepPfMultipliers,checkTpStepStagePfFloors,DEFAULT_TP_STEP_STAGE_PF_FLOORS,normalizeTpStepPfMultiplier} from "./stage-pf"
 import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkTpEndWindows,type TpEndWindows} from "./tp-end"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
@@ -54,6 +54,7 @@ export const DEFAULTS: Record<string, unknown> = {
   /** Minimum PF per range; a listed range can only raise the TP-step and progressive stage floors. */
   tpEndWindows: {} as TpEndWindows,
   tpStepPfMultipliers: {} as Record<string,number>,
+  tpStepStagePfFloors: structuredClone(DEFAULT_TP_STEP_STAGE_PF_FLOORS),
   rangeMinPF: {} as Record<string, number>,
   mainEvalPosCount: 8, realEvalPosCount: 8, prevPosWindow: 20,
   variantBlockEnabled: true, variantDcaEnabled: true, axisPrevEnabled: true,
@@ -65,8 +66,9 @@ export const DEFAULTS: Record<string, unknown> = {
   ...AUTO_PF_DEFAULTS, microTradeStream: false,
   strategyPriceDistancesEnabled: false, strategyStopDistancePcts: STOP_DISTANCE_PCTS, strategyTrailDistancePcts: TRAIL_DISTANCE_PCTS,
   blockSteps: 3, blockMode: "shared", dcaSteps: 2, dcaDistancePct: 1, dcaMultiplier: 2,
-  blockAutoEnabled: DEFAULT_STEP_AUTO.enabled, blockAutoLastN: DEFAULT_STEP_AUTO.lastN,
-  blockAutoMinSamples: DEFAULT_STEP_AUTO.minSamples, blockAutoMinPF: DEFAULT_STEP_AUTO.minPF,
+  // Eight recent closes, four required, PF 1.10: the Block step policy tested
+  // in the prior two-cohort Axis/Block study, applied independently per add.
+  blockAutoEnabled: true, blockAutoLastN: 8, blockAutoMinSamples: 4, blockAutoMinPF: 1.1,
   dcaAutoEnabled: DEFAULT_STEP_AUTO.enabled, dcaAutoLastN: DEFAULT_STEP_AUTO.lastN,
   dcaAutoMinSamples: DEFAULT_STEP_AUTO.minSamples, dcaAutoMinPF: DEFAULT_STEP_AUTO.minPF,
   relateEnabled: DEFAULT_RELATE.enabled, relateSteps: DEFAULT_RELATE.steps, relateRatio: DEFAULT_RELATE.ratio,
@@ -76,7 +78,7 @@ export const DEFAULTS: Record<string, unknown> = {
   relateAutoEnabled: DEFAULT_RELATE_AUTO.enabled, relateAutoLastN: DEFAULT_RELATE_AUTO.lastN, relateAutoMinSamples: DEFAULT_RELATE_AUTO.minSamples,
   relateAutoMinPF: DEFAULT_RELATE_AUTO.minPF, relateAutoConfidence: DEFAULT_RELATE_AUTO.confidence, relateAutoInherit: DEFAULT_RELATE_AUTO.inherit,
   normalVolumeRatio: 1, axisVolumeRatio: 1, blockVolumeFactor: 1, dcaVolumeRatio: 1, relateVolumeRatio: 1,
-  microTrailRatio: .5, microMinSlDistancePct: .1, microMinTrailDistancePct: .05, strategyTpFactor: 1, strategySlFactor: 1, strategyTrailRatio: 1, holdTimeFactor: 1, adaptiveSetTiming:false, cashPfGates:false,
+  microTrailRatio: .5, microMinSlDistancePct: .1, microMinTrailDistancePct: .05, strategyTpFactor: 1, strategySlFactor: 1, strategyTrailRatio: 1, holdTimeFactor: 1, adaptiveSetTiming:false, cashPfGates:true,
   blockVolumeRatio: 0.2, makerFeePct: 0.02, takerFeePct: 0.05, slippagePctOfFees: 10,
   symbolCount: 100, historyCandles: DEFAULT_WARMUP_CANDLES, volumeFactor: 0.01, baseNotional: 100,
   symbolSelection: UNIVERSE_DEFAULTS.selection, symbolMinQuoteVolume: UNIVERSE_DEFAULTS.minQuoteVolume,
@@ -190,7 +192,7 @@ export const FACTOR_FIELDS = [
 ]
 /** One step of every static TP, SL and trailing distance, in percent of the market price. */
 export const STEP_FIELDS = [
-  { key: "tpStepMinPfMultiplier", label: "TP-step PF slope (1–10; 2 = 20% of TP move)", min: 1, max: 10, step: 0.5 },
+  { key: "tpStepMinPfMultiplier", label: "TP-step PF slope (1–10; 2 = 20% of TP move)", min: 1, max: 10, step: 0.2 },
   { key: "stepUnitPct", label: "Step 1 = % of market price", min: STEP_UNIT_MIN_PCT, max: STEP_UNIT_MAX_PCT, step: 0.01 },
   { key: "strategyMaxSlTpRatio", label: "Max SL ÷ TP ratio (overall)", min: MAX_SL_TP_RATIO.min, max: MAX_SL_TP_RATIO.max, step: MAX_SL_TP_RATIO.step },
 ]
@@ -316,6 +318,11 @@ const rangeStepList = (value: unknown, key: string) => Object.fromEntries(Object
 export function validateConfiguration(input: unknown, { partial = false, formNumbers = false } = {}): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) throw new Error("Configuration must be a plain JSON object containing editable settings.")
   const values = { ...(input as Record<string, unknown>) }
+  if (Object.hasOwn(values, "tpStepMinPfMultiplier")) {
+    const raw = formNumbers && typeof values.tpStepMinPfMultiplier === "string" ? Number(values.tpStepMinPfMultiplier) : values.tpStepMinPfMultiplier
+    if (typeof raw !== "number") throw new Error("Enter a valid TP-step PF slope.")
+    values.tpStepMinPfMultiplier = normalizeTpStepPfMultiplier(raw)
+  }
   // Migrate old price-step overrides before validating imports and partial edits.
   if (Object.hasOwn(values, "stepUnitPct")) values.stepUnitPct = STEP_UNIT_DEFAULT_PCT
   if (Object.hasOwn(values, "stepAddsCosts")) values.stepAddsCosts = true
@@ -339,7 +346,7 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       if (key === "strategyStageCoordinations") { output[key] = {}; continue }
       if (key === "strategyEnsembleSelections" || key==="strategyCoordinationTuning") { output[key] = []; continue }
       if (key === "strategyGeometry") { output[key] = strategyGeometry(values); continue }
-      if (key==="tpStepPfMultipliers" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
+      if (key==="tpStepPfMultipliers" || key==="tpStepStagePfFloors" || key==="stageEdgeEnabled" || key==="cashPfGates" || key==="adaptiveSetTiming" || STEP_KEYS.includes(key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (key === "strategyExecWindows" || key === "execMinPF" || key === "execEndWindow" || key === "execEndShort" || key === "execEndCounts" || key === "execEndMinPF" || key === "tpEndWindows" || key === "rangeMinPF" || key === "stageMinSamples" || key === "strategyExecSingleEntry" || key === "strategyCoreSignalPeriods" || key === "strategyWinningPairs" || EXEC_PROFILES.some(profile=>profile.setting===key)) { output[key] = structuredClone(DEFAULTS[key]); continue }
       if (Object.hasOwn(AUTO_PF_DEFAULTS,key)) {
         output[key] = key === "autoPfMode" && values.autoPfEnabled === true ? "tp-distance" : DEFAULTS[key]
@@ -372,6 +379,8 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
       output[key] = rangeStepList(value, key)
     } else if (key === "tpStepPfMultipliers") {
       output[key]=checkTpStepPfMultipliers(value)
+    } else if (key === "tpStepStagePfFloors") {
+      output[key]=checkTpStepStagePfFloors(value)
     } else if (key === "tpEndWindows") {
       output[key]=checkTpEndWindows(value)
     } else if (key === "execEndCounts") {
@@ -459,6 +468,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
       try { result[key] = rangeStepList(JSON.parse(settings[key]), key) } catch { /* Keep the default selection. */ }
     } else if (key === "tpStepPfMultipliers") {
       try { result[key]=checkTpStepPfMultipliers(JSON.parse(settings[key])) } catch { /* use global setting */ }
+    } else if (key === "tpStepStagePfFloors") {
+      try { result[key]=checkTpStepStagePfFloors(JSON.parse(settings[key])) } catch { /* use formula-derived TP-stage floors */ }
     } else if (key === "tpEndWindows") {
       try { result[key]=checkTpEndWindows(JSON.parse(settings[key])) } catch { /* use global count */ }
     } else if (key === "rangeMinPF") {
@@ -469,6 +480,7 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
     else if (typeof fallback === "string") { if (ENUM_FIELDS[key]?.includes(settings[key])) result[key] = settings[key] }
     else { const number = Number(settings[key]); if (Number.isFinite(number)) result[key] = number }
   }
+  try { result.tpStepMinPfMultiplier=normalizeTpStepPfMultiplier(Number(result.tpStepMinPfMultiplier)) } catch { /* Keep the current default for invalid saved slopes. */ }
   if (settings.stageMinPfGrowthFactor === undefined && settings.stageMinPfGrowthPct !== undefined) {
     const legacy = Number(settings.stageMinPfGrowthPct)
     if (Number.isFinite(legacy)) result.stageMinPfGrowthFactor = Math.max(1, Math.min(10, legacy / 10))
@@ -502,6 +514,7 @@ export function flatEngineSettings(s:EngineSettings,control:{symbolCount:number;
     prevPosWindow:s.stageLastN.base,mainEvalPosCount:s.stageLastN.main,realEvalPosCount:s.stageLastN.real,
     tpEndWindows:structuredClone(s.tpEndWindows??{}),
     tpStepPfMultipliers:structuredClone(s.catalog.tpStepPfMultipliers??{}),
+    tpStepStagePfFloors:structuredClone(s.catalog.tpStepStagePfFloors??{}),
     baseProfitFactor:s.stageMinPF.base,mainProfitFactor:s.stageMinPF.main,realProfitFactor:s.stageMinPF.real,stageMinSamples:s.stageMinSamples??12,stageEdgeEnabled:s.stageEdgeEnabled??false,execMinPF:s.execMinPF??DEFAULT_EXEC_MIN_PF,execEndWindow:s.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndShort:s.execEndShort??0,execEndCounts:[...(s.execEndCounts??DEFAULT_EXEC_END_COUNTS)],execEndMinPF:s.execEndMinPF??s.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:{...(s.rangeMinPF??{})},
     variantBlockEnabled:s.coordinations.block.enabled,variantDcaEnabled:s.coordinations.dca.enabled,axisPrevEnabled:s.coordinations.axis.enabled,
     blockVolumeRatio:s.coordinations.block.ratio,axisPrevious:s.coordinations.axis.previous,axisLast:s.coordinations.axis.last,axisOutcome:s.coordinations.axis.outcome,axisReferenceStage:s.coordinations.axis.reference??'same-stage',

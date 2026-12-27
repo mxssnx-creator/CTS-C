@@ -52,6 +52,43 @@ def detail_table(title, headers, rows):
     return f"<section><h3>{html.escape(title)}</h3><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"
 
 
+def tp_floor_rows(settings):
+    strategy = settings.get("strategy") or {}
+    steps = sorted({int(x) for x in strategy.get("tpSteps", []) if isinstance(x, (int, float)) and int(x) > 0})
+    ranges = strategy.get("enabledRanges") or strategy.get("ranges") or []
+    stage_min = settings.get("stageMinPF") or {}
+    range_min = settings.get("rangeMinPF") or {}
+    multipliers = settings.get("tpStepPfMultipliers") or {}
+    stage_overrides = settings.get("tpStepStagePfFloors") or {}
+    global_multiplier = float(settings.get("tpStepMinPfMultiplier", 2))
+    growth = float(settings.get("stageMinPfGrowthFactor", 1)) / 10
+    unit = float(settings.get("stepUnitPct", .1))
+    exec_min = float(settings.get("execMinPF", 1))
+    rows = []
+    for range_name in ranges:
+        range_floor = float(range_min.get(range_name, 1))
+        for step in steps:
+            multiplier = float(multipliers.get(str(step), global_multiplier))
+            tp_lift = step * unit * multiplier / 10
+            override = stage_overrides.get(str(step), {})
+            effective_range_floor = max(1.0, float(range_min.get(range_name, 1)))
+            if "base" in override:
+                base = max(1.0, float(override["base"]), effective_range_floor)
+            else:
+                configured_base = float(stage_min.get("base", 1))
+                base = max(1.0, configured_base, effective_range_floor, min(10, 1 + tp_lift))
+
+            def later(configured, previous, exact=None):
+                return max(float(configured if exact is None else exact), effective_range_floor, previous,
+                           min(10, previous + max(0, previous - 1) * growth))
+
+            main = later(stage_min.get("main", 1), base, override.get("main"))
+            real = later(stage_min.get("real", 1), main, override.get("real"))
+            execution = later(exec_min, real, override.get("exec"))
+            rows.append([range_name, step, f"{multiplier:g}", f"{base:.4f}", f"{main:.4f}", f"{real:.4f}", f"{execution:.4f}"])
+    return rows
+
+
 def split_stage(table_data, stage):
     out = []
     prefix = stage + "/"
@@ -85,6 +122,10 @@ def main():
     if d.get("settings"):
         settings_text = html.escape(json.dumps(d["settings"], indent=2, ensure_ascii=False, sort_keys=True))
         parts.append(f"<details><summary>Exact effective simulation settings</summary><pre class=settings>{settings_text}</pre></details>")
+        floors = tp_floor_rows(d["settings"])
+        if floors:
+            parts.append(detail_table("Effective TP-specific minimum PF by stage (before each Set’s Auto PF raise)",
+                                      ["range", "TP step", "step multiplier", "Base min PF", "Main min PF", "Real min PF", "Exec min PF"], floors))
     for window in windows:
         counters = window.get("counters", {})
         parts.append(f"<h2>Run window {window.get('window', '?')} · {html.escape(str(window.get('simStart', '')))} — {html.escape(str(window.get('simEnd', '')))}</h2>")

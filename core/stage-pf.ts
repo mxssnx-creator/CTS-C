@@ -6,16 +6,46 @@ const DEFAULT_STEP_MULTIPLIER = 2
 const DEFAULT_STAGE_GROWTH_FACTOR = 1
 /** Same ceiling as CTS-K-N stage floors. A wider TP step must not demand an unreachable gate. */
 const STAGE_PF_CEILING = 10
+export type TpStepStageFloors = Record<string, Partial<Record<EvaluationStage, number>>>
+/** Empty by default: every TP step receives its own formula-derived floor. */
+export const DEFAULT_TP_STEP_STAGE_PF_FLOORS: TpStepStageFloors = {}
 
-export function checkTpStepPfMultipliers(raw: unknown):Record<string,number>{
-  if(!raw || typeof raw!=="object" || Array.isArray(raw) ||
-    ![Object.prototype,null].includes(Object.getPrototypeOf(raw)))throw Error("Invalid TP step PF multipliers")
-  const result:Record<string,number>={}
-  for(const [key,value] of Object.entries(raw)){
-    if(!/^[1-9]\d*$/.test(key)||Number(key)>40||typeof value!=="number"||
-      !Number.isInteger(2*value)||value<1||value>10)
-      throw Error("Use TP steps 1–40 and PF multipliers 1–10 in increments of 0.5")
-    result[key]=value
+/** Preserve saved half-step settings by moving them to the nearest 0.2 step. */
+export function normalizeTpStepPfMultiplier(value: number): number {
+  if (!Number.isFinite(value) || value < 1 || value > 10) throw Error("TP-step PF multipliers must be from 1 to 10")
+  if (Math.abs(value * 5 - Math.round(value * 5)) <= 1e-8) return value
+  if (Math.abs(value * 2 - Math.round(value * 2)) <= 1e-8) return Number((Math.round(value * 5) / 5).toFixed(1))
+  throw Error("Use TP-step PF multipliers 1–10 in increments of 0.2")
+}
+
+/** Validate explicit floor overrides for one TP step and one stage at a time. */
+export function checkTpStepStagePfFloors(raw: unknown): TpStepStageFloors {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(raw))) throw Error("Invalid TP-step stage PF floors")
+  const result: TpStepStageFloors = {}
+  for (const [step, value] of Object.entries(raw)) {
+    if (!/^[1-9]\d*$/.test(step) || Number(step) > 40 || !value || typeof value !== "object" || Array.isArray(value) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw Error("Use TP steps 1–40 and Base/Main/Real/Exec PF floors")
+    const floors: Partial<Record<EvaluationStage, number>> = {}
+    for (const [stage, floor] of Object.entries(value)) {
+      if (!["base", "main", "real", "exec"].includes(stage) || typeof floor !== "number" || !Number.isFinite(floor) || floor < 1 || floor > 999)
+        throw Error("Use Base/Main/Real/Exec PF floors from 1 to 999")
+      floors[stage as EvaluationStage] = floor
+    }
+    if (!Object.keys(floors).length) throw Error("Each TP-step override needs at least one stage")
+    result[step] = floors
+  }
+  return result
+}
+
+export function checkTpStepPfMultipliers(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(raw))) throw Error("Invalid TP step PF multipliers")
+  const result: Record<string, number> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^[1-9]\d*$/.test(key) || Number(key) > 40 || typeof value !== "number")
+      throw Error("Use TP steps 1–40 and PF multipliers 1–10 in increments of 0.2")
+    result[key] = normalizeTpStepPfMultiplier(value)
   }
   return result
 }
@@ -26,8 +56,12 @@ export function progressiveStagePfFloors(
   settings: Pick<EngineSettings, "stageMinPF" | "execMinPF" | "rangeMinPF" | "catalog">,
 ): Record<EvaluationStage, number> {
   const catalog = settings.catalog
-  const overrides=catalog.tpStepPfMultipliers as Record<string,number>|undefined
-  const exact=config?.stepUnitPct===.1 && config.tpStep ? overrides?.[config.tpStep] : undefined
+  const isStepConfig = config?.stepUnitPct === 0.1 && config.tpStep !== undefined
+  const step = isStepConfig ? Number(config.tpStep) : undefined
+  const overrides = catalog.tpStepPfMultipliers as Record<string, number> | undefined
+  const stageOverrides = (catalog.tpStepStagePfFloors ?? {}) as TpStepStageFloors
+  const exactStages = step === undefined ? undefined : stageOverrides[String(step)]
+  const exact = step === undefined ? undefined : overrides?.[step]
   const multiplier = Number(exact ?? catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER)
   // `stageMinPfGrowthFactor` is the user-facing 1–10 slider: each whole
   // factor is ten percent of the prior PF excess above neutral. Keep older
@@ -41,19 +75,26 @@ export function progressiveStagePfFloors(
   const tpStepPct = staticStepGeometry
     ? Number(config?.tpStep ?? 0) * Math.max(0, stepUnitPct)
     : Number(config?.takeprofit ?? 0) * 100
-  // The slider stores 10% units: factor 2 means a 20% PF increase per percentage point of TP distance.
-  const byTpStep = 1 + Math.max(0, tpStepPct) * multiplier / 10
-  const rangeFloor = config?.range ? Number(settings.rangeMinPF?.[config.range] ?? 1) : 1
-  const floor = (configured: number, previous: number) => Math.min(STAGE_PF_CEILING, Math.max(
-    Number(configured),
-    rangeFloor,
-    previous + Math.max(0, previous - 1) * growthRate,
-  ))
+  const tpLift = Math.max(0, tpStepPct) * multiplier / 10
+  const byTpStep = 1 + tpLift
+  // Every stage gate is a cash-PF floor and must stay at or above neutral.
+  // TP geometry gives each step its own stricter Base threshold; Main/Real/Exec
+  // then compound only the excess above neutral, independently per TP step.
+  const rangeFloor = config?.range
+    ? Math.max(1, Number(settings.rangeMinPF?.[config.range] ?? 1))
+    : 1
+  const floor = (configured: number, previous: number, override?: number) => Math.max(
+    Number(override ?? configured), rangeFloor, previous,
+    Math.min(STAGE_PF_CEILING, previous + Math.max(0, previous - 1) * growthRate),
+  )
 
-  const base = Math.min(STAGE_PF_CEILING, Math.max(Number(settings.stageMinPF.base), rangeFloor, byTpStep))
-  const main = floor(Number(settings.stageMinPF.main), base)
-  const real = floor(Number(settings.stageMinPF.real), main)
-  const exec = floor(Number(settings.execMinPF ?? 1), real)
+  const configuredBase = Number(settings.stageMinPF.base)
+  const base = exactStages?.base === undefined
+    ? Math.max(1, configuredBase, rangeFloor, Math.min(STAGE_PF_CEILING, byTpStep))
+    : Math.max(1, exactStages.base, rangeFloor)
+  const main = floor(Number(settings.stageMinPF.main), base, exactStages?.main)
+  const real = floor(Number(settings.stageMinPF.real), main, exactStages?.real)
+  const exec = floor(Number(settings.execMinPF ?? 1), real, exactStages?.exec)
   return { base, main, real, exec }
 }
 

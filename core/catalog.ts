@@ -7,7 +7,7 @@ import {checkedSignalsSources, SIGNALS_BY_ID} from '../shared/cts-indications/si
 import { strategyProcessing, validateProcessingByRange } from "./strategy-processing"
 import { relationalVolumeSettings } from "../shared/cts-volume/ratios"
 import { DEFAULT_EXIT_MODES, EXIT_MODES, LEGACY_EXIT_MODES, type EngineSettings, type ExitMode, type StrategyConfig } from "./types"
-import { createHash } from "node:crypto"
+import { sha256Hex } from "./sha256"
 import { resolveTradingCostPct } from "./metrics"
 import { CORE_INDICATIONS, CORE_SIGNAL_PERIODS, INDICATIONS,TECHNICAL_INDICATIONS, indicationPeriods } from "./indications"
 import { DEFAULT_INVERSE_PICK, DEFAULT_RANGES, DEFAULT_SIGNALS_PICK, DEFAULT_TACTIC_PICK, DEFAULT_TYPES, DEFAULT_WINNING_PAIRS } from "./default-selection"
@@ -212,7 +212,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       const autoPfFloor=distancePf?Math.max(1.01,Math.min(autoPfMax,1+Math.floor(takeprofit*1000+1e-9)/10*autoPfRatio)):undefined
       const cash = settings.cashPfGates === true
       const timed = stepMode && settings.adaptiveSetTiming === true
-      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
+      const economics = sha256Hex(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).slice(0, 20)
       const distanceId = stepGeometry ? `sl${stepGeometry.slStep}` : stopPct === undefined ? `sl${Math.round(ratio * 10)}` : `sp${distanceKey(stopPct)}_gp${distanceKey(trailPct!)}`
       const id = stepGeometry ? `v5_${type}_${range}_tp${step}_${distanceId}_${stepModeCode(stepGeometry)}_${economics}` : `v4_${type}_${range}_tp${step}_${distanceId}_${exitMode}_${economics}`
       if (expanded && configs.length + windowVariants.length > EXPANDED_CATALOG_MAX) {

@@ -34,7 +34,7 @@ if(mode==='grid12'||mode==='wide12'){
    dcaDistancePct:.15,autoPfRecalcEvery:32,adaptiveSetTiming:true,
    tpEndWindows:Object.fromEntries(Object.values(steps).flat().map(i=>[i,{exec:5,live:5}]))})
 }
-if(mode==='slope15'||mode==='slope25')cfg.tpStepMinPfMultiplier=mode==='slope15'?1.5:2.5
+if(mode==='slope15'||mode==='slope25')cfg.tpStepMinPfMultiplier=mode==='slope15'?1.6:2.6
 if(mode==='micro12'||mode==='microMulti'){
  Object.assign(cfg,{strategyIndicationTypes:mode==='micro12'?INDICATIONS.filter(t=>t!=='Low-Range'):['Micro_Wick','Micro_Drive','Trend_ADX','Signals'],
    strategyEnabledRanges:['Micro'],strategyRangeTpSteps:{Micro:[1]},strategyRangeSlSteps:{Micro:[1,2,4]},
