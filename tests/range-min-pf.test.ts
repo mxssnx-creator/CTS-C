@@ -42,7 +42,7 @@ test('the engine gates each range with its own minimum PF and leaves the others 
   const floors = (range: string) => new Set(lanes.filter(lane => lane.configId.includes(`_${range}_`)).map(lane => lane.minPF))
   assert.ok(lanes.length > 0, 'the walk produced lanes')
   assert.deepEqual([...floors('Micro')].sort((a,b)=>a-b), [1.5, 1.55])
-  assert.deepEqual([...floors('Short')].sort((a,b)=>a-b), [1.16, 1.176])
+  assert.deepEqual([...floors('Short')].sort((a,b)=>a-b), [1.24, 1.264])
 })
 
 test('range floors compose with neutral Auto PF fallback and progressive TP-step thresholds', () => {
@@ -73,7 +73,7 @@ test('engine lanes of a range with a lower floor qualify at that floor, other ra
     return {micro: lowest('Micro'), short: lowest('Short')}
   }
   const none = run(), lowered = run({Micro: 1.05})
-  assert.equal(none.micro, 1.04, 'Micro TP step 2 has a 1.04 Base floor at the 20% default')
+  assert.ok(Math.abs(none.micro-0.86)<1e-10, 'Micro TP step 2 has a sub-1 Base floor at Factor 3')
   assert.equal(lowered.micro, 1.05, 'the configured range floor takes precedence when it exceeds the TP-step minimum')
   assert.equal(lowered.short, none.short, 'Short uses its own TP-step floor')
 })

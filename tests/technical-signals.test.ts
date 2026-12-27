@@ -91,9 +91,9 @@ test('adapted Trend Fade and reversal Break produce actual reversal signals',()=
 })
 
 test('Trend and Break coordinations progress independently through all stages',()=>{
- for(const stageGateMode of ['continuous-ancestors','processed-sets'] as const)for(const type of ['Trend','Break']){
+ for(const stageGateMode of ['continuous-ancestors','processed-sets'] as const)for(const type of ['Trend','Break','Micro_Break_2','Micro_TrendBreak_2','Micro_ActivityBreak_2']){
   const engine=new TradingEngine({stageGateMode,symbols:['BTC-USDT'],stageMinSamples:1,stageLastN:{base:1,main:1,real:1},stageMinPF:{base:0,main:0,real:0},catalog:{strategyTpSteps:[3],strategySlRatios:[1],strategyExitModes:['fixed'],strategyIndicationTypes:[type]},coordinations:{axis:{enabled:true,previous:1,last:1,outcome:'any'},block:{enabled:true,steps:2,ratio:.2,mode:'shared'},dca:{enabled:true,steps:2,distancePct:.1,multiplier:.2}}})
-  engine.processCandles('BTC-USDT',Array.from({length:2000},(_,i)=>bar(100+9*Math.sin(i/18),i)))
+  engine.processCandles('BTC-USDT',Array.from({length:2000},(_,i)=>({...bar(100+9*Math.sin(i/18),i),volume:type==='Micro_ActivityBreak_2'?(i%2?40:10):1})))
   const lanes=Object.values(engine.exportState().lanes)
   for(const coordination of ['normal','axis','block','dca'])for(const stage of ['base','main','real','live'])assert.ok(lanes.some(l=>l.coordination===coordination&&l.stage===stage&&l.closedCount>0),`${type}/${coordination}/${stage}`)
  }
@@ -119,10 +119,10 @@ test('Trend/Break replay and engine exits match over periods, timeframes and all
 
 test('all Trend/Break ranges remain complete and grid configuration does not truncate candidates',()=>{
  const configs=generateStrategyCatalog('grid',{strategyGeometry:'cost-ratio',strategyIndicationTypes:[...TECHNICAL_INDICATIONS],strategySignalPeriods:[10,20],strategySignalTimeframes:[1,5]})
- assert.equal(configs.length,TECHNICAL_INDICATIONS.length*29*15*3*2*2);assert.equal(new Set(configs.map(c=>c.id)).size,configs.length)
+ assert.equal(configs.length,TECHNICAL_INDICATIONS.length*30*15*3*2*2);assert.equal(new Set(configs.map(c=>c.id)).size,configs.length)
  for(const type of TECHNICAL_INDICATIONS)for(const range of ['Micro','Minimal','Short','Normal','Long','Wide'])for(const exit of ['fixed','trailing','trailing-only'])assert.ok(configs.some(c=>c.type===type&&c.range===range&&c.exitMode===exit))
  const steps=generateStrategyCatalog('grid',{strategyEnabledRanges:['Micro','Minimal','Short','Normal','Long','Wide'],strategyIndicationTypes:[...TECHNICAL_INDICATIONS],strategySignalPeriods:[10,20],strategySignalTimeframes:[1,5]})
- assert.equal(steps.length,15232);assert.equal(new Set(steps.map(c=>c.id)).size,steps.length)
+ assert.equal(steps.length,16660);assert.equal(new Set(steps.map(c=>c.id)).size,steps.length)
  for(const type of TECHNICAL_INDICATIONS)for(const range of ['Micro','Minimal','Short','Normal','Long','Wide'])for(const exit of ['fixed','bracket-trail-fixed','bracket-trail-dynamic'])assert.ok(steps.some(c=>c.type===type&&c.range===range&&c.exitMode===exit))
 })
 

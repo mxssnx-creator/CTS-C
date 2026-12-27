@@ -18,12 +18,12 @@ const walk = (count: number, start = 1_800_000_000_000): Candle[] => {
 }
 const flat = (extra: Record<string, unknown>) => ({...DEFAULTS, strategyIndicationTypes: ['MA_Cross'], strategySignalTimeframes: [1], strategySignalPeriods: [20], strategyCoreSignalPeriods: [0], stageGateMode: 'exec-branches', ...extra})
 
-test('the SL / TP limit is a saved setting: 2.5 by default, 0.5 to 4 in tenths, read back unchanged', () => {
+test('the SL / TP limit is a saved setting: 2.5 by default, 0.5 to 6 in tenths, read back unchanged', () => {
   assert.equal(DEFAULTS.strategyMaxSlTpRatio, 2.5)
   assert.equal(flatEngineSettings(validateEngineSettings({...DEFAULT_ENGINE_SETTINGS, catalog: structuredClone(STEP_ENGINE_CATALOG)}), {symbolCount: 3, historyCandles: 30240}).strategyMaxSlTpRatio, 2.5)
   assert.equal(validateConfiguration({...DEFAULTS, strategyMaxSlTpRatio: 3.3}).strategyMaxSlTpRatio, 3.3)
   assert.equal(validateConfiguration({...DEFAULTS, strategyMaxSlTpRatio: '1.8'}, {formNumbers: true}).strategyMaxSlTpRatio, 1.8)
-  for (const bad of [0.4, 4.1, 2.55, -1, Number.NaN]) assert.throws(() => validateConfiguration({...DEFAULTS, strategyMaxSlTpRatio: bad}), /ratio|valid/i, String(bad))
+  for (const bad of [0.4, 6.1, 2.55, -1, Number.NaN]) assert.throws(() => validateConfiguration({...DEFAULTS, strategyMaxSlTpRatio: bad}), /ratio|valid/i, String(bad))
   assert.equal(hydrate({strategyMaxSlTpRatio: '3.1'}).strategyMaxSlTpRatio, 3.1)
   assert.equal(hydrate({strategyMaxSlTpRatio: 'x'}).strategyMaxSlTpRatio, 2.5, 'an unreadable saved value shows the default')
   const control = {symbolCount: 3, historyCandles: 30240}
@@ -31,7 +31,7 @@ test('the SL / TP limit is a saved setting: 2.5 by default, 0.5 to 4 in tenths, 
   const {settings} = applyFlatSettings(current, {strategyMaxSlTpRatio: 1.6}, control)
   assert.equal(settings.catalog.strategyMaxSlTpRatio, 1.6)
   assert.equal(flatEngineSettings(settings, control).strategyMaxSlTpRatio, 1.6)
-  assert.throws(() => applyFlatSettings(current, {strategyMaxSlTpRatio: 4.5}, control))
+  assert.throws(() => applyFlatSettings(current, {strategyMaxSlTpRatio: 6.5}, control))
   assert.throws(() => validateEngineSettings({...DEFAULT_ENGINE_SETTINGS, catalog: {...STEP_ENGINE_CATALOG, strategyMaxSlTpRatio: 9}}), /strategyMaxSlTpRatio/)
 })
 

@@ -1,6 +1,7 @@
 import { availableParallelism } from "node:os"
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, createReadStream, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { createInterface } from "node:readline"
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
 import { createHash } from "node:crypto"
 import { TradingEngine, STAGES } from "../core/engine"
@@ -11,13 +12,39 @@ import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EndGateProof, ty
 import { endCounts, endShort } from "../core/tp-end"
 import { checkExecWindows } from "../core/last-n-grid"
 
-type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; groupSources?: boolean; detailed?: boolean; reviewBase?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
+type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; workerMemoryMb?:number; groupSources?: boolean; detailed?: boolean; reviewBase?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
 type Job = { files: string[]; family: "ordinary" | "signals"; profile: "short" | "mixed" | "full"; scenario: Scenario }
 type Totals = { closes:number; wins:number; profit:number; loss:number; fees:number; pnl:number; cashProfit:number; cashLoss:number }
 const empty = (): Totals => ({ closes:0,wins:0,profit:0,loss:0,fees:0,pnl:0,cashProfit:0,cashLoss:0 })
 type Cohort = { fit: Totals; holdout: Totals }
 const cohort = (): Cohort => ({ fit:empty(),holdout:empty() })
 const periods = ["fit","holdout"] as const
+function* jsonChunks(value:unknown):Generator<string>{
+  if(value===undefined){yield "null";return}
+  if(value===null||typeof value!=="object") { yield JSON.stringify(value)??"null";return }
+  if(Array.isArray(value)){
+    yield "["
+    for(let i=0;i<value.length;i++){if(i)yield ",";yield* jsonChunks(value[i])}
+    yield "]";return
+  }
+  yield "{"
+  let first=true
+  for(const [key,item]of Object.entries(value)){
+    if(item===undefined)continue
+    if(!first)yield ","
+    first=false;yield JSON.stringify(key);yield ":";yield* jsonChunks(item)
+  }
+  yield "}"
+}
+function writeJsonStreaming(file:string,value:unknown){
+  writeFileSync(file,"")
+  let buffer=""
+  for(const chunk of jsonChunks(value)){
+    buffer+=chunk
+    if(buffer.length>=1_000_000){appendFileSync(file,buffer);buffer=""}
+  }
+  if(buffer)appendFileSync(file,buffer+"\n")
+}
 const score = (row:Totals) => {
   const cash=describeProfitFactor(row.cashProfit,row.cashLoss,row.closes)
   return {...row,...describeProfitFactor(row.profit,row.loss,row.closes),cashProfitFactor:cash.profitFactor,cashPfState:cash.pfState}
@@ -76,10 +103,13 @@ function run({files,family,profile,scenario}: Job) {
   const tapeMinutes = scenario.tapeMinutes ?? 5760
   const inputs=files.map(file=>{
     const symbol=file.split("/").at(-1)!.replace(".json",""), bytes=readFileSync(file)
-    const bars=JSON.parse(bytes.toString()) as Candle[]
-    if(bars.length!==tapeMinutes)throw new Error(`Expected ${tapeMinutes} minute bars for ${symbol}`)
+    const sourceBars=JSON.parse(bytes.toString()) as Candle[]
+    if(sourceBars.length<tapeMinutes)throw new Error(`Expected at least ${tapeMinutes} minute bars for ${symbol}`)
+    // When a source tape is longer than the requested study, use its latest
+    // contiguous window so warmup and scored periods remain aligned by symbol.
+    const bars=sourceBars.slice(-tapeMinutes)
     if(bars.some((bar,index)=>bar.timestamp!==bars[0].timestamp+index*60_000||bar.timestamp%60_000!==0))throw new Error(`Incomplete minute tape for ${symbol}`)
-    return {symbol,bars,tape:{firstClose:bars[0].timestamp,lastClose:bars.at(-1)!.timestamp,sha256:createHash("sha256").update(bytes).digest("hex")}}
+    return {symbol,bars,tape:{firstClose:bars[0].timestamp,lastClose:bars.at(-1)!.timestamp,sha256:createHash("sha256").update(JSON.stringify(bars)).digest("hex")}}
   })
   const [{bars,tape}]=inputs, symbols=inputs.map(input=>input.symbol)
   const symbol=symbols.length===1?symbols[0]:"market"
@@ -129,9 +159,18 @@ function run({files,family,profile,scenario}: Job) {
   const awaitingMirror = new Map<string,Readonly<ClosedTrade>>()
   let crossingCloses = 0, fundedClosed = 0
   const decisions:Record<string,Record<string,number>>={}
+  const decisions4h:Record<string,Record<string,number>>={}
+  const baseSets=new Map<string,{id:string;config:string;type?:string;source?:string;range?:string;tpStep?:number;slStep?:number;slRatio?:number;side:string;coordination:string;count:number;pf:number;floor:number;policy:string}>()
+  const validatedSets=new Map<string,{stage:string;id:string;config:string;type?:string;source?:string;range?:string;tpStep?:number;slStep?:number;slRatio?:number;side:string;coordination:string;count:number;pf:number;floor:number;policy:string;drawdown:number|null;maxDrawdown:number|null}>()
+  const setOutcomes:Record<string,{gateStage:string;resultStage:string;setId:string;config:string;type?:string;source?:string;range?:string;tpStep?:number;slStep?:number;slRatio?:number;side:string;coordination:string;count:number;gatePf:number;gatePfMin:number;gatePfMax:number;minPF:number;minPFMin:number;minPFMax:number;gateProofs:number;policy:string;drawdown:number|null;maxDrawdown:number|null;closes:number;wins:number;profit:number;loss:number;cashProfit:number;cashLoss:number;pnl:number;fees:number}>={}
+  const laneRows:Record<string,{post:number;g:number;l:number;cg:number;cl:number}>={}
   engine.observeStageDecisions(({stage,reason,timestamp})=>{
     const row=decisions[(timestamp<from?"warmup":timestamp<split?"fit":"holdout")+"/"+stage]??={}
     row[reason]=(row[reason]??0)+1
+    const bucket=Math.floor(timestamp/(4*3_600_000))*4*3_600_000
+    const period=timestamp<from?"warmup":timestamp<split?"fit":"holdout"
+    const fourHour=decisions4h[`${bucket}/${period}/${stage}`]??={}
+    fourHour[reason]=(fourHour[reason]??0)+1
   })
   engine.observeStageCloses(trade=>{
     let signed: ReturnType<typeof signedWindow>[] | undefined
@@ -187,6 +226,55 @@ function run({files,family,profile,scenario}: Job) {
       if(trade.executed)record(continuationFunded[period])
     }
     const progression = trade.executed ? trade.executionProof : trade.progressionProof
+    const ownProof=trade.stage==="live"?undefined:trade.progressionProof
+    if(ownProof?.stage===trade.stage&&ownProof.qualified&&ownProof.profitFactor!==null){
+      const [,proofSymbol,config,side,coordination,stage]=JSON.parse(ownProof.laneId) as [string,string,string,string,string,string]
+      if(proofSymbol!==trade.symbol||stage!==trade.stage||side!==trade.direction||coordination!==trade.coordination)
+        throw new Error(`Stage set proof does not match ${trade.id}`)
+      const sourceConfig=sources?.get(config)
+      if(!validatedSets.has(ownProof.laneId))validatedSets.set(ownProof.laneId,{stage,id:ownProof.laneId,config,
+        type:sourceConfig?.type,source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,side,coordination,
+        count:ownProof.count,pf:ownProof.profitFactor,floor:ownProof.minPF,policy:ownProof.blockPolicyKey??"direct",
+        drawdown:ownProof.drawdownPct??null,maxDrawdown:ownProof.maxDrawdownPct??null})
+    }
+    const proofList=[...(trade.admission??[]),...(ownProof&&!trade.admission?.some(gate=>gate.laneId===ownProof.laneId)?[ownProof]:[])]
+    const resultStage=trade.stage==="live"&&trade.executed?"executed":trade.stage
+    for(const gate of proofList){
+      if(!gate.qualified||gate.profitFactor===null)continue
+      const [,proofSymbol,config,side,coordination,stage]=JSON.parse(gate.laneId) as [string,string,string,string,string,string]
+      if(proofSymbol!==trade.symbol||side!==trade.direction)throw new Error(`Set outcome proof does not match ${trade.id}`)
+      const sourceConfig=sources?.get(config)
+      const key=JSON.stringify([gate.laneId,resultStage])
+      const row=setOutcomes[key]??={gateStage:stage,resultStage,setId:gate.laneId,config,type:sourceConfig?.type,
+        source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,
+        side,coordination,count:gate.count,gatePf:0,gatePfMin:gate.profitFactor,gatePfMax:gate.profitFactor,minPF:0,minPFMin:gate.minPF,minPFMax:gate.minPF,gateProofs:0,policy:gate.blockPolicyKey??"direct",
+        drawdown:gate.drawdownPct??null,maxDrawdown:gate.maxDrawdownPct??null,closes:0,wins:0,profit:0,loss:0,cashProfit:0,cashLoss:0,pnl:0,fees:0}
+      if(row.gateStage!==stage||row.setId!==gate.laneId||row.count!==gate.count)
+        throw new Error(`Set outcome identity changed for ${trade.id}`)
+      row.gatePf=(row.gatePf*row.gateProofs+gate.profitFactor)/(row.gateProofs+1)
+      row.minPF=(row.minPF*row.gateProofs+gate.minPF)/(row.gateProofs+1)
+      row.gatePfMin=Math.min(row.gatePfMin,gate.profitFactor);row.gatePfMax=Math.max(row.gatePfMax,gate.profitFactor)
+      row.minPFMin=Math.min(row.minPFMin,gate.minPF);row.minPFMax=Math.max(row.minPFMax,gate.minPF);row.gateProofs++
+      row.closes++;row.wins+=Number(trade.netReturnPct>0);row.profit+=Math.max(0,trade.netReturnPct);row.loss+=Math.max(0,-trade.netReturnPct)
+      row.cashProfit+=Math.max(0,trade.netPnl);row.cashLoss+=Math.max(0,-trade.netPnl);row.pnl+=trade.netPnl;row.fees+=trade.cost
+    }
+    const baseProof=trade.stage==="base"?trade.progressionProof:trade.admission?.find(gate=>gate.stage==="base")
+    if(baseProof?.stage==="base"&&baseProof.qualified&&baseProof.profitFactor!==null){
+      const [,proofSymbol,config,side,coordination,stage]=JSON.parse(baseProof.laneId) as [string,string,string,string,string,string]
+      if(proofSymbol!==trade.symbol||stage!=="base"||side!==trade.direction)
+        throw new Error(`Base set proof does not match ${trade.id}`)
+      const sourceConfig=sources?.get(config)
+      if(!baseSets.has(baseProof.laneId))baseSets.set(baseProof.laneId,{id:baseProof.laneId,config,
+        type:sourceConfig?.type,source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,side,coordination,
+        count:baseProof.count,pf:baseProof.profitFactor,floor:baseProof.minPF,policy:baseProof.blockPolicyKey??"direct"})
+      if(trade.stage==="base"&&trade.progressionProof){
+        const key=[period==="holdout"?0:1,"base",config,side,coordination].join("|")
+        const row=laneRows[key]??={post:0,g:0,l:0,cg:0,cl:0}
+        row.post++
+        row.g+=Math.max(0,trade.netReturnPct);row.l+=Math.max(0,-trade.netReturnPct)
+        row.cg+=Math.max(0,trade.netPnl);row.cl+=Math.max(0,-trade.netPnl)
+      }
+    }
     if (progression && trade.stage!=="live") {
       record(postStages[trade.stage][period])
       const {key} = signed?.at(-1) ?? signedWindow(trade,progression)
@@ -257,7 +345,9 @@ function run({files,family,profile,scenario}: Job) {
       if(!lane.qualified||lane.count!==lane.required||lane.profitFactor===null||lane.profitFactor<lane.minPF)
         throw new Error(`Invalid Base qualification for ${lane.id}`)
       return {id:lane.id,configId:lane.configId,geometry:lane.configId.split(".branch2",1)[0],symbol:lane.symbol,
-        side:lane.direction,coordination:lane.coordination,count:lane.count,pf:lane.profitFactor,pfState:lane.pfState,minPF:lane.minPF}
+        side:lane.direction,coordination:lane.coordination,count:lane.count,pf:lane.profitFactor,pfState:lane.pfState,minPF:lane.minPF,
+        type:sources?.get(lane.configId)?.type,source:sources?.get(lane.configId)?.indicationSourceId??sources?.get(lane.configId)?.type,
+        range:sources?.get(lane.configId)?.range,tpStep:sources?.get(lane.configId)?.tpStep,slStep:sources?.get(lane.configId)?.slStep}
     }) : undefined
   const executed = snapshot.stages.find(row=>row.stage==="exec")!.executed!
   const pendingMirrors=snapshot.positions.filter(position=>position.stage==="live"&&position.executed)
@@ -286,7 +376,7 @@ function run({files,family,profile,scenario}: Job) {
   }))
   return { symbol, ms:performance.now()-start, heapMiB:process.memoryUsage().heapUsed/2**20,
     tape,...(scenario.market&&{tapes:Object.fromEntries(inputs.map(input=>[input.symbol,input.tape]))}),
-    baseReview,blockRounds,decisions,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
+    baseReview,baseSets:[...baseSets.values()],validatedSets:[...validatedSets.values()],setOutcomes,laneRows,blockRounds,decisions,decisions4h,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
     enoughSamples:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentEnoughSamples])),
     baseCandidates:snapshot.stages[0].baseCandidates,
     open:snapshot.positions.filter(position=>position.stage==="live"&&position.executed&&position.openedAt>=from).length,
@@ -297,8 +387,9 @@ function run({files,family,profile,scenario}: Job) {
 
 async function main() {
   const [directory,output,profileText="short",familyText="ordinary",countText="50",workersText="2",scenarioFile] = process.argv.slice(2)
+  const resume=process.argv.includes("--resume")
   if (!directory || !output || !["short","mixed","full"].includes(profileText) || !["ordinary","signals"].includes(familyText)) {
-    throw new Error("Usage: replay-exec-stages <tape directory> <results.json> [short|mixed|full] [ordinary|signals] [symbol count] [workers] [scenario.json]")
+    throw new Error("Usage: replay-exec-stages <tape directory> <results.json> [short|mixed|full] [ordinary|signals] [symbol count] [workers] [scenario.json] [--resume]")
   }
   const symbolCount = Number(countText), workerCount = Number(workersText)
   if (![symbolCount,workerCount].every(value=>Number.isSafeInteger(value)&&value>0)) throw new Error("Invalid replay symbol or worker count")
@@ -309,17 +400,26 @@ async function main() {
   if (!Number.isSafeInteger(tapeMinutes) || !Number.isSafeInteger(warmupMinutes) || warmupMinutes < 1 || warmupMinutes >= tapeMinutes ||
       !Number.isSafeInteger(fitMinutes) || fitMinutes < 0 || warmupMinutes + fitMinutes > tapeMinutes) throw new Error("Invalid chronological replay slices")
   if(scenario.market!==undefined&&typeof scenario.market!=="boolean")throw new Error("Invalid market replay mode")
+  if(scenario.workerMemoryMb!==undefined&&(!Number.isSafeInteger(scenario.workerMemoryMb)||scenario.workerMemoryMb<512||scenario.workerMemoryMb>4096))throw new Error("Replay worker memory must be between 512 and 4096 MiB")
   const paths=files.map(file=>join(directory,file))
   const jobs = (scenario.market?[paths]:paths.map(file=>[file])).map(files=>({files,family:familyText as Job["family"],profile:profileText as Job["profile"],scenario}))
   const fullDuration = performance.now()
   const results: ReturnType<typeof run>[] = []
-  writeFileSync(output+".ndjson","")
+  const ndjsonPath=output+".ndjson"
+  if(resume&&existsSync(ndjsonPath)){
+    const stream=createInterface({input:createReadStream(ndjsonPath),crlfDelay:Infinity})
+    for await(const line of stream)if(line.trim())results.push(JSON.parse(line) as ReturnType<typeof run>)
+  }else writeFileSync(ndjsonPath,"")
+  const completed=new Set(results.map(result=>result.symbol))
+  if(resume){
+    for(let i=jobs.length-1;i>=0;i--)if(jobs[i].files.every(file=>completed.has(file.split("/").at(-1)!.replace(".json",""))))jobs.splice(i,1)
+  }
   const workers = Math.min(jobs.length,workerCount,availableParallelism())
   await Promise.all(Array.from({length:workers},async()=>{
     while (jobs.length) {
       const job = jobs.shift()!
       const result = await new Promise<ReturnType<typeof run>>((resolve,reject)=>{
-        const worker = new Worker(new URL(import.meta.url),{workerData:job,resourceLimits:{maxOldGenerationSizeMb:1024}})
+        const worker = new Worker(new URL(import.meta.url),{workerData:job,resourceLimits:{maxOldGenerationSizeMb:scenario.workerMemoryMb??1024}})
         let observation: ReturnType<typeof run> | undefined
         worker.once("message",result=>{observation=result})
         worker.once("error",reject)
@@ -329,7 +429,7 @@ async function main() {
         })
       })
       results.push(result)
-      appendFileSync(output+".ndjson",JSON.stringify(result)+"\n")
+      appendFileSync(ndjsonPath,JSON.stringify(result)+"\n")
       process.stderr.write(`${result.symbol} ${Math.round(result.ms)} ms · ${result.lanes.exec} Exec Sets · ${result.stages.executed.fit.closes}/${result.stages.executed.holdout.closes} scored closes\n`)
     }
   }))
@@ -338,15 +438,41 @@ async function main() {
   const postSigns:Record<string,Cohort> = {}, executedSigns:Record<string,Cohort> = {}
   const blockRounds:Record<string,Cohort> = {}
   const detail:Record<string,Cohort> = {}, hourly:Record<string,Cohort> = {}, detailCatalog = new Set<string>()
+  const decisions4h:Record<string,Record<string,number>>={}
+  const baseSets=new Map<string,(typeof results)[number]["baseSets"][number]>()
+  const validatedSets=new Map<string,(typeof results)[number]["validatedSets"][number]>()
+  const baseReview=new Map<string,NonNullable<(typeof results)[number]["baseReview"]>[number]>()
+  const setOutcomes:Record<string,(typeof results)[number]["setOutcomes"][string]>={}
+  const laneRows:Record<string,{post:number;g:number;l:number;cg:number;cl:number}>={}
   const shortCoverage:Record<string,{sets:number;ready:number}> = {}
   const shortUnique:Record<string,{fit:number;holdout:number}> = {}
   // Worker completion order must not change floating-point sums across repeated replays.
   results.sort((a,b)=>a.symbol.localeCompare(b.symbol))
   for (const result of results) {
+    for (const item of result.baseSets) baseSets.set(item.id,item)
+    for (const item of result.validatedSets) validatedSets.set(item.id,item)
+    for (const item of result.baseReview??[]) baseReview.set(item.id,item)
+    for (const [key,row] of Object.entries(result.setOutcomes)) {
+      const target=setOutcomes[key]??={...row,gatePf:0,minPF:0,gatePfMin:row.gatePfMin,gatePfMax:row.gatePfMax,minPFMin:row.minPFMin,minPFMax:row.minPFMax,gateProofs:0,closes:0,wins:0,profit:0,loss:0,cashProfit:0,cashLoss:0,pnl:0,fees:0}
+      target.gatePf=(target.gatePf*target.gateProofs+row.gatePf*row.gateProofs)/(target.gateProofs+row.gateProofs)
+      target.minPF=(target.minPF*target.gateProofs+row.minPF*row.gateProofs)/(target.gateProofs+row.gateProofs)
+      target.gateProofs+=row.gateProofs;target.gatePfMin=Math.min(target.gatePfMin,row.gatePfMin);target.gatePfMax=Math.max(target.gatePfMax,row.gatePfMax)
+      target.minPFMin=Math.min(target.minPFMin,row.minPFMin);target.minPFMax=Math.max(target.minPFMax,row.minPFMax)
+      target.closes+=row.closes;target.wins+=row.wins;target.profit+=row.profit;target.loss+=row.loss
+      target.cashProfit+=row.cashProfit;target.cashLoss+=row.cashLoss;target.pnl+=row.pnl;target.fees+=row.fees
+    }
+    for (const [key,row] of Object.entries(result.laneRows)) {
+      const target=laneRows[key]??={post:0,g:0,l:0,cg:0,cl:0}
+      target.post+=row.post;target.g+=row.g;target.l+=row.l;target.cg+=row.cg;target.cl+=row.cl
+    }
     merge(blockRounds,result.blockRounds)
     merge(stages,result.stages); merge(variants,result.variants); merge(groups,result.groups)
     merge(postStages,result.postStages); merge(shortBooks,result.shortBooks); merge(shortAccepted,result.shortAccepted)
     merge(postSigns,result.postSigns); merge(executedSigns,result.executedSigns)
+    for(const [key,reasons]of Object.entries(result.decisions4h)){
+      const target=decisions4h[key]??={}
+      for(const [reason,count]of Object.entries(reasons))target[reason]=(target[reason]??0)+count
+    }
     if (result.detail && result.hourly) {
       merge(detail,result.detail)
       merge(hourly,result.hourly)
@@ -373,17 +499,23 @@ async function main() {
   const rank = Object.entries(variants).filter(([,row])=>row.fit.closes>=30)
     .sort(([,a],[,b])=>score(b.fit).profitFactor-score(a.fit).profitFactor).slice(0,10)
     .map(([config,row])=>({config,fit:score(row.fit),holdout:score(row.holdout)}))
-  writeFileSync(output,JSON.stringify({
-    profile:profileText,family:familyText, symbols:files.length,workers,durationMs:performance.now()-fullDuration,
+  writeJsonStreaming(output,{
+    profile:profileText,family:familyText, symbols:files.length,workers,workerMemoryMb:scenario.workerMemoryMb??1024,durationMs:performance.now()-fullDuration,
     warmupMinutes, fitMinutes, holdoutMinutes:tapeMinutes-warmupMinutes-fitMinutes, settings:scenario.settings,
     blockRounds:scoredCohorts(blockRounds),
     stages:scoredCohorts(stages),postStages:scoredCohorts(postStages),groups:scoredCohorts(groups),
     signedWindows:{postStage:scoredCohorts(postSigns),executedByAncestor:scoredCohorts(executedSigns)},
+    decisions4h,
+    baseSets:[...baseSets.values()].sort((a,b)=>a.id.localeCompare(b.id)),
+    validatedSets:[...validatedSets.values()].sort((a,b)=>a.id.localeCompare(b.id)),
+    baseReview:[...baseReview.values()].sort((a,b)=>a.id.localeCompare(b.id)),
+    setOutcomes,
+    laneRows,
     ...(scenario.detailed&&{detailCatalog:[...detailCatalog].sort(),details:scoredCohorts(detail),hourly:scoredCohorts(hourly)}),
     execShort:{coverage:shortCoverage,book:scoredCohorts(shortBooks),accepted:scoredCohorts(shortAccepted),unique:shortUnique},
     unique:Object.fromEntries(periods.map(period=>[period,distinctReturns[period].closed])),
     distinctReturns,rank,results,
-  },null,2)+"\n")
+  })
 }
 
 if (isMainThread) void main()

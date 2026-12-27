@@ -6,7 +6,7 @@ import json
 import re
 import sys
 
-GEOMETRY = re.compile(r"v5_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)")
+GEOMETRY = re.compile(r"v[45]_(.+)_([^_]+)_tp(\d+)_sl(\d+)_(.+)")
 
 
 def screen(paths):
@@ -16,10 +16,16 @@ def screen(paths):
     sources = {}
     reviewed = set()
     cohort = None
+    inputs = []
     for path in paths:
         with open(path, encoding="utf-8") as stream:
-            run = json.load(stream)
-        signature = [run.get(k) for k in ('coord', 'plan', 'lookbacks', 'endWindow', 'autoPf',
+            document = json.load(stream)
+        if isinstance(document.get('results'), list):
+            inputs.extend((run, document) for run in document['results'])
+        else:
+            inputs.append((document, document))
+    for run, envelope in inputs:
+        signature = [envelope.get(k) for k in ('coord', 'plan', 'lookbacks', 'endWindow', 'autoPf',
                                           'minStageSamples', 'warmup', 'split', 'control', 'end', 'firstClose',
                                           'widthGate', 'gateStages', 'tpEndWindows', 'tp15Steps', 'windowBook', 'axisReference', 'candleCount')]
         if cohort is not None and cohort != signature:
@@ -41,8 +47,11 @@ def screen(paths):
             identity = (run['symbol'], item['config'], item['side'], coord(item))
             if identity in passed and any(row['id'] == item['id'] for row in passed[identity]):
                 raise ValueError('Duplicate Base evidence')
-            if not (item['count'] > 0 and item['profit'] > 0 and item['loss'] >= 0 and
-                    item['floor'] >= 1 and item['profit'] >= item['floor'] * item['loss']):
+            gate_pf = item.get('pf')
+            exact_totals = 'profit' in item and 'loss' in item
+            valid_pf = (item['profit'] > 0 and item['loss'] >= 0 and item['profit'] >= item['floor'] * item['loss']) if exact_totals else (
+                isinstance(gate_pf, (int, float)) and gate_pf >= item['floor'])
+            if not (item['count'] > 0 and item['floor'] > 0 and item.get('qualified', True) and valid_pf):
                 raise ValueError('Invalid Base evidence')
             if not GEOMETRY.fullmatch(item['config'].split('.branch2.')[0]):
                 raise ValueError(item['config'])
@@ -81,10 +90,15 @@ def screen(paths):
         match = GEOMETRY.fullmatch(geometry)
         indication, step_range, tp, sl, _ = match.groups()
         sets = passed[(symbol, config, direction, coordination)]
-        gain = sum(x['profit'] for x in sets)
-        loss = sum(x['loss'] for x in sets)
-        gate = gain / loss if loss else 'no losses' if gain else ''
-        yield [indication, step_range, tp, sl, geometry, config, direction,
+        stop = sets[0].get('slRatio', sl) if sets else sl
+        if sets and all('pf' in x for x in sets):
+            weight = sum(max(1, int(x.get('count', 1))) for x in sets)
+            gate = sum(x['pf'] * max(1, int(x.get('count', 1))) for x in sets) / weight
+        else:
+            gain = sum(x['profit'] for x in sets)
+            loss = sum(x['loss'] for x in sets)
+            gate = gain / loss if loss else 'no losses' if gain else ''
+        yield [indication, step_range, tp, stop, geometry, config, direction,
                'first' if fold == 0 else 'second', symbol, len(sets), gate,
                min((x['floor'] for x in sets), default=''), max((x['floor'] for x in sets), default=''),
                row['post'], row['g'] / row['l'] if row['l'] else None,
@@ -97,7 +111,7 @@ if __name__ == '__main__':
     parser.add_argument('paths', nargs='+')
     args = parser.parse_args()
     writer = csv.writer(sys.stdout)
-    writer.writerow(['Indication', 'Range', 'TP', 'SL', 'Geometry', 'Exact branch config', 'Direction', 'Fold', 'Symbol',
+    writer.writerow(['Indication', 'Range', 'TP', 'SL step / ratio', 'Geometry', 'Exact branch config', 'Direction', 'Fold', 'Symbol',
                      'Valid Base sets', 'Base PF', 'Floor min', 'Floor max',
                      'Later closes', 'Later PF', 'Later cash PF', 'Default review', 'Coordination', 'Source'])
     writer.writerows(screen(args.paths))

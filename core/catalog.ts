@@ -1,4 +1,5 @@
 import { checkTpTiming } from "./tp-timing"
+import { checkTpStepMaxWindowDrawdownPct } from "./stage-pf"
 import { ensembleSelectionIndex } from "./ensemble-selection"
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_BY_ID, REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
@@ -20,7 +21,7 @@ import preset from "../research-data/exec-dca-trend-preset.json"
 import { EXEC_PROFILES, STEP_PROFILE_PRESET, execProfileEnabled } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
 import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog"
-import { checkMaxSlTpRatio, checkStepExitModes, checkStepSettings, isBracketTrail, slWithinCap, strategyGeometry, stepDistances, stepGeometries, stepModeCode, type StepExitMode, type StepGeometry } from "./step-geometry"
+import { checkMaxSlTpRatio, checkStepExitModes, checkStepSettings, isBracketTrail, SL_RATIO_DOMAIN, slWithinCap, strategyGeometry, stepDistances, stepGeometries, stepModeCode, type StepExitMode, type StepGeometry } from "./step-geometry"
 
 export const STRATEGY_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const
 /** Relate is its own indication family. It is not part of the legacy `INDICATIONS` list, so research catalogs that spread that list stay unchanged. */
@@ -114,10 +115,10 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   if(!periods.length||periods.some(p=>![10,14,20,40,60].includes(p))||!timeframes.length||timeframes.some(t=>!SIGNAL_TIMEFRAMES.some(tf=>tf===t)))throw new Error('Unsupported signal periods or timeframes')
   const commonPeriods=values(settings,"strategyCoreSignalPeriods",[0]).map(Number)
   if (!commonPeriods.length||commonPeriods.some(p=>!CORE_SIGNAL_PERIODS.some(period=>period===p))) throw new Error("Unsupported common indication periods")
-  const steps = stepMode ? [] : [...new Set(values(settings, "strategyTpSteps", Array.from({length: 29}, (_, i) => i + 2)).map(Number))]
-  if (steps.some(step => !Number.isInteger(step) || step < 2 || step > 30)) throw new Error("strategyTpSteps must contain integers 2..30")
+  const steps = stepMode ? [] : [...new Set(values(settings, "strategyTpSteps", Array.from({length: 30}, (_, i) => i + 1)).map(Number))]
+  if (steps.some(step => !Number.isInteger(step) || step < 1 || step > 30)) throw new Error("strategyTpSteps must contain integers 1..30")
   const ratios = stepMode ? [] : [...new Set(values(settings, "strategySlRatios", Array.from({length: 15}, (_, i) => (i + 2) / 10)).map(Number))]
-  if (ratios.some(r => !Number.isFinite(r) || r < .2 || r > 2.2 || Math.abs(r * 10 - Math.round(r * 10)) > 1e-9)) throw new Error("strategySlRatios must be 0.2..2.2 in steps of 0.1")
+  if (ratios.some(r => !SL_RATIO_DOMAIN.some(allowed=>Math.abs(allowed-r)<1e-9))) throw new Error("strategySlRatios must use the selectable 0.1–2.2 SL ratios")
   const price = stepMode ? { enabled: false, stops: [], trails: [] } as ReturnType<typeof priceProtection> : priceProtection(settings)
   const stepSettings = stepMode ? checkStepSettings(settings) : undefined
   const windowVariants = lastNVariants(checkLastNGrid(settings.strategyLastNGrid))
@@ -132,7 +133,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   const tpFactor=factor('strategyTpFactor'),slFactor=factor('strategySlFactor'),trailRatio=factor('strategyTrailRatio'),microTrailRatio=factor('microTrailRatio',.5),holdFactor=factor('holdTimeFactor')
   if (stepMode && (tpFactor !== 1 || slFactor !== 1 || trailRatio !== 1)) throw new Error("strategyTpFactor, strategySlFactor and strategyTrailRatio scale the cost-ratio geometry; the step geometry takes its distances only from the step lists")
   const microDistance=(key:string,fallback:number)=>{const value=Number(settings[key]??fallback);if(!Number.isFinite(value)||value<0||value>10)throw new Error(`Invalid ${key}`);return value}
-  const microMinSl=microDistance('microMinSlDistancePct',.1)/100,microMinTrail=microDistance('microMinTrailDistancePct',.05)
+  const microMinSl=microDistance('microMinSlDistancePct',.01)/100,microMinTrail=microDistance('microMinTrailDistancePct',.05)
   const maxSlTp = checkMaxSlTpRatio(settings.strategyMaxSlTpRatio)
   const selectedSources=values(settings,'strategyIndicationSources',stepMode?[...DEFAULT_TACTIC_PICK,...DEFAULT_INVERSE_PICK]:[...DEFAULT_TACTIC_SOURCES,...DEFAULT_INVERSE_SOURCES]).map(String)
   const sourceKinds=new Map<string,string>([...PORTED_CATALOG,...RESEARCH_TACTIC_SOURCES,...INVERSE_CONTINUATION_SOURCES,...REVERSAL_SOURCES,...TREND_BREAKOUT_SOURCES,...RELATE_SOURCES,...FAMILY_TACTIC_SOURCES].map(s=>[s.id,s.kind]))
@@ -146,8 +147,9 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
     const [source, pairRange] = pair.split("|")
     if (source && LOW_RANGE_ID_SET.has(source)) lowRangePairRanges.add(pairRange)
   }
-  const maxWindowDrawdownPct=Number(settings.signalsMaxWindowDrawdownPct??3)
-  if(!Number.isFinite(maxWindowDrawdownPct)||maxWindowDrawdownPct<0||maxWindowDrawdownPct>50)throw Error('Invalid Signals return drawdown limit')
+  const signalsMaxWindowDrawdownPct=Number(settings.signalsMaxWindowDrawdownPct??3)
+  if(!Number.isFinite(signalsMaxWindowDrawdownPct)||signalsMaxWindowDrawdownPct<0||signalsMaxWindowDrawdownPct>50)throw Error('Invalid Signals return drawdown limit')
+  const maxDrawdownByTp=checkTpStepMaxWindowDrawdownPct(settings.tpStepMaxWindowDrawdownPct??{})
   const sourceList=(type:string)=>type==='Signals'?signalsSources:type==='Low-Range'?lowRangeSources:type==='Relate'?selectedSources.filter(id=>sourceKinds.get(id)==='relate'):(["Tactic","Inverse","Trend-Reversal"].includes(type))?selectedSources.filter(id=>sourceKinds.get(id)===type.toLowerCase()):[undefined]
   for(const type of types)if(!sourceList(type).length)throw new Error(`Choose at least one ${type} source`)
   const periodsByType = new Map(types.map(type=>[type,indicationPeriods(type,periods,commonPeriods)]))
@@ -172,7 +174,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
   } else {
     const variants = new Map(ranges.map(range => [range, protectionVariants(range,
       modes.filter(mode => mode === "fixed" || strategyProcessing(settings, { range }).trailing),
-      ratios, price, microDistance('microMinSlDistancePct', .1), microMinTrail)]))
+      ratios, price, microDistance('microMinSlDistancePct', .01), microMinTrail)]))
     for (const step of steps) for(const range of [strategyRangeForStep(step),...(step<=8?["Low-Range" as const]:[])]) {
       if (ranges.includes(range)) cells.push({ range, step, geometries: variants.get(range)! })
     }
@@ -190,6 +192,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       ? types : types.filter(type => type !== "Low-Range")
     for (const type of applicableTypes) for (const indicationSourceId of sourceList(type)) for (const geometry of geometries) {
      const exitMode = geometry.exitMode
+     const maxWindowDrawdownPct=maxDrawdownByTp[String(step)]??(type==='Signals'?signalsMaxWindowDrawdownPct:undefined)
      const stopPct = "stopPct" in geometry ? geometry.stopPct : undefined, trailPct = "trailPct" in geometry ? geometry.trailPct : undefined
      const stepGeometry = "tpStep" in geometry ? geometry : undefined
      if (winningPairSet && stepGeometry && !winningPairSet.has(`${indicationSourceId}|${range}|${stepGeometry.tpStep}|${stepGeometry.slStep}`)) continue
@@ -215,7 +218,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       const autoPfFloor=distancePf?Math.max(1.01,Math.min(autoPfMax,1+Math.floor(takeprofit*1000+1e-9)/10*autoPfRatio)):undefined
       const cash = settings.cashPfGates === true
       const timed = stepMode && settings.adaptiveSetTiming === true
-      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(timingRule?["tp-timing-v1",timingRule]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(type==='Signals'?['signals-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
+      const economics = createHash("sha256").update(JSON.stringify([type, takeprofit, stoploss, cost, maxHoldMinutes, lookback, exitMode,trailDistancePct, "ratcheted-trailing-v2",...(distances?["steps-v1",stepSettings!.unitPct,stepSettings!.addsCosts,distances.trailStartPct??0,distances.trailRatio??0]:[]),...(indicationSourceId?[indicationSourceId]:[]),...(timeframe!==1||technical||ported?[timeframe,'closed-ohlcv-v1']:[]),autoPfFloor,...(cash?["cash-gate-v1"]:[]),...(timed?["set-timing-v1"]:[]),...(timingRule?["tp-timing-v1",timingRule]:[]),...(adaptivePf?["set-auto-pf-v1",adaptivePf]:[]),...(maxWindowDrawdownPct!==undefined&&maxWindowDrawdownPct>0?['window-risk-v1',maxWindowDrawdownPct]:[])])).digest("hex").slice(0, 20)
       const distanceId = stepGeometry ? `sl${stepGeometry.slStep}` : stopPct === undefined ? `sl${Math.round(ratio * 10)}` : `sp${distanceKey(stopPct)}_gp${distanceKey(trailPct!)}`
       const id = stepGeometry ? `v5_${type}_${range}_tp${step}_${distanceId}_${stepModeCode(stepGeometry)}_${economics}` : `v4_${type}_${range}_tp${step}_${distanceId}_${exitMode}_${economics}`
       if (expanded && configs.length + windowVariants.length > EXPANDED_CATALOG_MAX) {
@@ -224,7 +227,7 @@ export function generateStrategyCatalog(connectionId: string, settings: Record<s
       for (const stageLastN of windowVariants) configs.push({
         id: stageLastN ? `${id}_n${stageLastN.base ?? 0}-${stageLastN.main ?? 0}-${stageLastN.real ?? 0}` : id,
         ...(stageLastN ? { stageLastN } : {}), connectionId, createdAt: now, enabled: true, catalogVersion: stepGeometry ? 5 : 4,
-        type, ...(cash?{cashPfGates:true}:{}), ...(timed?{adaptiveTiming:true}:{}), ...(timingRule?{timingRule}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(type==='Signals'&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
+        type, ...(cash?{cashPfGates:true}:{}), ...(timed?{adaptiveTiming:true}:{}), ...(timingRule?{timingRule}:{}), ...(autoPfFloor!==undefined?{autoPfFloor}:{}), ...(adaptivePf?{autoPfPolicy:adaptivePf}:{}), ...(maxWindowDrawdownPct!==undefined&&maxWindowDrawdownPct>0?{maxWindowDrawdownPct}:{}), ...(indicationSourceId?{indicationSourceId}:{}), range, tpStep: step, slRatio: ratio, exitMode,
         ...(stepGeometry ? { slStep: stepGeometry.slStep, stepUnitPct: stepSettings!.unitPct, ...(distances!.trailStartPct !== undefined ? { trailStartPct: distances!.trailStartPct } : {}), ...(distances!.trailRatio !== undefined ? { trailRatio: distances!.trailRatio } : {}) } : {}),
         // Indicator lookback is separate from the cost-distance step.
         position_cost_step: lookback,

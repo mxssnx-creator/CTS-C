@@ -71,7 +71,14 @@ test("Auto PF provenance survives checkpoint restart and children need fresh pro
     const lane = engine.snapshot().lanes.find(lane=>lane.id===proof.laneId)!
     assert.ok(lane.autoPf)
     const config=generateStrategyCatalog("test",catalog)[0]
-    assert.equal(proof.minPF,Math.max(stageMinimumPf(config,stage,engine.settings),autoPfMinimum(config.autoPfPolicy,proof.autoPf)))
+    const stageFloor=stageMinimumPf(config,stage,engine.settings)
+    const lowTpBase=stage==="base"&&config.tpStep!>=1&&config.tpStep!<=4&&stageFloor<1
+    const policy=config.autoPfPolicy!
+    const base=lowTpBase?Math.min(policy.fallback,stageFloor):policy.fallback
+    const adjusted=proof.autoPf?.mode==="set-history"
+      ?Math.min(policy.cap,base+policy.adjustment*Math.max(0,base-(proof.autoPf.loss?proof.autoPf.profit/proof.autoPf.loss:proof.autoPf.profit?base:1)))
+      :base
+    assert.equal(proof.minPF,lowTpBase?Math.max(stageFloor,adjusted):Math.max(stageFloor,autoPfMinimum(policy,proof.autoPf)))
   }
   const store = new StateStore(":memory:")
   try {

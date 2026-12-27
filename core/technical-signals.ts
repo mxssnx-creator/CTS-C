@@ -87,6 +87,20 @@ export function technicalSignal(state:SignalState,bar:Candle,type:string,period:
         if(short && bar.close<prior.low && location<=.15)signal='short'
       }
     }
+    // Two completed bars define the shortest Micro breakout channel. Keep the
+    // current candle out of the reference so a wick cannot move its own gate.
+    // The signal uses the close and candle location; variants add trend and
+    // observed-activity confirmation independently.
+    if((type==='Micro_Break_2'||type==='Micro_TrendBreak_2'||type==='Micro_ActivityBreak_2')&&atr!==undefined&&
+        atr>=prior.close*.0005&&atr<=prior.close*.04&&s.bars.length>=2&&bar.high>bar.low){
+      const microChannel=s.bars.slice(-2),microUpper=Math.max(...microChannel.map(b=>b.high)),microLower=Math.min(...microChannel.map(b=>b.low))
+      const averageVolume=microChannel.reduce((sum,b)=>sum+b.volume,0)/microChannel.length
+      const activity=averageVolume>0&&bar.volume>=1.25*averageVolume
+      if(type!=='Micro_ActivityBreak_2'||activity){
+        if(bar.close>microUpper&&(type!=='Micro_TrendBreak_2'||long))signal='long'
+        else if(bar.close<microLower&&(type!=='Micro_TrendBreak_2'||short))signal='short'
+      }
+    }
     if(type==='Trend_Efficiency'){
       let distance=0
       for(let i=channelStart+1;i<s.bars.length;i++)distance+=Math.abs(s.bars[i].close-s.bars[i-1].close)

@@ -11,11 +11,11 @@ test('20/10/3 uses 33 disjoint closes and a negative tail cannot contaminate the
   v[4]=NaN;assert.equal(evaluateBlocks(blockPrefix(v),p,1.1).state,'unknown');
 });
 test('all requested signed combinations are distinct and agree with an independent scalar slicing oracle',()=>{
-  assert.deepEqual(LONG_COUNTS,[10,15,20,25,30,35,40,45,50,55,60,65,70]);assert.deepEqual(SHORT_COUNTS,[5,8,11,14,17,20]);assert.deepEqual(MINIMAL_COUNTS,[1,2,3,4,5]);
-  const policies=[...blockPolicies()];assert.equal(policies.length,1560);assert.equal(new Set(policies.map(blockPolicyKey)).size,1560);
+  assert.deepEqual(LONG_COUNTS,[10,15,20,25,30,35,40,45,50,55,60,65,70]);assert.deepEqual(SHORT_COUNTS,[5,8,11,14,17,20]);assert.deepEqual(MINIMAL_COUNTS,[1,2,3,4,5,6]);
+  const policies=[...blockPolicies()];assert.equal(policies.length,1872);assert.equal(new Set(policies.map(blockPolicyKey)).size,1872);
   let seed=17;const rnd=()=>((seed=(1664525*seed+1013904223)>>>0)/2**32);
   for(let run=0;run<20;run++){
-    const values=Array.from({length:95},()=>Math.floor(rnd()*19)-8),pre=blockPrefix(values);
+    const values=Array.from({length:100},()=>Math.floor(rnd()*19)-8),pre=blockPrefix(values,100);
     for(const p of policies){
       const r=evaluateBlocks(pre,p,1.1);
       for(const [name,offset,n] of [['long',p.short+p.minimal,p.long],['short',p.minimal,p.short],['minimal',0,p.minimal]] as const){
@@ -52,4 +52,13 @@ test('disjoint windows retain small returns after much larger earlier gains and 
   const almostFlat=blockWindow(blockPrefix([0.1,1e-18,-0.1]),0,3,1.1,'positive',true);
   assert.equal(almostFlat.net,1e-18);assert.equal(almostFlat.state,'qualified');
   assert.equal(blockWindow(blockPrefix([-0.1,1e-18,null]),1,2,1.1).state,'unknown');
+});
+test('lower Base PF floors allow signed aggregate windows below neutral while preserving segment directions',()=>{
+  const policy={long:2,short:1,minimal:1,shortPolarity:'negative' as const,minimalPolarity:'negative' as const,lastRequiresPF:true};
+  const result=evaluateBlocks(blockPrefix([-0.1,-0.2,1.1,-1]),policy,.8);
+  assert.equal(result.long.state,'qualified');assert.equal(result.short.state,'qualified');assert.equal(result.minimal.state,'qualified');
+  assert.equal(result.state,'qualified');assert.ok(Math.abs(result.long.gp/result.long.gl-1.1)<1e-12);
+  assert.ok(Math.abs(result.long.gp/(result.long.gl+result.short.gl+result.minimal.gl)-.8461538461538461)<1e-12);
+  assert.equal(evaluateBlocks(blockPrefix([-0.1,-0.2,1.1,-1]),policy,.9).state,'failed');
+  assert.throws(()=>evaluateBlocks(blockPrefix([1,1,1,1]),policy,.49),/at least 0\.5/);
 });

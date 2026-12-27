@@ -124,8 +124,8 @@ test("a neutral display value on flat history never qualifies a PF 1 window",()=
   assert.equal(windowMetrics({samples:Array(12).fill(0),closedCount:12,config},12,1).qualified,false)
 })
 
-test("Edge uses the individual TP floor on the same closed Set including any stronger overrides",()=>{
-  for(const [factor,passes] of [[2,true],[4,false]] as const){
+test("Edge uses the lower Base floor and the above-1 Main floor on the same TP Set",()=>{
+  for(const factor of [2,4] as const){
     const settings=cfg()
   Object.assign(settings.catalog,{strategyGeometry:"steps",strategyRangeTpSteps:{Micro:[3]},strategyRangeSlSteps:{Micro:[2]}})
     settings.catalog.tpStepPfMultipliers={"3":factor}
@@ -135,8 +135,10 @@ test("Edge uses the individual TP floor on the same closed Set including any str
     assert(lane.closedCount>=12)
     lane.edge={count:lane.closedCount,profit:108,loss:100}
     const gate=engine.stageWindow(lane,"base",Infinity)
-    assert.equal(gate.minPF,1+3*factor/100)
-    assert.equal(gate.qualified,passes)
+    assert.equal(gate.minPF,.8+3*factor/100)
+    assert.equal(gate.qualified,true)
+    const main=engine.lane(symbol,lane.config,"long","normal","main")
+    assert.equal(engine.stageWindow(main,"main",Infinity).minPF,1+3*factor/100)
     lane.edge.count--
     assert.equal(engine.stageWindow(lane,"base",Infinity).qualified,false)
   }
@@ -153,7 +155,7 @@ test("Auto raises on a DCA or Block position use its own TP and stage, preservin
   for(const coordination of ["block","dca"]){
     const lane=engine.lane(symbol,config,"long",coordination,"base")
     const pos=engine.open(lane,bars[0])
-    assert.equal(pos.sizing[coordination].auto.minPF,coordination==="block"?1.28:1.15)
+    assert.equal(pos.sizing[coordination].auto.minPF,coordination==="block"?1.28:1.01)
     assert.equal(engine.settings.coordinations.dca.auto.minPF,1.01)
   }
 })

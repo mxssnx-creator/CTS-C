@@ -117,6 +117,14 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
   const timing=(draft.timingByTp??{}) as TpTiming
   const [pfStep,setPfStep]=useState(1)
   const pfOverrides=(draft.tpStepPfMultipliers??{}) as Record<string,number>
+  const tpDdOverrides=(draft.tpStepMaxWindowDrawdownPct??{}) as Record<string,number>
+  const tpStagePfOverrides=(draft.tpStepStagePfFloors??{}) as Record<string,Partial<Record<"base"|"main"|"real",number>>>
+  const tpFactor=Number(pfOverrides[pfStep]??draft.tpStepMinPfMultiplier??3)
+  const tpLift=pfStep*.1*tpFactor/10
+  const tpGrowth=Number(draft.stageMinPfGrowthFactor??1)/10
+  const customBase=pfStep<=4 ? .8+tpLift : 1+tpLift
+  const customMain=1+tpLift
+  const customReal=customMain+(customMain-1)*tpGrowth
   const [endStep,setEndStep]=useState(1)
   const endWindows=(draft.tpEndWindows??{}) as TpEndWindows
   const [dirty, setDirty] = useState(false)
@@ -275,7 +283,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             setDraft(current=>({...current,stageGateMode:"exec-branches",strategyIndicationTypes:["Tactic"],strategyIndicationSources:[...THIN_OSCILLATOR_SOURCE_IDS],
               strategyEnabledRanges:["Micro","Low-Range","Minimal"],strategyTpSteps:[3,6,8],strategySignalTimeframes:[1],
               strategyPriceDistancesEnabled:true,strategyStopDistancePcts:[.10,.15],strategyTrailDistancePcts:[.05,.10],
-              strategyExitModes:["fixed","trailing-fixed"],microMinSlDistancePct:.10,microMinTrailDistancePct:.05}))
+              strategyExitModes:["fixed","trailing-fixed"],microMinSlDistancePct:.01,microMinTrailDistancePct:.05}))
             setMessage("RSI and Parabolic SAR draft prepared. Save it to use it in the replay.")
           }}>Prepare RSI and SAR thin preset</button>
         </details>
@@ -376,7 +384,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             {draft.strategyPriceDistancesEnabled === true ? <>
               <MultiChoice title="Stop-loss price distance" description="Each selected distance creates its own Set. Micro and Low-Range enforce their configured minimum distance." values={SELECTABLE_STOP_DISTANCE_PCTS} selected={selected("strategyStopDistancePcts")} onChange={value => change("strategyStopDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
               <MultiChoice title="Trailing price gap" description="Each selected gap has independent dynamic and fixed-distance Sets when those exit modes are enabled." values={SELECTABLE_TRAIL_DISTANCE_PCTS} selected={selected("strategyTrailDistancePcts")} onChange={value => change("strategyTrailDistancePcts", value)} format={value => Number(value).toFixed(2) + "%"} />
-            </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Micro and Low-Range use 0.2–1.6 in 0.1 steps." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(1) + "×"} />}
+            </> : <MultiChoice title="Stop-loss / take-profit ratio" description="Each ratio creates an independent configuration. SL distance = TP distance × ratio. Fine ratios from 0.1–0.5 use 0.05 steps; the rest use 0.1 steps. Micro and Low-Range minimum SL defaults to 0.01% of entry." values={RATIOS} selected={selected("strategySlRatios")} onChange={value => change("strategySlRatios", value)} format={value => Number(value).toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "×"} />}
             </>}
             <MultiChoice title="Exit modes" description={stepGeometry ? "Fixed TP and SL, or TP and SL with a trailing stop that keeps a fixed gap from the peak or moves in dynamic steps. Trailing variants use the trailing steps above." : "Fixed-distance trailing keeps the original entry-price offset. Dynamic trailing recalculates the gap from each new peak."} values={stepGeometry ? STEP_EXIT_MODES : LEGACY_EXIT_MODES} selected={selected("strategyExitModes")} onChange={value => change("strategyExitModes", value)} format={mode => EXIT_LABELS[mode as ExitMode]} />
             <MultiChoice title="Indications" description="Each selected indication evaluates its own configuration history." values={INDICATIONS} selected={selected("strategyIndicationTypes")} onChange={value => change("strategyIndicationTypes", value)} format={value => String(value).replaceAll("_", " ")} />
@@ -397,9 +405,9 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             <p className="terminal-muted mb-5 text-xs">Real remains the final current PF gate. Mirroring links each new Live position to its fresh Real entry and uses Real evidence for Axis, without another Live evidence gate. Independent processed sets always mirror Real. These progression modes use Real as their final gate.</p></>}
             <div className="mb-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               <label className="space-y-2 text-xs">
-                <span className="block terminal-muted">TP-step PF slope · 1–10 in 0.5 steps · default 2 = 20% of TP move</span>
-                <input aria-label="TP-step PF slope; default 2 means 20 percent of TP move" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={10} step={0.5} value={Number(draft.tpStepMinPfMultiplier ?? 2)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
-                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 2) * 10}% · Default 20%; a 3-step TP at 0.1% per step starts at PF 1.06</span>
+                <span className="block terminal-muted">TP-relative minimum PF Factor · 1–10 in 0.2 steps · default 3</span>
+                <input aria-label="TP-relative minimum PF Factor; default 3" className="w-full accent-[var(--terminal-accent)]" type="range" min={1} max={10} step={0.2} value={Number(draft.tpStepMinPfMultiplier ?? 3)} onChange={event => change("tpStepMinPfMultiplier", Number(event.target.value))} />
+                <span className="block terminal-muted">{Number(draft.tpStepMinPfMultiplier ?? 3) * 10}% of TP move · TP1–4 Base starts at 0.80 + lift; Main starts above 1.00 (TP3 defaults: 0.89 / 1.09).</span>
               </label>
               {PF_POLICY_FIELDS.map(numberField)}
               {(execEnabled ? [...NUMERIC_FIELDS.slice(0,3),EXEC_PF_FIELD,...EXEC_END_FIELDS] : NUMERIC_FIELDS).map(numberField)}
@@ -409,18 +417,42 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
             </div>
             {stepGeometry && <details className="mt-4 text-xs">
               <summary className="cursor-pointer">Individual TP minimum PF settings</summary>
-              <p className="my-2">Each multiplier replaces the global slope for one TP step. Stage and range floors still apply. Auto PF can raise each Set’s minimum using its own older closes.</p>
+              <p className="my-2">Each Factor replaces the global TP-relative Factor for one TP step. TP1–4 Base uses 0.80 plus the TP lift; Main uses 1.00 plus that lift. Higher explicit range floors still apply. Auto PF can raise each Set’s minimum using its own older closes.</p>
               <label>Target step <input className="terminal-input w-20" type="number" min={1} max={40} value={pfStep} onChange={e=>setPfStep(Number(e.target.value))}/></label>
               <button type="button" className="ml-3 underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||!!pfOverrides[pfStep]}
-                onClick={()=>change("tpStepPfMultipliers",{...pfOverrides,[pfStep]:Number(draft.tpStepMinPfMultiplier??2)})}>Customize minimum</button>
+                onClick={()=>change("tpStepPfMultipliers",{...pfOverrides,[pfStep]:Number(draft.tpStepMinPfMultiplier??3)})}>Customize minimum</button>
               {Object.entries(pfOverrides).map(([step,value])=><div key={step} className="mt-2 flex flex-wrap items-center gap-3">
-                <label>TP {step} multiplier <select className="terminal-input" value={value}
+                <label>TP {step} Factor <select className="terminal-input" value={value}
                   onChange={e=>change("tpStepPfMultipliers",{...pfOverrides,[step]:Number(e.target.value)})}>
-                  {Array.from({length:19},(_,i)=>1+i/2).map(n=><option key={n} value={n}>{n}</option>)}
+                  {Array.from({length:46},(_,i)=>Math.round((1+i*.2)*10)/10).map(n=><option key={n} value={n}>{n.toFixed(1)}</option>)}
                 </select></label>
-                <span>Distance floor {(1+Number(step)*value/100).toFixed(3)}</span>
+                <span>Main floor {(1+Number(step)*value/100).toFixed(3)}{Number(step)<=4?` · Base ${(0.8+Number(step)*value/100).toFixed(3)}`:""}</span>
                 <button type="button" className="underline" onClick={()=>{const next={...pfOverrides};delete next[step];change("tpStepPfMultipliers",next)}}>Use global slope</button>
               </div>)}
+              <div className="mt-4 border-t border-[var(--terminal-border)] pt-3">
+                <p className="mb-2">Per-TP Last-N maximum drawdown · percentage points</p>
+                <button type="button" className="underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||Object.hasOwn(tpDdOverrides,String(pfStep))}
+                  onClick={()=>change("tpStepMaxWindowDrawdownPct",{...tpDdOverrides,[pfStep]:Number(draft.signalsMaxWindowDrawdownPct??3)})}>Customize TP {pfStep} cap</button>
+                {Object.entries(tpDdOverrides).map(([step,value])=><label key={step} className="ml-3 inline-flex items-center gap-2">TP {step}
+                  <input aria-label={`TP ${step} maximum Last-N drawdown percentage points`} className="terminal-input w-24" type="number" min={0} max={50} step={0.1} value={value}
+                    onChange={event=>change("tpStepMaxWindowDrawdownPct",{...tpDdOverrides,[step]:Number(event.target.value)})}/>
+                  <button type="button" className="underline" onClick={()=>{const next={...tpDdOverrides};delete next[step];change("tpStepMaxWindowDrawdownPct",next)}}>Use source default</button>
+                </label>)}
+              </div>
+              <div className="mt-4 border-t border-[var(--terminal-border)] pt-3">
+                <p className="mb-2">Per-TP Base/Main/Real minimum PF · 0.5–999</p>
+                <button type="button" className="underline" disabled={!Number.isInteger(pfStep)||pfStep<1||pfStep>40||Object.hasOwn(tpStagePfOverrides,String(pfStep))}
+                  onClick={()=>change("tpStepStagePfFloors",{...tpStagePfOverrides,[pfStep]:{base:Number(customBase.toFixed(3)),main:Number(customMain.toFixed(3)),real:Number(customReal.toFixed(3))}})}>Customize TP {pfStep} stage floors</button>
+                {Object.entries(tpStagePfOverrides).map(([step,floors])=><div key={step} className="mt-2 flex flex-wrap items-center gap-3">
+                  <span>TP {step}</span>
+                  {(["base","main","real"] as const).map(stage=><label key={stage} className="inline-flex items-center gap-1">{stage}
+                    <input aria-label={`TP ${step} ${stage} minimum PF`} className="terminal-input w-24" type="number" min={0.5} max={999} step={0.01} value={floors[stage]??1}
+                      onChange={event=>change("tpStepStagePfFloors",{...tpStagePfOverrides,[step]:{...floors,[stage]:Number(event.target.value)}})}/>
+                  </label>)}
+                  <button type="button" className="underline" onClick={()=>{const next={...tpStagePfOverrides};delete next[step];change("tpStepStagePfFloors",next)}}>Use global stage floors</button>
+                </div>)}
+                <p className="mt-2 terminal-muted">Effective stage floors stay nondecreasing. Explicit range floors can raise them; Exec keeps its separate minimum PF gate.</p>
+              </div>
             </details>}
             <div className="mt-5"><RangeMinPFControls draft={draft} change={change} /></div>
             {execEnabled && <details className="mt-4 text-xs">
@@ -433,8 +465,10 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
               </div>
               {Object.entries(endWindows).map(([step,pair])=><div key={step} className="my-2 flex flex-wrap items-center gap-3">
                 <span>TP {step}</span>
-                {(["exec","live"] as const).map(gate=><label key={gate}>{gate==="exec"?"Exec End":"Live (0 = no eval)"} <input className="terminal-input w-20" type="number" min={gate==="live"?0:1} max={250} step={1}
-                  aria-label={`TP ${step} ${gate} samples`} value={pair[gate]} onChange={e=>change("tpEndWindows",{...endWindows,[step]:{...pair,[gate]:Number(e.target.value)}})}/></label>)}
+                {(["exec","live"] as const).map(gate=>gate==="exec"
+                  ? <div key={gate} className="w-full"><MultiChoice title={`TP ${step} Exec End Long windows`} description="Every selected Last-N Long is evaluated independently; the TP proceeds only when all selected counts pass." values={EXEC_END_COUNT_OPTIONS} selected={Array.isArray(pair.exec)?pair.exec:[pair.exec]} onChange={value=>change("tpEndWindows",{...endWindows,[step]:{...pair,exec:value.map(Number)}})}/></div>
+                  : <label key={gate}>Live (0 = no eval) <input className="terminal-input w-20" type="number" min={0} max={250} step={1}
+                    aria-label={`TP ${step} live samples`} value={pair.live} onChange={e=>change("tpEndWindows",{...endWindows,[step]:{...pair,live:Number(e.target.value)}})}/></label>)}
                 <label>Exec Short <select className="terminal-input" aria-label={`TP ${step} Exec End Short`} value={pair.short??""}
                   onChange={event=>{
                     const next={...pair}
@@ -626,7 +660,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 <input type="checkbox" className="h-4 w-4 accent-cyan-400" checked={draft.blockAutoEnabled === true} onChange={event => change("blockAutoEnabled", event.target.checked)} />
               </label>
               {draft.blockAutoEnabled === true && <>
-                <p className="terminal-muted text-xs leading-relaxed">Each increase needs its own recent net returns for this config, symbol, direction and stage. Pyramid mode scores observed add triggers at the parent’s exit. Rounds score each budget level on the positions that reached it, including positions held at base size. A qualified final round level keeps its capped raise until a completed round brings the lane’s cumulative net P&L above zero.</p>
+                <p className="terminal-muted text-xs leading-relaxed">Each increase needs its own newest net returns for this Set, symbol, direction, coordination, stage and step. Pyramid mode scores observed add triggers at the parent’s exit; Auto scales each eligible add from half the configured ratio at its PF floor to the full ratio at twice the floor. Rounds score each budget level on positions that reached it, including positions held at base size. A qualified final round level keeps its capped raise until a completed round brings the lane’s cumulative net P&L above zero.</p>
                 <div className="grid gap-4 sm:grid-cols-2">{COORDINATION_FIELDS.filter(field => field.key.startsWith("blockAuto")).map(numberField)}</div>
               </>}
             </div>

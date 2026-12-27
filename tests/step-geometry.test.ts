@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {generateStrategyCatalog, strategyGeometry} from '../core/catalog'
+import {generateEngineCatalog, generateStrategyCatalog, strategyGeometry} from '../core/catalog'
+import {DEFAULT_ENGINE_SETTINGS, validateEngineSettings} from '../core/engine'
 import {observedExit} from '../core/exits'
 import {replayStrategy} from '../core/replay'
 import {resolveTradingCostPct} from '../core/metrics'
@@ -27,6 +28,35 @@ test('the range grids are the static step ranges of the operator, one step = 0.1
   assert.deepEqual(TRAIL_START_DOMAIN, [1, 2, 3, 4, 5, 6, 8])
   assert.deepEqual(TRAIL_RATIO_DOMAIN, [0.2, 0.3, 0.4, 0.5, 0.6])
   assert.equal(checkStepSettings({}).unitPct, 0.1)
+})
+
+test('engine catalog carries exact global and symbol fee settings into Micro step distances',()=>{
+  const settings=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],
+    catalog:{...DEFAULT_ENGINE_SETTINGS.catalog,makerFeePct:.02,takerFeePct:.05,slippagePctOfFees:0,
+      strategyGeometry:'steps',strategyEnabledRanges:['Micro'],strategyIndicationTypes:['Trend'],
+      strategyRangeTpSteps:{Micro:[2]},strategyRangeSlSteps:{Micro:[1]},strategyExitModes:['fixed'],strategySignalPeriods:[20],strategySignalTimeframes:[1]}})
+  const global=generateEngineCatalog(settings)
+  assert.equal(global.length,1)
+  assert.equal(global[0].roundTripCostPct,.1)
+  assert.equal(global[0].takeprofit,.003)
+  assert.equal(global[0].stoploss,.002)
+
+  const symbol=generateEngineCatalog(settings,{makerFeePct:.01,takerFeePct:.04})
+  assert.equal(symbol.length,1)
+  assert.equal(symbol[0].roundTripCostPct,.08)
+  assert.equal(symbol[0].takeprofit,.0028)
+  assert.equal(symbol[0].stoploss,.0018)
+})
+
+test('per-TP drawdown limits attach to every generated strategy config',()=>{
+  const settings=validateEngineSettings({...DEFAULT_ENGINE_SETTINGS,symbols:['BTC-USDT'],catalog:{
+    ...DEFAULT_ENGINE_SETTINGS.catalog,strategyGeometry:'steps',strategyIndicationTypes:['Tactic'],
+    strategyIndicationSources:['rsi-reclaim-5-15'],strategyEnabledRanges:['Micro'],
+    strategyRangeTpSteps:{Micro:[2,3,4]},strategyRangeSlSteps:{Micro:[1]},strategyExitModes:['fixed'],
+    strategySignalPeriods:[20],strategySignalTimeframes:[1],tpStepMaxWindowDrawdownPct:{2:3,3:2.5,4:2},
+  }})
+  const configs=generateEngineCatalog(settings)
+  assert.deepEqual(configs.map(config=>[config.tpStep,config.maxWindowDrawdownPct]),[[2,3],[3,2.5],[4,2]])
 })
 
 test('all TP preset retains every range step as its own cost-valid fixed bracket',()=>{
@@ -84,7 +114,7 @@ test('the full grid counts every TP x SL pair under the SL / TP limit plus the t
 })
 
 test('no generated stop is wider than the limit times its take-profit, in any range, mode or limit', () => {
-  for (const cap of [0.5, 1, 1.9, 2.5, 3.3, 4]) {
+  for (const cap of [0.5, 1, 1.9, 2.5, 3.3, 4, 5, 6]) {
     const configs = generateStrategyCatalog('bingx-x02', {...full, strategyEnabledRanges: ['Micro', 'Minimal', 'Short', 'Low-Range'], strategyMaxSlTpRatio: cap})
     assert.ok(configs.every(config => config.stoploss <= config.takeprofit * cap * (1 + 1e-9)), `limit ${cap}`)
     assert.ok(configs.every(config => Math.abs(config.slRatio! - config.stoploss / config.takeprofit) < 1e-9))
@@ -111,7 +141,7 @@ test('trailing variants exist only for the TP and SL pairs under the limit', () 
   assert.ok(all.some(geometry => geometry.exitMode === 'bracket-trail-dynamic'))
 })
 
-test('take-profit step 1 is a real Micro set, with its own hold and a floor above 1', () => {
+test('take-profit step 1 is a distinct Micro set with its own hold and Auto PF policy', () => {
   const configs = generateStrategyCatalog('bingx-x02', {
     strategyGeometry: 'steps', strategyEnabledRanges: ['Micro'], strategyIndicationTypes: ['MA_Cross'],
     strategyRangeTpSteps: {Micro: [1]}, strategyRangeSlSteps: {Micro: [2]}, strategyExitModes: ['fixed'], autoPfEnabled: true, autoPfMode: 'set-history',
@@ -123,15 +153,15 @@ test('take-profit step 1 is a real Micro set, with its own hold and a floor abov
   assert.ok(configs[0].takeprofit > 0 && configs[0].stoploss <= configs[0].takeprofit * 2.5 * (1 + 1e-9))
 })
 
-test('the SL / TP limit is a 0.5 to 4 setting in steps of 0.1 that defaults to 2.5', () => {
+test('the SL / TP limit is a 0.5 to 6 setting in steps of 0.1 that defaults to 2.5', () => {
   assert.equal(checkMaxSlTpRatio(undefined), 2.5)
   assert.equal(checkMaxSlTpRatio(''), 2.5)
-  for (const ok of [0.5, 0.6, 1, 2.5, 3.9, 4, '1.7']) assert.equal(checkMaxSlTpRatio(ok), Number(ok))
-  for (const bad of [0.4, 0, -1, 4.1, 5, 2.55, 1.05, Number.NaN, 'wide']) assert.throws(() => checkMaxSlTpRatio(bad), /strategyMaxSlTpRatio/, String(bad))
+  for (const ok of [0.5, 0.6, 1, 2.5, 3.9, 4, 5, 6, '1.7']) assert.equal(checkMaxSlTpRatio(ok), Number(ok))
+  for (const bad of [0.4, 0, -1, 6.1, 7, 2.55, 1.05, Number.NaN, 'wide']) assert.throws(() => checkMaxSlTpRatio(bad), /strategyMaxSlTpRatio/, String(bad))
   assert.equal(slWithinCap(1, 2.5, 2.5), true, 'a stop exactly at the limit is allowed')
   assert.equal(slWithinCap(1, 2.51, 2.5), false)
   assert.equal(slWithinCap(0.31, 0.775, 2.5), true)
-  assert.throws(() => generateStrategyCatalog('bingx-x02', {...full, strategyMaxSlTpRatio: 4.5}), /strategyMaxSlTpRatio/)
+  assert.throws(() => generateStrategyCatalog('bingx-x02', {...full, strategyMaxSlTpRatio: 6.1}), /strategyMaxSlTpRatio/)
 })
 
 test('the limit only removes pairs: every surviving configuration keeps its id', () => {

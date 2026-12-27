@@ -1,7 +1,7 @@
 /** Completed-position blocks, newest first. Inputs already contain costs exactly once. */
 export const LONG_COUNTS = Object.freeze(Array.from({length:13},(_,i)=>10+i*5));
 export const SHORT_COUNTS = Object.freeze(Array.from({length:6},(_,i)=>5+i*3));
-export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5]);
+export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5,6]);
 export type Polarity = 'positive' | 'negative';
 export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; lastRequiresPF?:boolean;
   /** The short block needs at least this many winning closes besides its PF (Exec, short 10: two). */
@@ -12,7 +12,7 @@ export interface BlockPolicy { long:number; short:number; minimal:number; shortP
   next?:number }
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
-  if(!p||!Number.isSafeInteger(p.long)||!Number.isSafeInteger(p.short)||!Number.isSafeInteger(p.minimal)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>5||p.long+p.short+p.minimal===0||
+  if(!p||!Number.isSafeInteger(p.long)||!Number.isSafeInteger(p.short)||!Number.isSafeInteger(p.minimal)||p.long<(p.lastRequiresPF===true?0:1)||p.long>500||p.short<0||p.short>250||p.minimal<0||p.minimal>6||p.long+p.short+p.minimal===0||
     (p.lastRequiresPF!==undefined&&typeof p.lastRequiresPF!=='boolean')||(p.shortMinWins!==undefined&&(!Number.isSafeInteger(p.shortMinWins)||p.shortMinWins<1||p.shortMinWins>p.short))||
     !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity)||
     (p.next!==undefined&&(!Number.isSafeInteger(p.next)||p.next<1||p.next>5||p.minimal<1||!p.lastRequiresPF||p.pause!==undefined))||
@@ -74,7 +74,7 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
 }
 /** One prefix per exact configuration can evaluate all 1,560 policies without copying position arrays. */
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
-  checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<1)throw new Error('Last-N PF floor must be at least one');
+  checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<.5)throw new Error('Last-N PF floor must be at least 0.5');
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,!p.lastRequiresPF);
   let short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity);
   if(p.shortMinWins&&short.state==='qualified'&&pre.wins[Math.min(pre.n,p.minimal+p.short)]-pre.wins[Math.min(pre.n,p.minimal)]<p.shortMinWins)short={...short,state:'failed'};

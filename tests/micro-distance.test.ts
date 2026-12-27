@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {generateStrategyCatalog} from '../core/catalog'
 import {TradingEngine} from '../core/engine'
 import {observedExit} from '../core/exits'
-import {validateConfiguration,DEFAULTS} from '../core/settings-schema'
+import {validateConfiguration,DEFAULTS,RATIOS} from '../core/settings-schema'
 
 test('Micro floors are independent of other ranges, costs and captured held economics',()=>{
  const common={strategyEnabledRanges:['Micro','Minimal','Short','Low-Range'],strategyTpSteps:[2,6,9],strategySlRatios:[.2,1.6],strategyExitModes:['fixed','trailing-only'],strategyIndicationTypes:['Trend']}
@@ -21,12 +21,26 @@ test('Micro floors are independent of other ranges, costs and captured held econ
  assert.deepEqual(TradingEngine.fromSerialized(engine.serializeState()).snapshot().positions,held)
 })
 test('floor validation and the same long/short observed trailing exits retain the exact gap',()=>{
- assert.equal(validateConfiguration({...DEFAULTS}).microMinSlDistancePct,.1)
+ assert.equal(validateConfiguration({...DEFAULTS}).microMinSlDistancePct,.01)
  for(const value of [-1,NaN,Infinity,11])assert.throws(()=>generateStrategyCatalog('x',{microMinSlDistancePct:value}))
  for(const direction of ['long','short'] as const){const sign=direction==='long'?1:-1,c=generateStrategyCatalog('x',{strategyEnabledRanges:['Micro'],strategyTpSteps:[2],strategySlRatios:[.2],strategyExitModes:['trailing-only'],strategyIndicationTypes:['Trend'],microMinSlDistancePct:.18,microMinTrailDistancePct:.09})[0]
   const entry={direction,entryPrice:100,peak:100,price:100+sign*.3,takeProfitPct:c.takeprofit*100,stopLossPct:c.stoploss*100,trailDistancePct:c.trailDistancePct,exitMode:'trailing-only' as const,openedAt:1,timestamp:2,maxHoldMinutes:15,trailingBasis:'entry' as const}
   const first=observedExit(entry);assert.ok(Math.abs(Math.abs(first.peak-first.stop)-.09)<1e-10)
   assert.equal(observedExit({...entry,peak:first.peak,price:first.stop-sign*.001,timestamp:3,trailingActive:true,trailingStopPrice:first.stop}).reason,'trailing_stop')
+ }
+})
+
+test('fine stop ratios are selectable and remain distinct for every TP 1–4 Micro configuration',()=>{
+ const ratios=[.1,.15,.2,.25,.3,.35,.4,.45,.5,.6]
+ assert.ok(ratios.every(value=>RATIOS.includes(value)))
+ assert.deepEqual(validateConfiguration({...DEFAULTS,strategySlRatios:ratios}).strategySlRatios,ratios)
+ const catalog=generateStrategyCatalog('fine-sl',{strategyGeometry:'cost-ratio',strategyEnabledRanges:['Micro'],strategyTpSteps:[1,2,3,4],
+  strategySlRatios:ratios,strategyExitModes:['fixed'],strategyIndicationTypes:['Trend'],microMinSlDistancePct:.01})
+ for(let tpStep=1;tpStep<=4;tpStep++){
+  const rows=catalog.filter(config=>config.tpStep===tpStep)
+  assert.deepEqual(rows.map(config=>config.slRatio),ratios)
+  assert.equal(new Set(rows.map(config=>config.stoploss)).size,ratios.length)
+  assert.ok(rows.every(config=>Math.abs(config.stoploss!-config.takeprofit!*config.slRatio!)<1e-12))
  }
 })
 

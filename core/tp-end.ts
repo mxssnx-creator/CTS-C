@@ -4,7 +4,7 @@ import type { EngineSettings, StrategyConfig } from "./types"
 /** Additional per-TP evidence floors never lower the configured PF minimum.
  * Live may use a separately selected evidence minimum; the exact Long is still mandatory. */
 /** Live=0 disables only the per-TP Live continuation gate; Exec remains independently checked. */
-export type TpEndWindows = Record<string, {exec:number;live:number;short?:number;endMinPF?:number;liveMinPF?:number;liveMinSamples?:number}>
+export type TpEndWindows = Record<string, {exec:number|number[];live:number;short?:number;endMinPF?:number;liveMinPF?:number;liveMinSamples?:number}>
 
 export const DEFAULT_EXEC_END_COUNTS = [5,10,15,20,25] as const
 export const EXEC_END_COUNT_OPTIONS = DEFAULT_EXEC_END_COUNTS
@@ -21,15 +21,19 @@ export function checkTpEndWindows(value:unknown, maxSamples=250):TpEndWindows {
       ![Object.prototype,null].includes(Object.getPrototypeOf(value))) throw Error("Expected a TP window map")
   const result:TpEndWindows={}
   for(const [step,pair] of Object.entries(value)){
+    const exec=Array.isArray(pair?.exec)
+      ? checkExecEndCounts(pair.exec,maxSamples)
+      : Number.isSafeInteger(pair?.exec)&&Number(pair.exec)>=1&&Number(pair.exec)<=Math.min(maxSamples,250)
+        ? Number(pair.exec) : undefined
     if(!/^[1-9]\d*$/.test(step)||!Number.isSafeInteger(Number(step))||
        !pair||typeof pair!=="object"||Array.isArray(pair)||Object.keys(pair).some(k=>!["exec","live","short","endMinPF","liveMinPF","liveMinSamples"].includes(k))||
        ("short" in pair && !(typeof pair.short==="number"&&Number.isInteger(pair.short)&&Math.abs(pair.short)<=8))||
        (["endMinPF","liveMinPF"] as const).some(k=>k in pair && !(typeof pair[k]==="number"&&Number.isFinite(pair[k])&&pair[k]>=1&&pair[k]<=999))||
        ("liveMinSamples" in pair && !(Number.isSafeInteger(pair.liveMinSamples)&&pair.liveMinSamples>=5&&pair.liveMinSamples<=Math.min(maxSamples,250)))||
-       !(Number.isSafeInteger(pair.exec)&&pair.exec>=1&&pair.exec<=Math.min(maxSamples,250))||
+       exec===undefined||
        !(Number.isSafeInteger(pair.live)&&pair.live>=0&&pair.live<=Math.min(maxSamples,250)))
       throw Error("Each TP step needs a positive Exec count and a Live count 0–250 within retained history, optional PF floors 1–999 and Live minimum 5–250")
-    result[step]={exec:pair.exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short}),
+    result[step]={exec,live:pair.live,...(pair.short===undefined?{}:{short:pair.short}),
       ...(pair.endMinPF===undefined?{}:{endMinPF:pair.endMinPF}),...(pair.liveMinPF===undefined?{}:{liveMinPF:pair.liveMinPF}),
       ...(pair.liveMinSamples===undefined?{}:{liveMinSamples:pair.liveMinSamples})}
   }
@@ -52,7 +56,7 @@ export function endCounts(settings:Pick<EngineSettings,"execEndWindow"|"execEndC
   if(stage==="live"&&override===0)return []
   return override===undefined
     ? checkExecEndCounts(settings.execEndCounts??DEFAULT_EXEC_END_COUNTS,250)
-    : [override]
+    : Array.isArray(override)?[...override]:[override]
 }
 
 /** An explicit zero disables Short on just this TP. Live always uses Long only. */

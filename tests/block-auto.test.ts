@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { blockStepVerdict, settleBlockSteps } from "../core/block-auto"
+import { blockPyramidStepRatio, blockStepVerdict, checkBlockPyramidAdd, settleBlockSteps } from "../core/block-auto"
 import { blockRoundBudget, consumeBlockPause, settleBlockRound } from "../core/block-rounds"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
 import { flatEngineSettings, validateConfiguration } from "../core/settings-schema"
@@ -51,6 +51,8 @@ test("Block pyramid only adds from the exact Real step and keeps observed probes
   const paired = resumed.exportState().lanes
   assert.deepEqual(paired[real.id].open!.blockProbePrices, [first, second])
   assert.equal(paired[real.id].open!.fills.length, 2)
+  assert.ok(Math.abs(paired[real.id].open!.notional/paired[real.id].open!.sizing!.baseBudget-1.2/1.4)<1e-12,
+    "a well-qualified step uses its full configured ratio inside the shared budget")
   assert.deepEqual(paired[live.laneId].open!.fills, paired[real.id].open!.fills)
   assert.deepEqual(resumed.pendingIntents().filter(intent => intent.positionId === live.id).map(intent => intent.kind), ["entry", "add"])
 
@@ -138,6 +140,36 @@ test("four Block levels use their own evidence and cap the final raise until net
   assert.equal(consumeBlockPause(lane, block), true)
   assert.equal(consumeBlockPause(lane, block), true)
   assert.equal(blockRoundBudget(lane, block), 1)
+})
+
+test("Block Auto records only the next reachable step and keeps level evidence independent",()=>{
+  const policy={...settings("pyramid").coordinations.block,steps:3,triggerTpRatio:.1}
+  const lane={blockStepReturns:[[.2,.2,.2],[.2,.2,.2],[.2,.2,.2]]} as LaneState
+  const position={direction:"long",fills:[{price:100,quantity:1,timestamp:1,kind:"entry"}],lastAddPrice:100,
+    takeProfitPct:1,addedSteps:0,blockProbePrices:undefined} as unknown as import("../core/types").PaperPosition
+  lane.blockStepReturns![0]=[.2,.2,.2]
+  // Step one is qualified here, so one add is observed and the second level
+  // becomes eligible only after the engine increments addedSteps.
+  assert.equal(checkBlockPyramidAdd(lane,position,100.2,policy),true)
+  assert.deepEqual(position.blockProbePrices,[100.2])
+  position.addedSteps=1;position.lastAddPrice=100.2
+  lane.blockStepReturns![1]=[.2,.2,.2]
+  assert.equal(checkBlockPyramidAdd(lane,position,100.4,policy),true)
+  assert.deepEqual(position.blockProbePrices,[100.2,100.4])
+  position.addedSteps=0;position.lastAddPrice=100;position.blockProbePrices=[];lane.blockStepReturns![0]=[]
+  assert.equal(checkBlockPyramidAdd(lane,position,100.2,policy),false,'unknown evidence must hold the first step')
+  assert.equal(checkBlockPyramidAdd(lane,position,100.5,policy),false,'a held step cannot create phantom second or third probes')
+  assert.deepEqual(position.blockProbePrices,[100.2])
+})
+
+test("Block pyramid Auto scales each eligible step from half to its configured ratio ceiling",()=>{
+  const policy={...settings("pyramid").coordinations.block,ratio:.2,auto:{...auto,minSamples:2,minPF:1.1}}
+  const lane={blockStepReturns:[[1.1,-1],[2.2,-1],[.9,-1]]} as LaneState
+  assert.ok(Math.abs(blockPyramidStepRatio(lane,1,policy)-.1)<1e-12,"at the PF floor, Auto uses half the configured ratio")
+  assert.ok(Math.abs(blockPyramidStepRatio(lane,2,policy)-.2)<1e-12,"at twice the PF floor, Auto uses the full configured ratio")
+  assert.equal(blockPyramidStepRatio(lane,3,policy),0,"a step below its own PF floor cannot add volume")
+  assert.equal(blockPyramidStepRatio({blockStepReturns:[[1,1]]} as LaneState,1,policy),.2,"a no-loss qualified window reaches the cap")
+  assert.equal(blockPyramidStepRatio(lane,1,{...policy,auto:{...policy.auto,enabled:false}}),.2,"manual sizing keeps the configured ratio")
 })
 
 test("restoring a Block round preserves the locked multiplier and rejects invalid sizing", () => {

@@ -2,13 +2,11 @@
 
 ## Minimum PF formula
 
-The TP-step slider is 1 to 10 in 0.5 increments. Its default, 2, means 20% of each TP percentage move is added to neutral PF 1. A static-geometry TP step is `stepUnitPct` percent of market price (default 0.1%).
+The TP-step Factor accepts 1 to 10 in 0.2 increments and defaults to 3. Its TP lift is `TP steps × stepUnitPct × Factor / 10`; a static-geometry TP step is `stepUnitPct` percent of market price (default 0.1%).
 
-`Base floor = max(configured Base PF, range PF, min(10, 1 + TP steps × stepUnitPct × slider / 10))`
+For TP steps 1–4, the default Base floor is `0.80 + TP lift`, which lets those short-distance Sets qualify on their own Base evidence below PF 1. At the default Factor 3, TP1–4 Base floors are 0.83, 0.86, 0.89 and 0.92. Their Main floor is `1.00 + TP lift`, so Main still requires PF above 1: 1.03, 1.06, 1.09 and 1.12. For other TP steps, Base remains `max(configured Base PF, range PF, min(10, 1 + TP lift))`.
 
-With TP step 3, unit 0.1%, and slider 2, the default TP-derived Base floor is 1.06. A legacy cost-ratio configuration uses its actual TP percent rather than interpreting its cost multiple as a market-price step.
-
-Each later stage raises the previous floor's excess over 1 by `growth factor × 10%`. The setting accepts 1–10 in 0.5 increments and defaults to 1 (10%). A Base floor of 1.20 therefore produces Main 1.22, Real 1.242, and Exec 1.2662 unless a higher configured floor applies. A range minimum, stage minimum, explicit per-config floor, and Auto PF floor can each raise the requirement.
+Each later stage raises the previous floor's excess over 1 by `growth factor × 10%`. The setting accepts 1–10 in 0.5 increments and defaults to 1 (10%). With Factor 3, TP3 at 0.1% per step produces Base 0.89, Main 1.09, Real 1.099 and Exec 1.1089 before higher configured floors apply. Explicit range minimums can raise the low-step Base floor. Per-TP Base overrides can set a different Base threshold; Main and Real retain the TP-relative floor and progressive growth. Auto PF can raise each Set's minimum using its own older closes. A legacy cost-ratio configuration uses its actual TP percent rather than interpreting its cost multiple as a market-price step.
 
 Automatic TP and growth calculations stop at 10. Explicit higher stage and range minimums remain binding, including downstream.
 

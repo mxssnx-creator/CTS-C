@@ -259,6 +259,17 @@ test("TP overrides keep Exec and Live proof lengths independent through restart"
  }
 })
 
+test("per-TP Exec End arrays keep all 5–25 windows and Live End disabled",()=>{
+ const tpEndWindows={2:{exec:[5,10,15,20,25],live:0},3:{exec:[5,10,15,20,25],live:0}}
+ const settings=validateEngineSettings({...base,tpEndWindows,execEndWindow:25,execEndCounts:[5,10,15,20,25]})
+ assert.deepEqual(endCounts(settings,{tpStep:2},"exec"),[5,10,15,20,25])
+ assert.deepEqual(endCounts(settings,{tpStep:3},"exec"),[5,10,15,20,25])
+ assert.deepEqual(endCounts(settings,{tpStep:2},"live"),[])
+ assert.deepEqual(hydrate({tpEndWindows:JSON.stringify(tpEndWindows)}).tpEndWindows,tpEndWindows)
+ assert.throws(()=>validateEngineSettings({...base,tpEndWindows:{2:{exec:[5,5],live:0}}}),/distinct positive retained Long windows/)
+ assert.throws(()=>validateEngineSettings({...base,maxSamples:20,tpEndWindows:{2:{exec:[5,10,15,20,25],live:0}}}),/Exec End counts must be distinct/)
+})
+
 test("TP Live 0 disables only Live continuation eval while Exec End remains independently required",()=>{
  const tpEndWindows={3:{exec:5,live:0}}
  const settings=validateEngineSettings({...base,tpEndWindows,execEndWindow:20})

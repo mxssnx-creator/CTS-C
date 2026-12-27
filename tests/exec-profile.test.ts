@@ -90,11 +90,11 @@ test("the shared Base grid applies to profile strategies while researched child 
   assert.equal(defaultPlan.baseWindows(geometry).length,4,"the validated Base windows are shared by ordinary and profile configurations")
   const plan=new ParentBranches({strategyExecWindows:REQUESTED_EXEC_WINDOWS},true)
   const base=plan.variants(geometry,undefined,"base")
-  assert.equal(base.length,210,"the explicit expanded Base grid reaches every profile strategy")
+  assert.equal(base.length,240,"the explicit expanded Base grid reaches every profile strategy")
   const main=plan.variants(base[0],"dca","main")
   const real=plan.variants(main[0],"dca","real")
   const exec=plan.variants(real[0],"dca","exec")
-  assert.equal(main.length,6);assert.equal(real.length,6);assert.equal(exec.length,6)
+  assert.equal(main.length,7);assert.equal(real.length,7);assert.equal(exec.length,7)
   const fields=(config:any,stage:"real"|"exec")=>{
     const policy=config.branch.windows[stage]
     return [policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity]

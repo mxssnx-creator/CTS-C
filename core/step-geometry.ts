@@ -33,6 +33,8 @@ const grid = (from: number, to: number, by = 1): number[] => {
   for (let i = 0; from + i * by <= to + 1e-9; i++) out.push(Math.round((from + i * by) * 1e6) / 1e6)
   return out
 }
+/** Fine, lower-stop ratios for the cost-ratio geometry. Values below 0.5 are spaced by 0.05. */
+export const SL_RATIO_DOMAIN = [...grid(0.1, 0.5, 0.05), ...grid(0.6, 2.2, 0.1)]
 
 export const STEP_RANGES = ["Micro", "Minimal", "Short", "Normal", "Long", "Wide", "Low-Range"] as const satisfies readonly StrategyRange[]
 /** Complete selectable grids. Micro, Minimal and Short are the operator's ranges; the wider ranges use coarser stop ladders. */
@@ -68,10 +70,10 @@ export const TRAIL_START_DEFAULT = [2]
 
 /**
  * Overall limit on how wide a stop may be next to its take-profit: SL distance <= ratio x TP distance, both measured in
- * percent of the price with the round-trip cost already added. With a ratio of 2.5 a 1 % take-profit never carries a stop
- * wider than 2.5 %. It applies to every geometry and every range; a pair above the limit is never generated.
+ * percent of the price with the round-trip cost already added. The default is 2.5 and the selectable ceiling is 6.
+ * It applies to every geometry and every range; a pair above the selected limit is never generated.
  */
-export const MAX_SL_TP_RATIO = { min: 0.5, max: 4, step: 0.1, default: 2.5 } as const
+export const MAX_SL_TP_RATIO = { min: 0.5, max: 6, step: 0.1, default: 2.5 } as const
 export function checkMaxSlTpRatio(raw: unknown): number {
   if (raw === undefined || raw === null || raw === "") return MAX_SL_TP_RATIO.default
   const ratio = Number(raw)

@@ -22,7 +22,7 @@ function settings(overrides: Partial<EngineSettings> = {}): EngineSettings {
 }
 const bar = (timestamp: number, price: number): Candle => ({ timestamp, open: price, close: price, high: price, low: price, volume: 100 })
 
-test("default catalog is the screened pair book, the classic grid stays selectable, and the cost-ratio catalog keeps its 5220 independent configurations", () => {
+test("default catalog is the screened pair book, the classic grid stays selectable, and the cost-ratio catalog keeps its 5400 independent configurations", () => {
   const catalog = generateStrategyCatalog("bingx-x02")
   assert.equal(catalog.length, 4245, "1451 screened pairs; take-profit steps 1 and 2 are fixed only, every later pair has three exits")
   assert.equal(new Set(catalog.map(c => c.id)).size, 4245)
@@ -45,8 +45,8 @@ test("default catalog is the screened pair book, the classic grid stays selectab
   for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(classic.some(c => c.range === range))
   for (const type of ["MA_Cross", "RSI_Band", "MACD_Signal", "Bollinger_Bounce"]) assert.ok(classic.some(c => c.type === type))
   const legacy = generateStrategyCatalog("bingx-x02", { strategyGeometry: "cost-ratio" })
-  assert.equal(legacy.length, 5220, "the cost-ratio geometry keeps the selection it was written with")
-  assert.equal(new Set(legacy.map(c => c.id)).size, 5220)
+  assert.equal(legacy.length, 5400, "the cost-ratio geometry keeps the selection it was written with, including the added Micro sources")
+  assert.equal(new Set(legacy.map(c => c.id)).size, 5400)
   for (const range of ["Micro", "Minimal", "Short", "Normal", "Long", "Wide"]) assert.ok(legacy.some(c => c.range === range))
 })
 

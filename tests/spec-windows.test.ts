@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { checkExecWindows, execLastOutcomesForCount, execPathCount, execShortOutcomesForCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS, DEFAULT_EXEC_WINDOWS } from "../core/last-n-grid"
+import { checkExecWindows, execLastOutcomesForCount, execPathCount, execShortOutcomesForCount, EXEC_SHORT_MIN_WINS, SPEC_EXEC_WINDOWS, DEFAULT_EXEC_WINDOWS, type SelectedWindow } from "../core/last-n-grid"
 import { blockPrefix, evaluateBlocks } from "../shared/cts-lastn/blocks"
 import { ParentBranches } from "../core/stage-branches"
 import { DEFAULT_ENGINE_SETTINGS, TradingEngine } from "../core/engine"
@@ -12,10 +12,54 @@ test("the stage-policy table includes the configured Short windows for every dow
   assert.deepEqual(windows.base.long, [10, 20, 30, 40, 50, 60])
   assert.deepEqual(windows.base.short, [4, 6, 8, 9, 12])
   assert.deepEqual(windows.base.shortOutcomesByCount, {4:["negative"],8:["negative"],12:["positive","negative"]})
-  assert.deepEqual(windows.base.last, [0, 1, 2, 3, 4, 5])
+  assert.deepEqual(windows.base.last, [0, 1, 2, 3, 4, 5, 6])
   for (const stage of ["main", "real", "exec"] as const) assert.deepEqual([windows[stage].long, windows[stage].short, windows[stage].last], [["none"], [5, 10, 20], [1]])
-  assert.equal(6 * 6 * 6, 216)
-  assert.equal(execPathCount(windows), 216 * 3 * 3 * 3)
+  assert.equal(6 * 6 * 7, 252)
+  assert.equal(execPathCount(windows), 252 * 3 * 3 * 3)
+})
+
+test("the TP 2–4 grid keeps every Last, Pause and Next lane independent across Base/Main/Real",()=>{
+  const stage=(longs:number[])=>{
+    const selected=[] as {long:number;short:number;last:number;shortPolarity:"positive"|"negative";minimalPolarity:"positive"|"negative";pause?:number;next?:number}[]
+    for(const long of longs)for(const [short,shortPolarity] of [[0,"positive"],[5,"positive"],[4,"negative"],[8,"negative"]] as const){
+      selected.push({long,short,last:0,shortPolarity,minimalPolarity:"positive"})
+      for(let last=1;last<=6;last++)for(const minimalPolarity of ["positive","negative"] as const){
+        selected.push({long,short,last,shortPolarity,minimalPolarity})
+        for(const pause of [1,2,3,4,5])selected.push({long,short,last,shortPolarity,minimalPolarity,pause})
+        for(const next of [1,2,3,4,5])selected.push({long,short,last,shortPolarity,minimalPolarity,next})
+      }
+    }
+    return selected
+  }
+  const windows=checkExecWindows({
+    base:{selected:stage([20,30])},main:{selected:stage([12,16])},real:{selected:stage([12,16])},
+    exec:{selected:[{long:0,short:0,last:0,shortPolarity:"positive",minimalPolarity:"positive"}]},
+  },250)
+  assert.equal(windows.base.selected?.length,1064)
+  assert.equal(windows.main.selected?.length,1064)
+  assert.equal(windows.real.selected?.length,1064)
+  assert.deepEqual(windows.base.long,[20,30])
+  for(const stage of [windows.base,windows.main,windows.real]){
+    assert.equal(stage.selected?.filter(row=>row.pause).length,480)
+    assert.equal(stage.selected?.filter(row=>row.next).length,480)
+    assert.equal(new Set(stage.selected?.map(row=>JSON.stringify(row))).size,1064)
+    for(let last=1;last<=6;last++)for(const minimalPolarity of ["positive","negative"] as const){
+      const family:SelectedWindow[]=[...(stage.selected??[])].filter((row:SelectedWindow)=>row.last===last&&row.minimalPolarity===minimalPolarity)
+      assert.equal(family?.filter(row=>row.pause).length,40)
+      assert.equal(family?.filter(row=>row.next).length,40)
+    }
+  }
+  assert.equal(execPathCount(windows),1_204_550_144)
+  const [geometry]=generateStrategyCatalog("tp2-4-last-pause-next",{
+    strategyGeometry:"steps",strategyEnabledRanges:["Micro"],strategyIndicationTypes:["Trend"],
+    strategySignalPeriods:[20],strategyTpSteps:[2],strategySlRatios:[1],strategyExitModes:["fixed"],
+  })
+  const branches=new ParentBranches({strategyExecWindows:windows},true)
+  const base=branches.variants(geometry,undefined,"base")
+  const main=branches.variants(base.find(config=>config.branch?.windows?.base?.pause===5)!,"normal","main")
+  const real=branches.variants(main.find(config=>config.branch?.windows?.main?.next===5)!,"normal","real")
+  for(const rows of [base,main,real])assert.equal(new Set(rows.map(config=>config.id)).size,1064)
+  assert.equal(base.length,1064);assert.equal(main.length,1064);assert.equal(real.length,1064)
 })
 
 test("Main includes the independent Long-12 lane and each qualifying parent gets its complete Main window set",()=>{
@@ -50,7 +94,7 @@ test("only the Exec stage gets the two-win rule, in the id, the policy and a res
   const plan = new ParentBranches(settings.catalog, true)
   const [geometry] = generateStrategyCatalog("x", settings.catalog)
   const base = plan.variants(geometry, undefined, "base")
-  assert.equal(base.length, 216)
+  assert.equal(base.length, 252)
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short===4||config.branch!.windows!.base!.short===8).every(config=>config.branch!.windows!.base!.shortPolarity==="negative"))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short===12).some(config=>config.branch!.windows!.base!.shortPolarity==="positive"))
   assert.ok(base.filter(config=>config.branch!.windows!.base!.short===12).some(config=>config.branch!.windows!.base!.shortPolarity==="negative"))

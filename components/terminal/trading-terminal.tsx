@@ -164,7 +164,7 @@ export function TradingTerminal() {
   const rules = [
     ["Selected connection configured", ready ? "Ready" : "Missing credentials", ready],
     ["Execution environment", `${selectedConnection.name} / ${selectedConnection.environment}`, true],
-    ["Base PF floor", (settings.baseProfitFactor || "1") + " · TP and Auto PF apply", null],
+    ["Base PF floor", (settings.baseProfitFactor || "1") + " · TP1–4 use the lower Factor floor; Auto PF may raise it", null],
     ...(running && snapshot?.readiness.currentMinuteSymbols!==undefined && snapshot.engine?.symbolCount!==undefined
       ? [["Current minute coverage", `${snapshot.readiness.currentMinuteSymbols} / ${snapshot.engine.symbolCount}`, null] as const] : []),
     ...(directMirror ? [["Exec PF floor", (settings.execMinPF || "1") + " · TP and Auto PF apply", null] as const]

@@ -16,6 +16,27 @@ test('Micro wick and drive require prior volatility, volume and the correct extr
   assert.equal(read('Micro_Drive',99,98.9,100.1),'short')
   assert.equal(read('Micro_Drive',100.1,99,100.2),undefined)
 })
+test('two-bar Micro breakouts are causal and trend/activity variants confirm independently',()=>{
+  const ready=(type:string)=>{
+    const state=newSignalState()
+    for(let i=0;i<24;i++)technicalSignal(state,{timestamp:i*60000,open:100,close:100,low:99.8,high:100.2,volume:10},type,10)
+    return state
+  }
+  const candle=(close:number,low:number,high:number,volume=20)=>({timestamp:24*60000,open:100,close,low,high,volume})
+  assert.equal(technicalSignal(ready('Micro_Break_2'),candle(100.3,100,100.35),'Micro_Break_2',10),'long')
+  assert.equal(technicalSignal(ready('Micro_Break_2'),candle(99.7,99.65,100),'Micro_Break_2',10),'short')
+  assert.equal(technicalSignal(ready('Micro_Break_2'),candle(100.19,100,100.3),'Micro_Break_2',10),undefined,'a wick through the prior channel is not a close breakout')
+  assert.equal(technicalSignal(ready('Micro_ActivityBreak_2'),candle(100.3,100,100.35,12),'Micro_ActivityBreak_2',10),undefined,'activity must exceed the prior two-bar mean')
+  assert.equal(technicalSignal(ready('Micro_ActivityBreak_2'),candle(100.3,100,100.35,20),'Micro_ActivityBreak_2',10),'long')
+  assert.equal(technicalSignal(ready('Micro_ActivityBreak_2'),candle(99.7,99.65,100,20),'Micro_ActivityBreak_2',10),'short')
+  const trend=ready('Micro_TrendBreak_2')
+  for(let i=24;i<70;i++)technicalSignal(trend,{timestamp:i*60000,open:100+i*.1,close:100+i*.1,low:100+i*.1-.05,high:100+i*.1+.05,volume:10},'Micro_TrendBreak_2',10)
+  const up=technicalSignal(trend,{timestamp:70*60000,open:107,close:107.4,low:107,high:107.45,volume:20},'Micro_TrendBreak_2',10)
+  assert.equal(up,'long','trend combination confirms the same two-bar channel break in trend direction')
+  const down=ready('Micro_TrendBreak_2')
+  for(let i=24;i<70;i++)technicalSignal(down,{timestamp:i*60000,open:100-(i-24)*.1,close:100-(i-24)*.1,low:100-(i-24)*.1-.05,high:100-(i-24)*.1+.05,volume:10},'Micro_TrendBreak_2',10)
+  assert.equal(technicalSignal(down,{timestamp:70*60000,open:95.2,close:95.1,low:95.05,high:95.2,volume:20},'Micro_TrendBreak_2',10),'short')
+})
 test('TP1 and SL1 each add one full step to the round trip, with separate sources',()=>{
   const rows=generateStrategyCatalog('micro',{strategyGeometry:'steps',strategyIndicationTypes:['Micro_Wick','Micro_Drive'],
     strategyEnabledRanges:['Micro'],strategyRangeTpSteps:{Micro:[1]},strategyRangeSlSteps:{Micro:[1]},
@@ -45,7 +66,8 @@ test('All 19 tight range and step pairs have distinct source IDs, native caps an
     assert.equal(c.adaptiveTiming,true)
     assert.equal(c.autoPfPolicy?.recalcEvery,32)
     const pf=progressiveStagePfFloors(c,settings)
-    assert.ok(Math.abs(pf.base-(1+tp*.02))<1e-10)
+    const lift=tp*Number(settings.catalog.tpStepMinPfMultiplier??3)/100
+    assert.ok(Math.abs(pf.base-((tp<=4?.8:1)+lift))<1e-10)
     assert.ok(pf.exec>pf.real&&pf.real>pf.main&&pf.main>pf.base)
    }
   }
