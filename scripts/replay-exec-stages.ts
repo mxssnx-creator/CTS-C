@@ -7,7 +7,8 @@ import { TradingEngine, STAGES } from "../core/engine"
 import { generateEngineCatalog } from "../core/catalog"
 import { EXEC_PROFILES, execProfileEnabled } from "../core/exec-profile"
 import { describeProfitFactor } from "../core/metrics"
-import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EngineSettings, type GateProof } from "../core/types"
+import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EndGateProof, type EngineSettings, type GateProof } from "../core/types"
+import { endCounts, endShort } from "../core/tp-end"
 import { checkExecWindows } from "../core/last-n-grid"
 
 type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; groupSources?: boolean; detailed?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
@@ -32,26 +33,42 @@ function merge(target:Record<string,Cohort>, source:Record<string,Cohort>) {
   }
 }
 function shortWidth(configId:string):string {
-  const short = /\.exec\d+-(\d+)-\d+(?:-sn)?(?:-ln)?$/.exec(configId)?.[1]
+  const short = /\.exec\d+-(\d+)-\d+(?:-sn)?(?:-ln)?(?:-w\d+)?(?:-p\d+|-n\d+)?$/.exec(configId)?.[1]
   if (!short) throw new Error(`Missing Exec Short for ${configId}`)
   return short
 }
 
 function signedWindow(trade: ClosedTrade, gate: GateProof) {
-  const [policy,long,short,last,shortOutcome,lastOutcome] = JSON.parse(gate.blockPolicyKey ?? "[]")
+  const direct = gate.blockPolicyKey == null
+  const [policy,long,short,last,shortOutcome,lastOutcome,...options] = direct
+    ? ["direct",0,0,0,"positive","positive"] : JSON.parse(gate.blockPolicyKey!)
+  const wins=typeof options[0]==="number"?options.shift():0
+  const extra=(wins?"-w"+wins:"")+(options[0]==="pause"?"-p"+options[1]:options[0]==="next"?"-n"+options[1]:"")
   const signed = (outcome: string) => outcome === "negative" ? "-" : "+"
-  const suffix = `.${gate.stage}${long}-${short}-${last}${shortOutcome==="negative"?"-sn":""}${lastOutcome==="negative"?"-ln":""}`
+  const suffix = `.${gate.stage}${long}-${short}-${last}${shortOutcome==="negative"?"-sn":""}${lastOutcome==="negative"?"-ln":""}`+extra
   const offset = trade.configId.indexOf(suffix), end = offset + suffix.length
   const [,symbol,configId,direction,coordination,stage] = JSON.parse(gate.laneId)
   const isFinal = end === trade.configId.length
   const ownedBy = isFinal ? trade.coordination : trade.configId.slice(end+1).split(".",1)[0]
-  if (policy!=="disjoint-positions-v2" || gate.required!==long+short+last ||
+  if (!gate.qualified||gate.checkedAt!==trade.openedAt||gate.count!==gate.required||
+      gate.profitFactor===null||gate.profitFactor<gate.minPF||
+      (direct ? gate.required<1 || gate.required>20 : policy!=="disjoint-positions-v2" || gate.required!==long+short+last) ||
       !["positive","negative"].includes(shortOutcome) || !["positive","negative"].includes(lastOutcome) ||
       offset<0 || (!isFinal && trade.configId[end]!==".") || configId!==trade.configId.slice(0,end) ||
       symbol!==trade.symbol || direction!==trade.direction || coordination!==ownedBy || stage!==gate.stage) {
     throw new Error(`Signed window does not belong to ${trade.id}`)
   }
-  return { long, key:`${gate.stage}/L${long}/S${short}${signed(shortOutcome)}/N${last}${signed(lastOutcome)}` }
+  return { long, key:direct ? `${gate.stage}/direct-${gate.required}` : `${gate.stage}/L${long}/S${short}${signed(shortOutcome)}/N${last}${signed(lastOutcome)}`+extra }
+}
+
+function auditEndProof(trade:ClosedTrade, gate:EndGateProof | undefined, counts:number[], short:number) {
+  if (!counts.length && !gate) return
+  const checks=gate?.checks ?? (gate ? [gate] : [])
+  if (!gate?.qualified || gate.checkedAt!==trade.openedAt || checks.length!==counts.length ||
+      checks.some((check,i)=>!check.qualified || check.required!==counts[i]+short ||
+        check.count!==check.required || check.profitFactor===null || check.profitFactor<check.minPF)) {
+    throw new Error(`Invalid End admission for ${trade.id}`)
+  }
 }
 
 function run({files,family,profile,scenario}: Job) {
@@ -110,13 +127,24 @@ function run({files,family,profile,scenario}: Job) {
   const shortPaths = Object.fromEntries(execShorts.map(count=>[count,{fit:new Set<string>(),holdout:new Set<string>()}]))
   const awaitingMirror = new Map<string,Readonly<ClosedTrade>>()
   let crossingCloses = 0, fundedClosed = 0
+  const decisions:Record<string,Record<string,number>>={}
+  engine.observeStageDecisions(({stage,reason,timestamp})=>{
+    const row=decisions[(timestamp<from?"warmup":timestamp<split?"fit":"holdout")+"/"+stage]??={}
+    row[reason]=(row[reason]??0)+1
+  })
   engine.observeStageCloses(trade=>{
     let signed: ReturnType<typeof signedWindow>[] | undefined
     if (trade.executed) {
-      const proof=[...(trade.admission??[]),trade.executionProof]
+      // Live already carries the Exec decision as its fourth admission.
+      const proof=trade.stage==="live" ? trade.admission??[] : [...(trade.admission??[]),trade.executionProof]
+      if(trade.stage==="live" && (!trade.executionProof || trade.executionProof.laneId!==proof[3]?.laneId ||
+          trade.executionProof.checkedAt!==trade.openedAt))throw Error("Missing matching Exec proof for "+trade.id)
       if(proof.length!==4||proof.some((gate,i)=>!gate||gate.stage!==STAGES[i]||!gate.qualified||gate.checkedAt!==trade.openedAt||gate.count!==gate.required||gate.profitFactor===null||gate.profitFactor<gate.minPF))throw new Error(`Invalid Exec admission for ${trade.id}`)
       signed = proof.map(gate=>signedWindow(trade,gate!))
-      if (signed.slice(1).some(window=>window.long!==0&&window.long!==signed![0].long)) throw new Error(`Incorrect inherited Long for ${trade.id}`)
+      const config={tpStep:Number(/_tp(\d+)_/.exec(trade.configId)?.[1])}
+      const finalProof=proof[3]!
+      auditEndProof(trade,finalProof.endGate,endCounts(settings,config,"exec"),Math.abs(endShort(settings,config)))
+      auditEndProof(trade,finalProof.continuation,endCounts(settings,config,"live"),0)
       if(trade.stage==="exec")awaitingMirror.set(trade.id,trade)
     }
     if (trade.stage==="live"&&trade.executed) {
@@ -152,7 +180,7 @@ function run({files,family,profile,scenario}: Job) {
       if(trade.executed)record(continuationFunded[period])
     }
     const progression = trade.executed ? trade.executionProof : trade.progressionProof
-    if (progression) {
+    if (progression && trade.stage!=="live") {
       record(postStages[trade.stage][period])
       const {key} = signed?.at(-1) ?? signedWindow(trade,progression)
       record((postSigns[key]??=cohort())[period])
@@ -195,7 +223,7 @@ function run({files,family,profile,scenario}: Job) {
         record(stages.executed[period])
       }
       if(trade.stage==="live"){
-      const key = [trade.configId,trade.coordination,trade.direction].join("/")
+      const key = [trade.symbol,trade.configId,trade.coordination,trade.direction].join("/")
       record((variants[key]??=cohort())[period])
       const [type,range] = geometry.slice(3).split(/_(?=(?:Micro|Low-Range|Minimal|Short|Normal|Long|Wide)_)/,2)
       for (const group of [type, range?.split("_")[0], trade.coordination, trade.executionProof?.autoPf?.mode ?? "static"].filter(Boolean)) {
@@ -240,10 +268,10 @@ function run({files,family,profile,scenario}: Job) {
   }))
   return { symbol, ms:performance.now()-start, heapMiB:process.memoryUsage().heapUsed/2**20,
     tape,...(scenario.market&&{tapes:Object.fromEntries(inputs.map(input=>[input.symbol,input.tape]))}),
-    lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
+    decisions,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
     enoughSamples:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentEnoughSamples])),
     baseCandidates:snapshot.stages[0].baseCandidates,
-    open:snapshot.positions.filter(position=>position.executed&&position.openedAt>=from).length,
+    open:snapshot.positions.filter(position=>position.stage==="live"&&position.executed&&position.openedAt>=from).length,
     unique,distinctReturns,crossingCloses,stages,postStages,continuation,continuationFunded,shortBooks,shortAccepted,shortCoverage,variants,groups,postSigns,executedSigns,
     ...(detailKeys&&{detail,detailCatalog:[...new Set(detailKeys.values())],hourly}),
     shortUnique:Object.fromEntries(execShorts.map(n=>[n,{fit:shortPaths[n].fit.size,holdout:shortPaths[n].holdout.size}])) }

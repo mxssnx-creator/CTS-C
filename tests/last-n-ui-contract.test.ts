@@ -138,3 +138,16 @@ test("negative Last pause siblings consume their own skips through Main, Real an
     }
   }
 })
+
+test("fixed grids become editable rows without expanding a direct Base or inherited Longs", async ()=>{
+  const {editableGridRows}=await import("../core/last-n-grid")
+  const book=checkExecWindows({base:{long:[0,10],short:[0,4],last:[0,1],lastOutcomes:["positive","negative"]},
+    main:{long:["inherit"],short:[4],last:[1]},real:{long:["none"],short:[0,4],last:[0,1],lastOutcomes:["positive","negative"]}})
+  const base=editableGridRows(book,"base")!
+  assert.equal(base.length,7)
+  assert.deepEqual(base.filter(row=>row.long===0),[signedWindow(0,0,0)])
+  assert.equal(editableGridRows(book,"main"),undefined)
+  const real=editableGridRows(book,"real")!
+  assert.equal(real.length,6)
+  assert.deepEqual(checkExecWindows({...book,base:{selected:base},real:{selected:real}}).real.selected,real)
+})

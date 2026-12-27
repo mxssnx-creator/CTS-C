@@ -74,7 +74,13 @@ test("negative Last consumes exactly N eligible opens and survives restart mid-p
       if (armed<0) armed=i
       if (lane.open && !resumed.has(pause)) resumed.set(pause,i-armed)
     }
-    if (i===armed && armed>=0) engine=new TradingEngine({},state)
+    if (i===armed && armed>=0) {
+      const bad=structuredClone(state)
+      const lane=Object.values(bad.lanes).find(l=>l.pauseRun!==undefined)!
+      lane.pauseLeft=lane.config.branch!.windows!.base!.pause
+      assert.throws(()=>new TradingEngine({},bad),/Pause checkpoint/)
+      engine=new TradingEngine({},state)
+    }
     engine.processTick("BTC-USDT",close*(i === 35 ? .98 : 1.02),timestamp+1000)
   }
   assert.deepEqual([...resumed],[[1,1],[2,2],[3,3],[4,4],[5,5]])

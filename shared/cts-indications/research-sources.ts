@@ -1,3 +1,4 @@
+import { FLOW_SOURCES } from "./flow-sources"
 import { trendBreakoutProfile } from "../cts-trend-breakout/signals.mjs"
 import { PARABOLIC_SAR_VARIANTS, RSI_VARIANTS, RSI_CONTINUATION_SOURCES, SAR_CONTINUATION_SOURCES } from "./oscillator-sources"
 import { RANGE_COMPRESSION_SOURCES } from "./range-compression"
@@ -52,6 +53,7 @@ export const RESEARCH_TACTIC_SOURCES: readonly { id:string; label:string; kind:"
   ...RANGE_COMPRESSION_SOURCES,
   MICRO_ADX_PULLBACK,
   ...STRUCTURE_SOURCES,
+  ...FLOW_SOURCES,
   ...ENSEMBLE_SOURCES,
   ...MICRO_CONTRARIAN_SOURCES,
 ]

@@ -565,6 +565,14 @@ export class TradingEngine {
     const openLanes:LaneState[]=[],orders=new Set<number>()
     for (const lane of Object.values(this.state.lanes)) {
       this.checkpointConfigs[lane.configId]??=lane.config
+      if(lane.pauseRun!==undefined || lane.pauseLeft!==undefined){
+        const limit=lane.stage!=="live" && lane.config.branch?.windows?.[lane.stage]?.pause
+        const {pauseRun,pauseLeft}=lane
+        if(!limit || pauseRun===undefined || pauseLeft===undefined ||
+           !Number.isSafeInteger(pauseRun) || pauseRun<0 || pauseRun>lane.closedCount ||
+           !Number.isSafeInteger(pauseLeft) || pauseLeft<0 || pauseLeft>=limit)
+          throw new Error("Invalid Pause checkpoint counters")
+      }
       if(lane.nextLeft!==undefined){
         const limit=lane.stage!=="live" && lane.config.branch?.windows?.[lane.stage]?.next
         if(!limit || !Number.isSafeInteger(lane.nextLeft) || lane.nextLeft<0 || lane.nextLeft>=limit)

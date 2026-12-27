@@ -1,3 +1,4 @@
+import { FLOW_IDS, flowState } from "./flow-sources.ts";
 import { REVERSAL_BY_ID, trendReversalAt, trendReversalSeries } from "../cts-reversal/reversal.ts";
 import { directionFor, observeMinute, trendBreakoutProfile } from "../cts-trend-breakout/signals.mjs";
 import {StreamMath} from "./origin/indications/stream-math.ts";
@@ -79,6 +80,11 @@ export function portedStates(symbol:string,tfMin:number,rows:readonly PortedBar[
      const btc=marketBars.find(peer=>peer.sym==="BTC-USDT"&&peer.sym!==symbol);
      available[id]=supportsTacticTimeframe(id,tfMin)&&(!ensembleUsesBtc(id)||!!btc);
      states[id]=available[id]?ensembleState(id,k,btc,stream):new Int8Array(b.n);
+     continue;
+   }
+   if (FLOW_IDS.has(id)) {
+     available[id] = supportsTacticTimeframe(id, tfMin);
+     states[id] = available[id] ? flowState(id, k, stream) : new Int8Array(b.n);
      continue;
    }
    if (STRUCTURE_IDS.has(id)) {

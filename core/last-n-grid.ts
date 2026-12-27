@@ -340,6 +340,28 @@ export function execLastOutcomesForCount(windows: ShortLast, last: number): read
   return windows.lastOutcomesByCount?.[last] ?? execLastOutcomes(windows)
 }
 
+/** Convert a fixed grid to editable rows. Inherited Longs depend on the parent. */
+export function editableGridRows(book: ExecWindows, stage: EvaluationStage): readonly SelectedWindow[] | undefined {
+  const window = book[stage]
+  if (window.selected) return window.selected
+  if (stage !== "base" && book[stage].long.includes("inherit")) return undefined
+  const longs = stage === "base" ? book.base.long : [0]
+  const rows: SelectedWindow[] = []
+  for (const long of longs) {
+    if (stage === "base" && long === 0) {
+      rows.push(signedWindow(0,0,0))
+      continue
+    }
+    for (const short of window.short) for (const last of window.last) {
+      const outcomes = last === 0 ? POSITIVE_EXEC_OUTCOME : execLastOutcomesForCount(window,last)
+      for (const shortPolarity of execShortOutcomesForCount(window,short)) for (const minimalPolarity of outcomes) {
+        rows.push({ long, short, last, shortPolarity, minimalPolarity })
+      }
+    }
+  }
+  return rows
+}
+
 export function execBlockPolicy(long: number, short: number, last: number, shortPolarity:Polarity="positive",minimalPolarity:Polarity="positive",shortMinWins?:number,pause?:number,next?:number): BlockPolicy {
   return { long, short, minimal: last, shortPolarity, minimalPolarity, lastRequiresPF: true, ...(shortMinWins&&{shortMinWins}), ...(pause?{pause}:{}), ...(next?{next}:{}) }
 }

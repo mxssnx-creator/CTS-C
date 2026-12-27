@@ -183,7 +183,7 @@ async function main() {
 
   const report: Record<string, unknown> = {options: {dir, symbols, prehistBars, simBars, windows, chunk, flat}, windows: [] as unknown[]}
   const windowReports = report.windows as unknown[]
-  const all = {funded: new Map<string, Acc>(), fundedCoordDirection: new Map<string, Acc>(), stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
+  const all = {forwarded: new Map<string, Acc>(),funded: new Map<string, Acc>(), fundedCoordDirection: new Map<string, Acc>(), stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
   const entryNotional = new Map<string, number[]>()
   const chunkMs: number[] = []
   let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0
@@ -214,6 +214,12 @@ async function main() {
       }
     }
     let t0 = performance.now()
+    const decisions:Record<string,Record<string,number>>={}
+    const cut=feeds.get(symbols[0])![simStart].timestamp
+    engine.observeStageDecisions(({timestamp,stage,reason})=>{
+      const row=decisions[(timestamp<cut?"warmup/":"scored/")+stage]??={}
+      row[reason]=(row[reason]??0)+1
+    })
     for (let at = 0; at < prehistBars; at += 240) for (const s of symbols) engine.processCandles(s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240)), {allowExecution: false, eventLimit: 0})
     const prehistWindowMs = performance.now() - t0; prehistMs += prehistWindowMs
     const before = engine.snapshot({laneLimit: 0, positionLimit: 0})
@@ -233,6 +239,9 @@ async function main() {
         if (e.type === 'closed' && e.trade) {
           counters.closed++
           const t = e.trade, cfg = ((engine as any).state.lanes[t.laneId]?.config as StrategyConfig | undefined) ?? configs.get(baseId(t.configId)), fam = familyOf(cfg), range = cfg?.range ?? '?'
+          // Qualification was frozen before this entry. Count once per sending
+          // book, independent of the number of child configurations it opened.
+          if(t.stage!=='live' && t.progressionProof)bucket(all.forwarded,t.stage).add(t)
           if (t.stage === 'live' && t.executed) {
             for (const acc of [win.funded, bucket(all.funded, 'live'),
               bucket(all.fundedCoordDirection, `${t.coordination}/${t.direction}/TP${cfg?.tpStep ?? '?'}`)]) {
@@ -372,7 +381,7 @@ async function main() {
     }))
     windowReports.push({window: windows - 1 - w, simStart: new Date(feeds.get(symbols[0])![simStart].timestamp).toISOString(), simEnd: new Date(feeds.get(symbols[0])![simEnd - 1].timestamp).toISOString(),
       prehistMs: Math.round(prehistWindowMs), simMs: Math.round(winSimMs), laneGuard: guard, counters, intents: intents.length, funded: win.funded.n ? win.funded.row() : null, liveNet: +equity.toFixed(4), liveMaxDrawdownUsdt: +maxDd.toFixed(4), engineEquity: after.equity, engineMaxDrawdownPct: after.maxDrawdownPct,
-      stages,
+      stages,decisions,
       ...(setBooks?{fundedSets:Object.fromEntries(Array.from(setBooks,([key,book])=>[key,book.evidence()]))}:{}),
       allAvailableStages: allAvailableStageMetrics(after.stages), lastNConfigs: allAvailableWindowRows(engine,after)})
   }
@@ -381,6 +390,7 @@ async function main() {
   console.log(`\nFast simulation  symbols=${symbols.length} (${symbols.join(', ')})  prehist=${prehistBars / 60}h  sim=${simBars / 60}h  windows=${windows}  configs/symbol=${catalogCount}`)
   console.log(`speed: prehist ${(prehistMs / 1000).toFixed(1)}s, sim ${simSeconds.toFixed(1)}s for ${totalSimCandles} candles = ${(totalSimCandles / simSeconds).toFixed(0)} candles/s, ${(simMs / totalSimCandles).toFixed(2)} ms/candle; per-call p50 ${pct(chunkMs, .5).toFixed(1)} ms, p95 ${pct(chunkMs, .95).toFixed(1)} ms, max ${extreme(chunkMs,1).toFixed(1)} ms (${chunk} candles); peak heap ${(peakHeap / 1e6).toFixed(0)} MB, rss ${(peakRss / 1e6).toFixed(0)} MB`)
   for (const w of windowReports as any[]) console.log(`window ${w.window} ${w.simStart.slice(0, 16)} .. ${w.simEnd.slice(0, 16)}  events ${w.counters.events} (open ${w.counters.opened}, add ${w.counters.added}, close ${w.counters.closed})  intents ${w.intents}  live net ${w.liveNet} USDT, max dd ${w.liveMaxDrawdownUsdt}  stages ${Object.entries(w.stages).map(([k, v]: any) => `${k}:${v.closedInWindow}@${v.pfInWindow ?? v.pfStateInWindow}`).join(' ')}`)
+  table('Forwarded from qualified Sets', [...all.forwarded].map(([k,a])=>[k,a.row()]))
   table('Funded Live only', [...all.funded].map(([k,a]) => [k,a.row()]))
   table('By stage', [...all.stage].map(([k, a]) => [k, a.row()]))
   table('By stage / coordination', [...all.stageCoord].map(([k, a]) => [k, a.row()]))
