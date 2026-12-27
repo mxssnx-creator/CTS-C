@@ -17,7 +17,7 @@ def report(paths):
             run = json.load(stream)
         signature = tuple(run.get(key) for key in (
             "firstClose", "warmup", "split", "candleCount", "plan", "coord", "endWindow",
-            "tpEndWindows", "minStageSamples", "axisReference", "windowBook"
+            "tpEndWindows", "tp15Steps", "minStageSamples", "axisReference", "windowBook"
         ))
         if cohort is not None and cohort != signature:
             raise ValueError("Combine markets from a single replay cohort")

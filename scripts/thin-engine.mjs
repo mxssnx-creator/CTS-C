@@ -1,4 +1,5 @@
 // Offline only. node --import tsx scripts/thin-engine.mjs SYMBOL-USDT.json normal|dca|block|relate|axis thin|default|squeeze|recovery|trail|unfiltered|all-tp|flow-tp|tp15|tp15-fast [10,14,20,40] [signed-window-book.json]
+// CTS_REPLAY_TP_STEPS='1,3' tests only those steps in a tp15 plan.
 // CTS_TP_END_WINDOWS='{"1":{"exec":12,"live":5}}' overrides TP 1. Scalar End zero disables both checks.
 import {FLOW_SOURCES} from "../shared/cts-indications/flow-sources.ts"
 import {allTpBrackets,STEP_RANGES,STEP_DOMAIN} from '../core/step-geometry.ts'
@@ -36,11 +37,14 @@ const trail=plan==='trail'?{
  strategyExitModes:['fixed','bracket-trail-fixed','bracket-trail-dynamic'],
  strategyTrailStartSteps:[3,5],strategyTrailBaseSteps:[1],strategyTrailRatios:[.5],
 }: {}
-const tp15Ranges=STEP_RANGES.filter(range=>STEP_DOMAIN[range].tp[0]<=15)
+const tp15Steps=process.env.CTS_REPLAY_TP_STEPS?.split(',').map(Number)??Array.from({length:15},(_,index)=>index+1)
+if(new Set(tp15Steps).size!==tp15Steps.length || tp15Steps.some(step=>!Number.isInteger(step)||step<1||step>15))
+ throw Error('Use distinct TP steps from 1 to 15')
+const tp15Ranges=STEP_RANGES.filter(range=>STEP_DOMAIN[range].tp.some(tp=>tp15Steps.includes(tp)))
 const tp15={
  ...allTpBrackets(),
  strategyEnabledRanges:tp15Ranges,
- strategyRangeTpSteps:Object.fromEntries(tp15Ranges.map(range=>[range,STEP_DOMAIN[range].tp.filter(tp=>tp<=15)])),
+ strategyRangeTpSteps:Object.fromEntries(tp15Ranges.map(range=>[range,STEP_DOMAIN[range].tp.filter(tp=>tp15Steps.includes(tp))])),
  strategyExitModes:['fixed','bracket-trail-fixed','bracket-trail-dynamic'],
  strategyTrailStartSteps:[1],
  strategyTrailBaseSteps:[1],
@@ -160,7 +164,7 @@ if(plan==='flow-tp')for(const {id} of FLOW_SOURCES){
 }
 if(plan.startsWith('tp15')){
  const steps=new Set(configs.map(c=>c.tpStep))
- if(steps.size!==15||Array.from({length:15},(_,i)=>i+1).some(step=>!steps.has(step)))throw Error('Missing TP 1–15 geometry')
+ if(steps.size!==tp15Steps.length||tp15Steps.some(step=>!steps.has(step)))throw Error('Missing requested TP geometry')
 }
 const geometries=configs.map(c=>c.id)
 if(geometries.length!==snapshot.catalogCount)throw Error("Missing geometry")
@@ -170,4 +174,4 @@ const decisionsMatch=(groups)=>{
  return Object.keys(decisions).length===Object.keys(total).length&&Object.entries(decisions).every(([key,value])=>total[key]===value)
 }
 if(!decisionsMatch(byStep)||!decisionsMatch(byRangeStep))throw Error('Decision totals do not reconcile across TP, range and stage')
-console.log(JSON.stringify({fundingAudit,tapes,tpEvents,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,sources,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,windowBook,warmup,split,autoPf,minStageSamples,decisions,byStep,byRangeStep,proofs,rows,laneRows,events,policies:snapshot.lastNPolicies}))
+console.log(JSON.stringify({fundingAudit,tapes,tpEvents,axisReference:coordinations.axis.reference,candleCount:bars.length,firstClose:bars[0].timestamp,sources,geometries,baseSets,catalog:snapshot.catalogCount,symbol,coord,plan,lookbacks,endWindow,tpEndWindows,windowBook,...(plan.startsWith("tp15")&&process.env.CTS_REPLAY_TP_STEPS?{tp15Steps}:{}),warmup,split,autoPf,minStageSamples,decisions,byStep,byRangeStep,proofs,rows,laneRows,events,policies:snapshot.lastNPolicies}))
