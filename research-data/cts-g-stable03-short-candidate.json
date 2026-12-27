@@ -1,0 +1,164 @@
+{
+  "tapeMinutes": 43200,
+  "warmupMinutes": 31680,
+  "fitMinutes": 1440,
+  "groupSources": true,
+  "detailed": true,
+  "settings": {
+    "stageGateMode": "exec-branches",
+    "stageWindowScope": "context",
+    "stageMinSamples": 5,
+    "stageMinPF": {
+      "base": 1.04,
+      "main": 1.07,
+      "real": 1.1
+    },
+    "execMinPF": 1.1,
+    "execEndWindow": 5,
+    "execEndCounts": [
+      5
+    ],
+    "coordinations": {
+      "axis": {
+        "enabled": false,
+        "previous": 8,
+        "last": 3,
+        "outcome": "any",
+        "reference": "base"
+      },
+      "block": {
+        "enabled": false,
+        "behavior": "rounds",
+        "steps": 4,
+        "ratio": 0.15,
+        "size": 3,
+        "mode": "shared",
+        "maxMultiplier": 1.6,
+        "pauseRounds": 1,
+        "auto": {
+          "enabled": true,
+          "lastN": 18,
+          "minSamples": 5,
+          "minPF": 1.1
+        }
+      },
+      "dca": {
+        "enabled": false,
+        "steps": 2,
+        "distancePct": 0.25,
+        "multiplier": 0.25,
+        "budgetMode": "shared"
+      },
+      "relate": {
+        "enabled": false,
+        "steps": 2,
+        "stepMode": "wins",
+        "lastN": 60,
+        "minTrades": 60,
+        "minPF": 1.1,
+        "ratio": 0.2,
+        "maxMultiplier": 1.4,
+        "maxSlRatio": 0.5
+      }
+    },
+    "catalog": {
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "overlap-volume-break"
+      ],
+      "strategyWinningPairs": [
+        "overlap-volume-break|Short|12|6"
+      ],
+      "strategyEnabledRanges": [
+        "Short"
+      ],
+      "strategyRangeTpSteps": {
+        "Short": [
+          12
+        ]
+      },
+      "strategyRangeSlSteps": {
+        "Short": [
+          6
+        ]
+      },
+      "strategyStageCoordinations": {
+        "base": [
+          "normal"
+        ],
+        "main": [
+          "normal"
+        ],
+        "real": [
+          "normal"
+        ],
+        "exec": [
+          "normal"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "main": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "real": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "exec": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        }
+      },
+      "strategySignalPeriods": [
+        10
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategyGeometry": "steps",
+      "strategyPriceDistancesEnabled": false,
+      "stepAddsCosts": true,
+      "autoPfEnabled": true,
+      "cashPfGates": true
+    }
+  },
+  "reviewBase": true
+}
