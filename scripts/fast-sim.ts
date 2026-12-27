@@ -161,6 +161,13 @@ async function main() {
   const entryNotional = new Map<string, number[]>()
   const chunkMs: number[] = []
   let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0, blockedLaneSpawns = 0
+  const requireCompleteLaneSpawns = (phase:string, engine:TradingEngine) => {
+    const guard=engine.laneGuardStatus()
+    if(guard&&guard.blockedSpawns>0){
+      blockedLaneSpawns+=guard.blockedSpawns
+      throw new Error(`Incomplete ${phase}: memory guard refused ${guard.blockedSpawns} lane spawns at ${guard.heapMB}/${guard.limitMB} MB`)
+    }
+  }
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
@@ -189,6 +196,7 @@ async function main() {
     for (let at = 0; at < prehistBars; at += 240) {
       const batch = Object.fromEntries(symbols.map(s => [s, feeds.get(s)!.slice(preStart + at, preStart + Math.min(prehistBars, at + 240))]))
       engine.processMarketCandles(batch, {allowExecution: false})
+      requireCompleteLaneSpawns(`prehistory batch ${Math.floor(at/240)+1}`,engine)
     }
     const prehistWindowMs = performance.now() - t0; prehistMs += prehistWindowMs
     const before = engine.snapshot({laneLimit: 0, positionLimit: 0})
@@ -269,6 +277,7 @@ async function main() {
       const batch = Object.fromEntries(symbols.map(s => [s, feeds.get(s)!.slice(simStart + at, simStart + Math.min(simBars, at + chunk))]))
       const c0 = performance.now()
       engine.processMarketCandles(batch, {allowExecution: true, eventObserver: observeEvent})
+      requireCompleteLaneSpawns(`scored batch ${Math.floor(at/chunk)+1}`,engine)
       chunkMs.push(performance.now() - c0)
       totalSimCandles += Object.values(batch).reduce((sum, slice) => sum + slice.length, 0)
       peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed); peakRss = Math.max(peakRss, process.memoryUsage().rss)
