@@ -565,6 +565,9 @@ export class TradingEngine {
     const openLanes:LaneState[]=[],orders=new Set<number>()
     for (const lane of Object.values(this.state.lanes)) {
       this.checkpointConfigs[lane.configId]??=lane.config
+      const recovery=lane.blockRound?.recoveryMultiplier
+      if(recovery!==undefined && (lane.coordination!=="block" || !Number.isFinite(recovery) || recovery<=1 || recovery>10 || lane.blockRound!.pauseRemaining || !Number.isSafeInteger(lane.blockRound!.level) || lane.blockRound!.level<1))
+        throw new Error("Invalid Block recovery multiplier")
       if(lane.pauseRun!==undefined || lane.pauseLeft!==undefined){
         const limit=lane.stage!=="live" && lane.config.branch?.windows?.[lane.stage]?.pause
         const {pauseRun,pauseLeft}=lane
@@ -1286,7 +1289,7 @@ export class TradingEngine {
     const dcaHeadroom=lane.coordination==="dca"&&dca.addBasis==="quantity"&&lane.direction==="short"?(1+lane.config.stoploss)**dca.steps:1
     const blockHeadroom=lane.coordination==="block"&&block.addBasis==="quantity"&&lane.direction==="long"?(1+lane.config.takeprofit)**block.steps:1
     const notional = lane.coordination==="dca" && dca.budgetMode==="shared" ? total/(1+dca.steps*dca.multiplier*dcaHeadroom)
-      : lane.coordination !== "block" ? total * relate : block.behavior==="rounds" ? total*blockRoundBudget(lane,block) : block.mode === "shared" ? total / (1 + block.steps * block.ratio*blockHeadroom) : total
+      : lane.coordination !== "block" ? total * relate : block.behavior==="rounds" ? total*blockRoundBudget(lane,block,!mirror) : block.mode === "shared" ? total / (1 + block.steps * block.ratio*blockHeadroom) : total
     const quantity = notional / candle.close
     const exitMode = lane.config.exitMode ?? (lane.config.trailing ? "trailing" : "fixed")
     const position: PaperPosition = {
@@ -1303,14 +1306,18 @@ export class TradingEngine {
       ...(lane.config.trailStartPct!==undefined?{trailStartPct:lane.config.trailStartPct}:{}),...(lane.config.trailRatio!==undefined?{trailRatio:lane.config.trailRatio}:{}),
     }
     if (lane.coordination === "dca" && dca.auto?.enabled && !mirror) position.dcaProbePrices = []
-    if (lane.coordination === "block" && block.auto?.enabled && !mirror) {
-      if (block.behavior === "rounds") position.blockRoundLevel = lane.blockRound?.level ?? 0
-      else position.blockProbePrices = []
+    if (lane.coordination === "block" && !mirror) {
+      if (block.behavior === "rounds") {
+        position.blockRoundLevel = lane.blockRound?.level ?? 0
+        if(lane.blockRound?.recoveryMultiplier !== undefined) position.blockRecoveryLocked = true
+      } else if(block.auto?.enabled) position.blockProbePrices = []
     }
     if(mirror){
       // Use the final gate's allocation, including its Block recovery budget.
       position.fills=mirror.fills.map(fill=>({...fill}));position.quantity=mirror.quantity
       position.notional=mirror.notional;position.entryPrice=mirror.entryPrice;position.sizing=mirror.sizing
+      if(mirror.blockRoundLevel!==undefined) position.blockRoundLevel=mirror.blockRoundLevel
+      if(mirror.blockRecoveryLocked) position.blockRecoveryLocked=true
     }
     lane.open = position; lane.lastTimestamp = candle.timestamp; lane.admittedAt ??= candle.timestamp; lane.admissionCount++
     this.activate(lane)
@@ -1346,9 +1353,13 @@ export class TradingEngine {
     const trade: ClosedTrade = { id: open.id, laneId: lane.id, configId: lane.configId, symbol: lane.symbol, direction: lane.direction, stage: lane.stage, coordination: lane.coordination,
       openedAt: open.openedAt, closedAt: candle.timestamp, maxHoldMinutes:open.maxHoldMinutes, entryPrice: open.entryPrice, exitPrice: candle.close,
       quantity: open.quantity, notional: open.notional, grossPnl, cost, netPnl, netReturnPct, reason, fills: open.fills.map(f=>({...f})), source: "paper",...(open.executed?{executed:true}:{}),...(open.executionProof?{executionProof:open.executionProof}:{}),...(open.progressionProof?{progressionProof:open.progressionProof}:{}),...(open.admission?{admission:open.admission.map(p=>({...p}))}:{}),...(open.parentPositionId?{parentPositionId:open.parentPositionId}:{}) }
+    if(open.blockRoundLevel!==undefined && open.sizing?.baseBudget)
+      trade.blockRound={level:open.blockRoundLevel,multiplier:open.notional/open.sizing.baseBudget,recoveryLocked:open.blockRecoveryLocked===true}
     if (lane.coordination === "block") {
-      if (open.sizing?.block.behavior === "rounds" && !(this.processedSets && lane.stage === "live")) settleBlockRound(lane, netPnl, open.sizing.block)
-      settleBlockSteps(lane, open, candle.close, netReturnPct)
+      if (!(this.realMirror && lane.stage === "live")) {
+        if (open.sizing?.block.behavior === "rounds") settleBlockRound(lane, netPnl, open.sizing.block)
+        settleBlockSteps(lane, open, candle.close, netReturnPct)
+      }
     }
     if (lane.coordination === "dca") settleDcaSteps(lane, open, candle.close)
     if (lane.pauseRun !== undefined && lane.stage !== "live") {
@@ -1796,7 +1807,7 @@ export class TradingEngine {
         candidate.samples = frozenRetained(observation.samples,retention)
         if (observation.sampleTimes) candidate.sampleTimes = frozenRetained(observation.sampleTimes,retention)
         if (observation.untimedSamplesThrough !== undefined) candidate.untimedSamplesThrough = observation.untimedSamplesThrough
-        const { closedCount,wins,netPnl,grossProfit,grossLoss,costTotal,blockRound,dcaStepReturns,blockStepReturns } = observation
+        const { closedCount,wins,netPnl,grossProfit,grossLoss,costTotal,dcaStepReturns } = observation
         Object.assign(candidate,{closedCount,wins,netPnl,grossProfit,grossLoss,costTotal,admissionCount:observation.admissionCount-1})
         // `lane()` registers the new Set in its configuration-wide window
         // before this retained Base history is copied. Reconcile the pooled
@@ -1804,9 +1815,7 @@ export class TradingEngine {
         // the same history as the candidate lane.
         this.configWindows.sync(candidate)
         if (observation.timing) candidate.timing = structuredClone(observation.timing)
-        if (blockRound) candidate.blockRound = {...blockRound}
         if (dcaStepReturns) candidate.dcaStepReturns = structuredClone(dcaStepReturns)
-        if (blockStepReturns) candidate.blockStepReturns = structuredClone(blockStepReturns)
         visit(config,coordination,"base",undefined,undefined,gate)
       }
     }

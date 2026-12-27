@@ -626,7 +626,7 @@ export function StrategyLab({ settings, onSave, busy,connectionName='x02',coordi
                 <input type="checkbox" className="h-4 w-4 accent-cyan-400" checked={draft.blockAutoEnabled === true} onChange={event => change("blockAutoEnabled", event.target.checked)} />
               </label>
               {draft.blockAutoEnabled === true && <>
-                <p className="terminal-muted text-xs leading-relaxed">Each increase needs its own recent net returns for this config, symbol, direction and stage. Pyramid mode scores observed add triggers at the parent’s exit. Rounds score each budget level on the positions that reached it, including positions held at base size.</p>
+                <p className="terminal-muted text-xs leading-relaxed">Each increase needs its own recent net returns for this config, symbol, direction and stage. Pyramid mode scores observed add triggers at the parent’s exit. Rounds score each budget level on the positions that reached it, including positions held at base size. A qualified final round level keeps its capped raise until a completed round brings the lane’s cumulative net P&L above zero.</p>
                 <div className="grid gap-4 sm:grid-cols-2">{COORDINATION_FIELDS.filter(field => field.key.startsWith("blockAuto")).map(numberField)}</div>
               </>}
             </div>

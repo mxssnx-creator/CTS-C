@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { blockStepVerdict, settleBlockSteps } from "../core/block-auto"
-import { blockRoundBudget } from "../core/block-rounds"
+import { blockRoundBudget, consumeBlockPause, settleBlockRound } from "../core/block-rounds"
 import { TradingEngine, validateEngineSettings } from "../core/engine"
 import { flatEngineSettings, validateConfiguration } from "../core/settings-schema"
 import type { Candle, LaneState } from "../core/types"
@@ -106,4 +106,50 @@ test("manual Block keeps its existing Set IDs and new Auto settings form a disti
   fields.baseProfitFactor=1;fields.mainProfitFactor=1;fields.realProfitFactor=1
   assert.equal(validateConfiguration(fields).blockAutoLastN, 4)
   assert.throws(() => validateConfiguration({ ...fields, blockAutoMinSamples: 5 }), /Block Auto minimum observations/)
+})
+
+test("four Block levels use their own evidence and cap the final raise until net recovery", () => {
+  const block = { ...settings("rounds").coordinations.block, steps: 4, size: 2, pauseRounds: 1, maxMultiplier: 1.65 }
+  const lane = { blockStepReturns: [[.15,.1,-.2], [.4,.4,-.1], [.1,-.2,-.3], [.2,.2,-.1]] } as LaneState
+  const other = { blockStepReturns: [[.15,.1,-.2], [.4,.4,-.1], [.1,-.2,-.3], [.2,.2,-.1]] } as LaneState
+  const pair = (a:number,b:number) => { settleBlockRound(lane,a,block); settleBlockRound(lane,b,block) }
+  assert.equal(blockRoundBudget(lane, block), 1)
+  pair(-1,-1)
+  assert.ok(Math.abs(blockRoundBudget(lane, block) - (1 + .2 * 1.25 / 2.2)) < 1e-12)
+  pair(-1,-1)
+  assert.equal(blockRoundBudget(lane, block), 1.4)
+  pair(-1,-1)
+  assert.equal(blockRoundBudget(lane, block), 1)
+  pair(-1,-1)
+  assert.equal(blockRoundBudget(lane, block, true), 1.65)
+  assert.equal(lane.blockRound!.recoveryMultiplier, 1.65)
+  lane.blockStepReturns![3] = [-10,-10,-10]
+  assert.equal(blockStepVerdict(lane, 4, auto).state, "held")
+  assert.equal(blockRoundBudget(lane, block, true), 1.65)
+  assert.equal(blockRoundBudget(other, block, true), 1)
+  pair(4,4)
+  assert.equal(lane.blockRound!.net, 0)
+  assert.equal(blockRoundBudget(lane, block), 1.65, "breakeven does not reset")
+  settleBlockRound(lane, 1, block)
+  assert.equal(blockRoundBudget(lane, block), 1.65, "round is incomplete")
+  settleBlockRound(lane, 0, block)
+  assert.equal(lane.blockRound!.recoveryMultiplier, undefined)
+  assert.equal(blockRoundBudget(lane, block), 0)
+  assert.equal(consumeBlockPause(lane, block), true)
+  assert.equal(consumeBlockPause(lane, block), true)
+  assert.equal(blockRoundBudget(lane, block), 1)
+})
+
+test("restoring a Block round preserves the locked multiplier and rejects invalid sizing", () => {
+  const policy = settings("rounds")
+  const engine = new TradingEngine(policy)
+  engine.processCandles(symbol, bars.slice(0, 100))
+  const state = engine.exportState()
+  const lane = Object.values(state.lanes).find(lane=>lane.coordination==="block" && lane.stage==="base")!
+  lane.blockRound = {closed:0,sum:0,net:-4,level:2,pauseRemaining:0,rounds:2,recoveryMultiplier:1.4}
+  lane.blockStepReturns = [[.2,.3,-.1],[-1,-1,-1]]
+  const restored = TradingEngine.fromSerialized(new TradingEngine(policy,state).serializeState()).exportState().lanes[lane.id]
+  assert.equal(blockRoundBudget(restored,policy.coordinations.block),1.4)
+  lane.blockRound.recoveryMultiplier = 11
+  assert.throws(()=>new TradingEngine(policy,state),/Invalid Block recovery multiplier/)
 })

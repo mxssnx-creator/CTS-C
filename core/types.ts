@@ -140,6 +140,7 @@ export interface PaperPosition {
   dcaProbePrices?: number[]
   blockProbePrices?: number[]
   blockRoundLevel?: number
+  blockRecoveryLocked?: boolean
   peak: number; lastAddPrice: number; addedSteps: number; costPct: number; takeProfitPct: number; stopLossPct: number
   exitMode: ExitMode; maxHoldMinutes: number; notional: number
   trailingBasis?: "peak" | "entry"
@@ -150,6 +151,7 @@ export interface PaperPosition {
 }
 export interface ClosedTrade {
   maxHoldMinutes?: number
+  blockRound?: { level:number; multiplier:number; recoveryLocked:boolean }
   id: string; laneId: string; configId: string; symbol: string; direction: Direction; stage: Stage; coordination: Coordination
   openedAt: number; closedAt: number; entryPrice: number; exitPrice: number; quantity: number; notional: number
   grossPnl: number; cost: number; netPnl: number; netReturnPct: number; reason: string; fills: EntryFill[]
@@ -169,7 +171,7 @@ export interface LaneState {
   stageProbe?:true
   /** Internal Normal reference, never funded or counted as active Live execution. */
   calculationOnly?: boolean;
-  blockRound?: { closed:number; sum:number; net:number; level:number; pauseRemaining:number; rounds:number };
+  blockRound?: { closed:number; sum:number; net:number; level:number; pauseRemaining:number; rounds:number; recoveryMultiplier?:number };
   /** Recent returns on each add probe at the modeled parent's exit, newest first. */
   dcaStepReturns?: Array<Array<number | null>>
   blockStepReturns?: Array<Array<number | null>>
