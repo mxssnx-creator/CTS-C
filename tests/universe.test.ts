@@ -27,8 +27,8 @@ test('liquid symbols are ranked by range, the rest only fill a shortfall, in ord
 })
 
 test('squeezes, tokenized stocks, unlisted and unquoted symbols are handled explicitly', () => {
-  const tickers = [ticker('SQUEEZE-USDT', 512, 1e8), ticker('NCSKNVDA2USD-USDT', 20, 3e7), ticker('OK-USDT', 8, 4e6), ticker('FLAT-USDT', 0, 4e6)]
-  const tradable = ['SQUEEZE-USDT', 'NCSKNVDA2USD-USDT', 'OK-USDT', 'FLAT-USDT', 'NOTICKER-USDT', 'NCSKTSLA2USD-USDT']
+  const tickers = [ticker('SQUEEZE-USDT', 512, 1e8), ticker('NCSKNVDA2USD-USDT', 20, 3e7), ticker('NCCOGOLD2USD-USDT', 30, 2e7), ticker('NCFXEUR2HUF-USDT', 25, 4e7), ticker('OK-USDT', 8, 4e6), ticker('FLAT-USDT', 0, 4e6)]
+  const tradable = ['SQUEEZE-USDT', 'NCSKNVDA2USD-USDT', 'NCCOGOLD2USD-USDT', 'NCFXEUR2HUF-USDT', 'OK-USDT', 'FLAT-USDT', 'NOTICKER-USDT', 'NCSKTSLA2USD-USDT']
   assert.deepEqual(rankByVolatility(tickers, tradable, {count: 10}), ['OK-USDT', 'NOTICKER-USDT'],
     'a 512 % range is not volatility, tokenized stocks never trade, a flat market ranks nowhere, and a contract without a ticker follows the ranked ones in exchange order')
   assert.deepEqual(rankByVolatility(tickers, tradable, {count: 10, maxRangePct: 600}).slice(0, 2), ['SQUEEZE-USDT', 'OK-USDT'], 'the squeeze limit is a setting of the call')

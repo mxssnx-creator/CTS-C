@@ -1,0 +1,413 @@
+{
+  "venue": "BingX perpetual swaps",
+  "endpoint": "/openApi/swap/v2/quote/contracts",
+  "retrievedAt": "2026-12-31T20:53:43.903Z",
+  "feeRateUnits": "decimal rates converted to percentage points",
+  "symbols": 100,
+  "uniqueFeePairs": [
+    "0.02/0.05"
+  ],
+  "feesBySymbol": {
+    "10000SATS-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "1000BONK-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "1000PEPE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "1INCH-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "AAVE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ADA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "AERO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ALGO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "APE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "APT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ARB-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ASTER-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ATH-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ATOM-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "AUCTION-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "AVAX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BANANA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BCH-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BEAT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BLESS-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BLUR-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BNB-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BOME-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BTC-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "BTW-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "CFX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "CNPY-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "COLLECT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "COMP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "CRV-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "DASH-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "DOGE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "DOT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "DYDX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "DYM-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ENA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ENJ-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ENS-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ETC-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ETH-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ETHFI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "EVAA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "FARTCOIN-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "FIL-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "FLOKI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "GALA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "HBAR-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "HYPE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ICNT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ICP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "IMX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "INIT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "INJ-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "JASMY-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "JOE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "JTO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "JUP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "KAS-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "LDO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "LIGHTER-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "LINK-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "LTC-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "MEW-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "MINA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "NEAR-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "NOT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ONDO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "OP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ORDI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "PENDLE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "PENGU-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "PEOPLE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "PROVE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "PUMP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "REDSTONE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "RENDER-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "RIVER-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "RUNE-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "SEI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "SKYAI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "SOL-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "STRK-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "STX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "SUI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "TAO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "TIA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "TRB-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "TRX-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "TURBO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "UNI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "VVV-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "WIF-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "WLD-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "WLFI-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "XAUT-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "XLM-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "XRP-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ZAMA-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ZEC-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    },
+    "ZRO-USDT": {
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05
+    }
+  },
+  "modeledSlippagePctOfFees": 0
+}

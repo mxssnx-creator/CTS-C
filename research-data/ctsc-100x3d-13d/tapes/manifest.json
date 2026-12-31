@@ -1,0 +1,616 @@
+{
+  "venue": "BingX perpetual swaps",
+  "endpoint": "/openApi/swap/v3/quote/klines",
+  "interval": "1m",
+  "days": 13,
+  "barsPerSymbol": 18720,
+  "requestedSymbols": 100,
+  "ranking": "rankByVolatility; minimum 24h quote volume 1000000 USDT; contracts launched before the tape start",
+  "serverTime": 1798749878998,
+  "startOpenTime": 1797626640000,
+  "firstClose": 1797626700000,
+  "lastClose": 1798749840000,
+  "symbols": [
+    {
+      "symbol": "10000SATS-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "1000BONK-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "1000PEPE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "1INCH-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "AAVE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ADA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "AERO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ALGO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "APE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "APT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ARB-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ASTER-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ATH-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ATOM-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "AUCTION-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "AVAX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BANANA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BCH-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BEAT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BLESS-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BLUR-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BNB-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BOME-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BTC-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "BTW-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "CFX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "CNPY-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "COLLECT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "COMP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "CRV-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "DASH-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "DOGE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "DOT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "DYDX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "DYM-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ENA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ENJ-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ENS-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ETC-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ETH-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ETHFI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "EVAA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "FARTCOIN-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "FIL-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "FLOKI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "GALA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "HBAR-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "HYPE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ICNT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ICP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "IMX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "INIT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "INJ-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "JASMY-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "JOE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "JTO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "JUP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "KAS-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "LDO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "LIGHTER-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "LINK-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "LTC-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "MEW-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "MINA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "NEAR-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "NOT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ONDO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "OP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ORDI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "PENDLE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "PENGU-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "PEOPLE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "PROVE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "PUMP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "REDSTONE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "RENDER-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "RIVER-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "RUNE-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "SEI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "SKYAI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "SOL-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "STRK-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "STX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "SUI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "TAO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "TIA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "TRB-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "TRX-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "TURBO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "UNI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "VVV-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "WIF-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "WLD-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "WLFI-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "XAUT-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "XLM-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "XRP-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ZAMA-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ZEC-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    },
+    {
+      "symbol": "ZRO-USDT",
+      "candles": 18720,
+      "firstClose": 1797626700000,
+      "lastClose": 1798749840000
+    }
+  ],
+  "fetchedAt": "2026-12-31T20:51:26.873Z"
+}

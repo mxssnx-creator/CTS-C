@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os"
 import { appendFileSync, createReadStream, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads"
 import { createHash } from "node:crypto"
@@ -11,6 +11,8 @@ import { describeProfitFactor } from "../core/metrics"
 import { LEGACY_EXIT_MODES, type Candle, type ClosedTrade, type EndGateProof, type EngineSettings, type GateProof } from "../core/types"
 import { endCounts, endShort } from "../core/tp-end"
 import { checkExecWindows } from "../core/last-n-grid"
+import { normalizeReplaySettings } from "./replay-scenario-settings"
+import { pathToFileURL } from "node:url"
 
 type Scenario = { tapeMinutes?: number; warmupMinutes?: number; fitMinutes?: number; workerMemoryMb?:number; groupSources?: boolean; detailed?: boolean; reviewBase?: boolean; market?: boolean; settings?: Partial<EngineSettings> }
 type Job = { files: string[]; family: "ordinary" | "signals"; profile: "short" | "mixed" | "full"; scenario: Scenario }
@@ -231,7 +233,7 @@ function run({files,family,profile,scenario}: Job) {
       const [,proofSymbol,config,side,coordination,stage]=JSON.parse(ownProof.laneId) as [string,string,string,string,string,string]
       if(proofSymbol!==trade.symbol||stage!==trade.stage||side!==trade.direction||coordination!==trade.coordination)
         throw new Error(`Stage set proof does not match ${trade.id}`)
-      const sourceConfig=sources?.get(config)
+      const sourceConfig=sources?.get(config.split(".branch2",1)[0])
       if(!validatedSets.has(ownProof.laneId))validatedSets.set(ownProof.laneId,{stage,id:ownProof.laneId,config,
         type:sourceConfig?.type,source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,side,coordination,
         count:ownProof.count,pf:ownProof.profitFactor,floor:ownProof.minPF,policy:ownProof.blockPolicyKey??"direct",
@@ -243,7 +245,7 @@ function run({files,family,profile,scenario}: Job) {
       if(!gate.qualified||gate.profitFactor===null)continue
       const [,proofSymbol,config,side,coordination,stage]=JSON.parse(gate.laneId) as [string,string,string,string,string,string]
       if(proofSymbol!==trade.symbol||side!==trade.direction)throw new Error(`Set outcome proof does not match ${trade.id}`)
-      const sourceConfig=sources?.get(config)
+      const sourceConfig=sources?.get(config.split(".branch2",1)[0])
       const key=JSON.stringify([gate.laneId,resultStage])
       const row=setOutcomes[key]??={gateStage:stage,resultStage,setId:gate.laneId,config,type:sourceConfig?.type,
         source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,
@@ -263,7 +265,7 @@ function run({files,family,profile,scenario}: Job) {
       const [,proofSymbol,config,side,coordination,stage]=JSON.parse(baseProof.laneId) as [string,string,string,string,string,string]
       if(proofSymbol!==trade.symbol||stage!=="base"||side!==trade.direction)
         throw new Error(`Base set proof does not match ${trade.id}`)
-      const sourceConfig=sources?.get(config)
+      const sourceConfig=sources?.get(config.split(".branch2",1)[0])
       if(!baseSets.has(baseProof.laneId))baseSets.set(baseProof.laneId,{id:baseProof.laneId,config,
         type:sourceConfig?.type,source:sourceConfig?.indicationSourceId??sourceConfig?.type,range:sourceConfig?.range,tpStep:sourceConfig?.tpStep,slStep:sourceConfig?.slStep,slRatio:sourceConfig?.slRatio,side,coordination,
         count:baseProof.count,pf:baseProof.profitFactor,floor:baseProof.minPF,policy:baseProof.blockPolicyKey??"direct"})
@@ -375,6 +377,7 @@ function run({files,family,profile,scenario}: Job) {
     return [period,{closed:unique[period],profit,loss}]
   }))
   return { symbol, ms:performance.now()-start, heapMiB:process.memoryUsage().heapUsed/2**20,
+    ...(sources&&{sources:Object.fromEntries([...sources].map(([id,config])=>[id,config.indicationSourceId??config.type]))}),
     tape,...(scenario.market&&{tapes:Object.fromEntries(inputs.map(input=>[input.symbol,input.tape]))}),
     baseReview,baseSets:[...baseSets.values()],validatedSets:[...validatedSets.values()],setOutcomes,laneRows,blockRounds,decisions,decisions4h,lanes:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentLanes])),
     enoughSamples:Object.fromEntries(snapshot.stages.map(row=>[row.stage,row.currentEnoughSamples])),
@@ -396,6 +399,7 @@ async function main() {
   const files = readdirSync(directory).filter(file=>/^[A-Z0-9]+-USDT\.json$/.test(file)).sort().slice(0,symbolCount)
   if (!files.length) throw new Error("No observed symbol tapes")
   const scenario = scenarioFile ? JSON.parse(readFileSync(scenarioFile,"utf8")) as Scenario : {}
+  if (scenario.settings) scenario.settings = normalizeReplaySettings(scenario.settings as Record<string, unknown>) as Scenario["settings"]
   const tapeMinutes = scenario.tapeMinutes ?? 5760, warmupMinutes = scenario.warmupMinutes ?? 4320, fitMinutes = scenario.fitMinutes ?? 720
   if (!Number.isSafeInteger(tapeMinutes) || !Number.isSafeInteger(warmupMinutes) || warmupMinutes < 1 || warmupMinutes >= tapeMinutes ||
       !Number.isSafeInteger(fitMinutes) || fitMinutes < 0 || warmupMinutes + fitMinutes > tapeMinutes) throw new Error("Invalid chronological replay slices")
@@ -518,5 +522,5 @@ async function main() {
   })
 }
 
-if (isMainThread) void main()
-else parentPort!.postMessage(run(workerData as Job))
+if (!isMainThread) parentPort!.postMessage(run(workerData as Job))
+else if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) void main()

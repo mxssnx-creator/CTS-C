@@ -23,8 +23,8 @@ export const UNIVERSE_DEFAULTS = {
   maxRangePct: 60,
 }
 
-/** Tokenized stocks and commodities (NCSK..., NCCO...): oracle-priced, thin outside their home market hours. */
-const NON_CRYPTO = /^NC[A-Z]{2}[A-Z0-9]*2USD-USDT$/
+/** Tokenized stocks, commodities and FX (NC.. contracts): oracle-priced and thin outside their home-market hours. */
+const NON_CRYPTO = /^NC[A-Z]{2}/
 
 export interface UniverseOptions { count: number; minQuoteVolume?: number; maxRangePct?: number }
 
