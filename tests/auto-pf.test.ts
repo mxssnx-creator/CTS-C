@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { AUTO_PF_DEFAULTS, autoPfMinimum } from "../core/auto-pf"
 import { generateStrategyCatalog } from "../core/catalog"
-import { DEFAULT_ENGINE_SETTINGS, TradingEngine, windowMetrics } from "../core/engine"
+import { DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG, TradingEngine, windowMetrics } from "../core/engine"
 import { DEFAULTS, flatEngineSettings, hydrate, validateConfiguration } from "../core/settings-schema"
 import { stageMinimumPf } from "../core/stage-pf"
 import { StateStore } from "../core/store"
@@ -133,4 +133,22 @@ test("a same-clock close cannot advance the causal Auto PF recalculation boundar
   assert.equal(causal.closedCount,7)
   assert.deepEqual(causal.samples,lane.samples.slice(1))
   assert.equal(causal.timedSampleCount,7)
+})
+
+test("each range and TP step resolves its own Auto PF policy without changing its siblings", () => {
+  const steps = { ...STEP_ENGINE_CATALOG, strategyEnabledRanges: ["Micro", "Short"], strategyIndicationTypes: ["Trend"], strategyExitModes: ["fixed"] }
+  const configs = (autoPfByTp?: unknown) => generateStrategyCatalog("test", { ...steps, ...(autoPfByTp ? { autoPfByTp } : {}) })
+  const plain = configs(), [first] = plain.filter(config => config.range === "Short"), step = first.tpStep!
+  const tuned = configs({ Short: { adjustment: .25 }, [`Short:${step}`]: { fallback: 1.2, history: 20 } })
+  assert.equal(tuned.length, plain.length)
+  for (const [index, config] of tuned.entries()) {
+    const before = plain[index], { adjustment, fallback, history, minSamples } = config.autoPfPolicy!
+    assert.deepEqual([config.range, config.tpStep, config.slStep], [before.range, before.tpStep, before.slStep])
+    if (config.range === "Micro") { assert.equal(config.id, before.id); assert.deepEqual(config.autoPfPolicy, before.autoPfPolicy); continue }
+    assert.notEqual(config.id, before.id, "a new policy starts its own evidence")
+    assert.deepEqual([adjustment, fallback, history, minSamples], config.tpStep === step ? [.25, 1.2, 20, 16] : [.25, 1, 40, 16])
+  }
+  assert.deepEqual(configs({ [`Short:${step}`]: { adjustment: .1 } }).filter((config, index) => config.id !== plain[index].id).map(config => config.tpStep),
+    plain.filter(config => config.range === "Short" && config.tpStep === step).map(() => step), "only the listed step changes")
+  assert.throws(() => configs({ Short: { minSamples: 30 }, [`Short:${step}`]: { history: 20 } }), /autoPfMinSamples/, "range and step values must be valid together")
 })

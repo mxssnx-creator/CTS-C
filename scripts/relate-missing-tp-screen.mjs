@@ -23,7 +23,7 @@ import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs
 import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog.ts"
 import { LOW_RANGE_IDS } from "../shared/cts-indications/low-range-catalog.ts"
 import { portedStates } from "../shared/cts-indications/index.ts"
-import { holdMinutesFor } from "../core/catalog.ts"
+import { engineHoldMinutes } from "../core/catalog.ts"
 import { STEP_DOMAIN, STEP_RANGES, checkStepSettings, stepDistances, stepGeometries } from "../core/step-geometry.ts"
 import { resolveTradingCostPct } from "../core/metrics.ts"
 
@@ -55,7 +55,7 @@ const wide = checkStepSettings({ ...domain, strategyMaxSlTpRatio: 2.5 })
 const halfTp = new Set(STEP_RANGES.flatMap(range => stepGeometries(range, half, ["fixed"], cost)).map(geometry => `${geometry.range}|${geometry.tpStep}`))
 const listed = geometry => {
   const distance = stepDistances(geometry, wide, cost)
-  return { range: geometry.range, tpStep: geometry.tpStep, slStep: geometry.slStep, tp: distance.takeProfitPct, sl: distance.stopLossPct, hold: holdMinutesFor(geometry.range, geometry.tpStep) }
+  return { range: geometry.range, tpStep: geometry.tpStep, slStep: geometry.slStep, tp: distance.takeProfitPct, sl: distance.stopLossPct, hold: engineHoldMinutes(geometry.range) }
 }
 const geometries = STEP_RANGES.flatMap(range => stepGeometries(range, wide, ["fixed"], cost))
   .filter(geometry => {

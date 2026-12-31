@@ -82,7 +82,7 @@ test("a Live lane is still created and opened while the guard is engaged: a real
   const engine = new TradingEngine({ ...settings, execEndWindow: 20 })
   let end = 0
   const step = () => engine.processCandles(symbol, [bars[end++]], { allowExecution: true, eventLimit: 0 })
-  const hasExecSet = () => Object.values(engine.exportState().lanes).some(lane => lane.stage === "exec" && !lane.calculationOnly && !lane.stageProbe)
+  const hasExecSet = () => Object.values(engine.exportState().lanes).some(lane => lane.stage === "exec" && !lane.calculationOnly)
   const livePositions = () => engine.snapshot({ laneLimit: 0, positionLimit: 100, positionStage: "live" }).positions.length
   while (!hasExecSet() && end < bars.length) step()
   assert.ok(hasExecSet(), "the tape reaches an Exec set")

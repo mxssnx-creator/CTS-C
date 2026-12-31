@@ -53,7 +53,7 @@ export const SQUEEZE_RESEARCH = {
 export function squeezeDraft(current:Record<string,unknown>) {
   return {...current,...structuredClone(SQUEEZE_RESEARCH),...THIN_COORDINATIONS.dca,
     ...Object.fromEntries(EXEC_PROFILES.map(profile=>[profile.setting,false])),
-    strategyExecWindows:selectedSqueezeWindows(),stageGateMode:"exec-branches",stageWindowScope:"context",
+    strategyExecWindows:selectedSqueezeWindows(),stageGateMode:"exec-branches",stageWindowScope:"context",holdByTp:{},
     execEndWindow:Math.max(20,Number(current.execEndWindow??20)),
     strategyStageCoordinations:{base:["dca"],main:["dca"],real:["dca"],exec:["dca"]}}
 }

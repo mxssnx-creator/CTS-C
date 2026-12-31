@@ -5,6 +5,7 @@ import { MICRO_ADX_PULLBACK } from "./adx-pullback"
 
 import { ENSEMBLE_SOURCES } from "./ensemble-sources"
 import { STRUCTURE_SOURCES } from "./structure-sources"
+import { FLOW_SOURCES } from "./flow-sources"
 
 export const SIGNAL_TIMEFRAMES = [1/6, 1, 5, 15, 30, 60] as const
 
@@ -53,6 +54,7 @@ export const RESEARCH_TACTIC_SOURCES: readonly { id:string; label:string; kind:"
   MICRO_ADX_PULLBACK,
   ...STRUCTURE_SOURCES,
   ...ENSEMBLE_SOURCES,
+  ...FLOW_SOURCES,
   ...MICRO_CONTRARIAN_SOURCES,
 ]
 

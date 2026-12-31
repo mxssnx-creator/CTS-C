@@ -2,6 +2,22 @@ import { stepVerdict, validateStepAuto } from "./step-evidence"
 import { autoPfEvidence, autoPfMinimum } from "./auto-pf"
 import type { RelateAutoSettings, RelateSettings, StrategyConfig } from "./types"
 
+/** Losses in a row a Relate Set can wait for; 0 opens every entry. */
+export const RELATE_START_LOSSES = [0, 1, 2, 3, 4, 5] as const
+export function checkRelateStarts(raw: unknown): number[] {
+  if (raw === undefined) return [0]
+  if (!Array.isArray(raw) || !raw.length || new Set(raw).size !== raw.length || raw.some(n => !(RELATE_START_LOSSES as readonly unknown[]).includes(n))) {
+    throw new Error("Relate start needs unique loss counts from 0 to 5")
+  }
+  return [...raw as number[]].sort((a, b) => a - b)
+}
+/** Consecutive losing closes, newest first. Break-even and unknown returns end the series. */
+export function losingRun(samples: readonly number[], limit: number): number {
+  let run = 0
+  while (run < limit && run < samples.length && samples[run] < 0) run++
+  return run
+}
+
 export const DEFAULT_RELATE: RelateSettings = {
   enabled: false, steps: 5, ratio: .2, stepMode: "loss", lastN: 250, minTrades: 60,
   minPF: 1.01, maxMultiplier: 2, maxSlRatio: .5,

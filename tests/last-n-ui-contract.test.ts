@@ -18,15 +18,15 @@ test("new runtime and settings round trip the stage shortlist, not the historica
   const draft = hydrate(flatStrings(initial))
   assert.deepEqual(draft.strategyExecWindows, expected)
   assert.deepEqual(expected.main.short, [0,4,8,12])
-  assert.deepEqual(expected.main.selected![2], { tpStep: 1, ...signedWindow(20,-4,2,3) })
-  assert.deepEqual(expected.real.selected![2], { tpStep: 1, ...signedWindow(20,-8,-1,2) })
-  assert.deepEqual(expected.exec.selected![2], { tpStep: 1, ...signedWindow(20,-4,-2,2) })
+  assert.deepEqual(expected.main.selected!.find(window => window.tpStep === 1), { tpStep: 1, ...signedWindow(20,-4,2,3) })
+  assert.deepEqual(expected.real.selected!.find(window => window.tpStep === 1), { tpStep: 1, ...signedWindow(20,-8,-1,2) })
+  assert.deepEqual(expected.exec.selected!.find(window => window.tpStep === 1), { tpStep: 1, ...signedWindow(20,-4,-2,2) })
   assert.deepEqual(SPEC_EXEC_WINDOWS.main.short, [5,10,20])
   assert.deepEqual(checkExecWindows(undefined),expected)
   assert.deepEqual(checkExecWindows({}),expected)
   for(const raw of [undefined,{},DEFAULT_EXEC_WINDOWS]) {
-    assert.throws(()=>checkExecWindows(raw,57),/retained samples/)
-    assert.deepEqual(checkExecWindows(raw,58),expected)
+    assert.throws(()=>checkExecWindows(raw,58),/retained samples/)
+    assert.deepEqual(checkExecWindows(raw,59),expected)
   }
 
   // An unrelated setting save must not flatten exact windows or lose Pause.

@@ -33,7 +33,14 @@ test("higher range floors feed forward, and PF policy settings round-trip into i
   const applied = applyFlatSettings(base, { tpStepMinPfMultiplier: 7, stageMinPfGrowthPct: 35 }, control).settings
   assert.equal(applied.catalog.tpStepMinPfMultiplier, 7)
   assert.equal(flatEngineSettings(applied, control).stageMinPfGrowthFactor, 3.5)
-  assert.equal(DEFAULTS.tpStepMinPfMultiplier, 2)
+  assert.equal(DEFAULTS.tpStepMinPfMultiplier, .5, "a new runtime adds 5% of the TP move")
+  assert.equal(DEFAULTS.autoPfAdjustment, .5)
+  const saved = hydrate({ baseProfitFactor: "1" })
+  assert.deepEqual([saved.tpStepMinPfMultiplier, saved.autoPfAdjustment], [2, .75], "settings saved before the lower defaults keep their floors")
+  const older = { ...base, catalog: { ...base.catalog, tpStepMinPfMultiplier: undefined } }
+  assert.equal(flatEngineSettings(older, control).tpStepMinPfMultiplier, 2)
+  assert.ok(Math.abs(progressiveStagePfFloors(config, older).base - 1.06) < 1e-12)
+  assert.equal(validateConfiguration({ ...DEFAULTS, tpStepMinPfMultiplier: 0, tpStepPfMultipliers: { 8: 0 } }).tpStepMinPfMultiplier, 0, "0 removes the TP part of the floor")
   assert.equal(DEFAULTS.stageMinPfGrowthFactor, 1)
   assert.equal(validateConfiguration({ ...DEFAULTS, tpStepMinPfMultiplier: 10 }).tpStepMinPfMultiplier, 10)
   assert.equal(validateConfiguration({ ...DEFAULTS, tpStepMinPfMultiplier: 1.5 }).tpStepMinPfMultiplier, 1.5)
@@ -62,7 +69,7 @@ test("older engine catalogs that stored stage growth as a percentage keep their 
 })
 
 test("TP slopes round-trip, isolate sibling steps and preserve stronger range floors",()=>{
-  const base={...DEFAULT_ENGINE_SETTINGS,symbols:["BTC-USDT"]}
+  const base={...DEFAULT_ENGINE_SETTINGS,symbols:["BTC-USDT"],catalog:{...DEFAULT_ENGINE_SETTINGS.catalog,tpStepMinPfMultiplier:2}}
   const overrides={"3":3.5,"8":1.5}
   const control={symbolCount:1,historyCandles:3000}
   const changed=applyFlatSettings(base,{tpStepPfMultipliers:overrides},control).settings

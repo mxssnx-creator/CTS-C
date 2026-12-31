@@ -13,10 +13,10 @@ the settings form, the launcher and the Exec reference profiles use steps.
 
 | Range | Take-profit steps | Stop-loss steps | TP distance (with costs) | SL distance (with costs) |
 |---|---|---|---|---|
-| Micro | 2–6, step 1 | 2–12, step 1 | 0.31–0.71 % | 0.31–1.31 % |
+| Micro | 1–6, step 1 | 1–12, step 1 | 0.21–0.71 % | 0.21–1.31 % |
 | Minimal | 5–10, step 1 | 3–16, step 1 | 0.61–1.11 % | 0.41–1.71 % |
 | Short | 8–14, step 1 | 4–20, step 1 | 0.91–1.51 % | 0.51–2.11 % |
-| Low-Range | as Micro | as Micro | | |
+| Low-Range | 1–6, step 1 | 2–12, step 1 | as Micro | from 0.31 % |
 | Normal | 12–20, step 2 | 6–30, step 2 | | |
 | Long | 20–30, step 2 | 10–40, step 2 | | |
 | Wide | 30–40, step 2 | 15–60, step 5 | | |
@@ -38,11 +38,25 @@ Trailing is available in every range and keeps the take-profit and stop-loss in 
 
 | Parameter | Domain | Default |
 |---|---|---|
-| Base distance (`strategyTrailBaseSteps`) | 2–12, step 2 (0.2–1.2 % + costs) | 4 |
-| Start (`strategyTrailStartSteps`) | 2–8, step 2 (0.2–0.8 % + costs) | 2 |
+| Base distance (`strategyTrailBaseSteps`) | 2–12, step 2 (0.2–1.2 % + costs) | fitted, see below (4 when listed) |
+| Start (`strategyTrailStartSteps`) | 2–8, step 2 (0.2–0.8 % + costs) | fitted, see below (2 when listed) |
 | Dynamic ratio (`strategyTrailRatios`) | 0.2–0.6, step 0.1 | 0.5 |
 
 Exit modes (`strategyExitModes`):
+
+**Fitted trailing (`strategyTrailFit`, default for new runtimes since 24 December 2026).** One listed start and distance cannot suit take-profits
+from 0.3 % to 4 %: a trail that starts at step 2 closes a Wide position at a tenth of its target. Fitted trailing starts at **half the
+take-profit** (at least one step) and follows at the **distance of the stop**, separately for every pair. Trailing variants of the default book on
+28 to 38 markets, 300,000 to 500,000 trades per cell, three periods of 60 days:
+
+| Exit | 23 June to 22 August | 24 August to 23 October | 25 October to 24 December |
+|---|---|---|---|
+| start 2, distance 4 (former default) | 0.69 | 0.75 | 0.88 |
+| fitted | 0.85 | 0.91 | 1.04 |
+| fixed take-profit and stop | 0.85 | 0.91 | 1.05 |
+
+So fitted trailing no longer costs profit factor, but it does not beat the fixed exit either. A saved list of start and base steps keeps its
+meaning; turn fitting on in the Strategy Lab to replace it.
 
 - `fixed` — the plain bracket, no trailing.
 - `bracket-trail-fixed` (**Fixed**) — once the peak move from the entry reaches the start, the stop follows every new peak at the
@@ -64,11 +78,13 @@ changed unit or cost gives a new id. The earlier ids start with `v4_`; both can 
 ## Size of the grid
 
 Per indication type, full domain at the default limit of 2.5: Micro 2,031, Minimal 8,920, Short 16,643 configurations (27,594). The
-default selection is a lean subset (83 configurations per source, see the next section); choose any subset of each grid in the settings.
+default selection is a lean subset (85 configurations per source, see the next section); choose any subset of each grid in the settings.
 
 ## Default selection
 
-New connections run the screened pairs in `core/default-selection.ts`:
+New connections run the screened pairs in `core/default-selection.ts`. **The book does not hold outside the period it was chosen on.** At Base with
+fixed exits it returned PF 1.08 there and 0.92, 0.85, 0.94, 0.89 and 0.84 on the five 60-day periods before. No other selection did
+better on two periods it had not seen (`trend-break-research.md`), so the list is unchanged.
 
 | | Default | Why |
 |---|---|---|
@@ -77,9 +93,9 @@ New connections run the screened pairs in `core/default-selection.ts`:
 | Pairs | 1,451 source/range/tp/sl pairs | 40 symbols, 60 days, profit factor ≥ 1.05, ≥ 200 trades, losing streak ≤ 5 |
 | Steps with no half stop | Micro and Low-Range 1–3, Minimal 5–7, Short 8–9, Normal 12, Long 20, Wide 30 | every legal stop under the 2.5 cap was scored; a half stop is not a real step there |
 | Other stops | at or under half the take-profit | those pairs were screened at that cap |
-| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | steps 1 and 2 are fixed only, because a trail cannot start before the target |
+| Exit modes | `fixed`, `bracket-trail-fixed`, `bracket-trail-dynamic` | step 1 is fixed only, because a trail cannot start before the target |
 
-That is 4,245 configurations per symbol (1,451 fixed, plus a fixed trail and a dynamic trail on every pair whose target is past the trail start). Published Keltner, Supertrend, Donchian, EMA cross, Ichimoku, Chandelier, RSI-above-50, MACD, ADX and squeeze indications were on the same tape and lost. They stay selectable and off. The fixed exit is what a fixed-only preset runs.
+That is 4,297 configurations per symbol (1,451 fixed, plus a fixed trail and a dynamic trail on every pair whose target is past the trail start). Published Keltner, Supertrend, Donchian, EMA cross, Ichimoku, Chandelier, RSI-above-50, MACD, ADX and squeeze indications were on the same tape and lost. They stay selectable and off. The fixed exit is what a fixed-only preset runs.
 
 The lean selection belongs to the step geometry. The cost-ratio geometry (`strategyGeometry: "cost-ratio"`, or any settings that name
 `strategyTpSteps` or `strategySlRatios`) keeps the selection it was written with (all ranges but Low-Range, the four classic types), so

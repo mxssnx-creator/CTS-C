@@ -2,7 +2,13 @@ import type { EvaluationStage } from "./last-n-grid"
 import type { EngineSettings, StrategyConfig } from "./types"
 
 const DEFAULT_STEP_UNIT_PCT = 0.1
-const DEFAULT_STEP_MULTIPLIER = 2
+/**
+ * Slope of a new runtime: 5% of the TP move. On 2.9 million closes (two independent periods) the former 20% slope with Auto PF
+ * adjustment 0.75 admitted a quarter fewer entries at practically the same later PF: `docs/STAGE-FEED-AUTO-PF-20261222.md`.
+ */
+export const NEW_TP_STEP_PF_SLOPE = 0.5
+/** Settings saved without a slope keep the one they were running with. */
+export const DEFAULT_STEP_MULTIPLIER = 2
 const DEFAULT_STAGE_GROWTH_FACTOR = 1
 /** Same ceiling as CTS-K-N stage floors. A wider TP step must not demand an unreachable gate. */
 const STAGE_PF_CEILING = 10
@@ -13,8 +19,8 @@ export function checkTpStepPfMultipliers(raw: unknown):Record<string,number>{
   const result:Record<string,number>={}
   for(const [key,value] of Object.entries(raw)){
     if(!/^[1-9]\d*$/.test(key)||Number(key)>40||typeof value!=="number"||
-      !Number.isInteger(2*value)||value<1||value>10)
-      throw Error("Use TP steps 1–40 and PF multipliers 1–10 in increments of 0.5")
+      !Number.isInteger(2*value)||value<0||value>10)
+      throw Error("Use TP steps 1–40 and PF multipliers 0–10 in increments of 0.5")
     result[key]=value
   }
   return result
@@ -29,7 +35,7 @@ export function progressiveStagePfFloors(
   const overrides=catalog.tpStepPfMultipliers as Record<string,number>|undefined
   const exact=config?.stepUnitPct===.1 && config.tpStep ? overrides?.[config.tpStep] : undefined
   const multiplier = Number(exact ?? catalog.tpStepMinPfMultiplier ?? DEFAULT_STEP_MULTIPLIER)
-  // `stageMinPfGrowthFactor` is the user-facing 1–10 slider: each whole
+  // `stageMinPfGrowthFactor` is the user-facing 0–10 slider: each whole
   // factor is ten percent of the prior PF excess above neutral. Keep older
   // saved presets (which stored a percentage such as 20) readable.
   const legacyGrowthPct = Number(catalog.stageMinPfGrowthPct)

@@ -1,7 +1,7 @@
 import { checkCoordinationTuning, tuningKey } from "./coordination-tuning"
-import { checkExecWindows, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
+import { checkExecWindows, childLong, EXEC_SHORT_MIN_WINS, checkLastNGrid, DEFAULT_EXEC_WINDOWS, EXEC_EVALUATION_STAGES, execBlockPolicy, execLastOutcomesForCount, execShortOutcomesForCount, selectedBaseWindows, LAST_N_STAGES, type SelectedWindow, type EvaluationStage, type ExecWindows, type LastNGrid, type LegacyEvaluationStage } from "./last-n-grid"
 import { blockRequired, type BlockPolicy, type Polarity } from "../shared/cts-lastn/blocks.ts"
-import type { Coordination, StrategyConfig } from "./types"
+import type { Coordination, RelateStart, StrategyConfig } from "./types"
 import { EXEC_PROFILES, PROFILE_BASE_COORDINATIONS, PROFILE_CHILD_COORDINATIONS } from "./exec-profile"
 
 function matchesStep(config: StrategyConfig, step?: number): boolean {
@@ -88,7 +88,7 @@ export class ParentBranches {
     return policies
   }
 
-  constructor(catalog: Record<string, unknown>, readonly exec = false) {
+  constructor(catalog: Record<string, unknown>, readonly exec = false, private readonly relateStarts: (config: StrategyConfig) => readonly number[] = () => [0]) {
     this.grid = checkLastNGrid(catalog.strategyLastNGrid)
     this.windows = exec ? checkExecWindows(catalog.strategyExecWindows) : undefined
     this.profileWindows = Boolean(exec && (catalog.strategyExecWindows === undefined ||
@@ -160,7 +160,8 @@ export class ParentBranches {
       const ancestors = parent.branch?.ancestors ?? []
       const branch = { geometryId: parent.branch?.geometryId ?? parent.id,
         ancestors: coordination ? [...ancestors, { configId: parent.id, coordination }] : [],
-        ...(policy && { windows: { ...parent.branch?.windows, [stage]: policy } }) }
+        ...(policy && { windows: { ...parent.branch?.windows, [stage]: policy } }),
+        ...(coordination && parent.branch?.relateStart && { relateStart: parent.branch.relateStart }) }
       config = { ...parent, id, branch, stageLastN: n === undefined ? parent.stageLastN : { ...parent.stageLastN, [stage]: n } }
       this.configs.set(id, config)
       if (stage === "base" && policy) {
@@ -170,6 +171,24 @@ export class ParentBranches {
       }
     }
     return config
+  }
+
+  /** One independent Relate Set per start count. A path that already waits for losses is not delayed twice. */
+  relateSets(config: StrategyConfig, stage: ChildStage): readonly StrategyConfig[] {
+    if (!this.exec || config.branch?.relateStart) return [config]
+    const starts = this.relateStarts(config)
+    if (starts.length === 1 && starts[0] === 0) return [config]
+    const key = config.id + "/relate-start"
+    let sets = this.children.get(key)
+    if (!sets) this.children.set(key, sets = starts.map(losses => losses ? this.withStart(config, { stage, losses }) : config))
+    return sets
+  }
+
+  private withStart(config: StrategyConfig, relateStart: RelateStart): StrategyConfig {
+    const id = `${config.id}~s${relateStart.losses}`
+    let started = this.configs.get(id)
+    if (!started) this.configs.set(id, started = { ...config, id, branch: { ...config.branch!, relateStart: Object.freeze({ ...relateStart }) } })
+    return started
   }
 
   variants(parent: StrategyConfig, coordination: Coordination | undefined, stage: EvaluationStage): readonly StrategyConfig[] {
@@ -187,7 +206,7 @@ export class ParentBranches {
           for (const policy of this.rulesFor(listed, parent, stage))
             configs.push(this.make(parent, coordination, stage, undefined, policy))
         } else {
-        const longs = new Set(windows.long.map(mode => mode === "none" ? 0 : parent.branch!.windows!.base!.long))
+        const longs = new Set((windows as ExecWindows["main"]).long.map(choice => childLong(choice, parent.branch!.windows!.base!.long)))
         for (const long of longs) for (const s of windows.short) for (const l of windows.last) {
           if (long + s + l === 0) {
             configs.push(this.make(parent,coordination,stage,undefined,this.policy(0,0,0,"positive","positive")))
@@ -223,11 +242,13 @@ export class ParentBranches {
   get(id: string) { return this.configs.get(id) }
 
   /** Rebuild one saved path from current settings without enumerating its siblings. */
-  restore(saved: StrategyConfig, geometry: StrategyConfig | undefined, enabled: (c: Coordination) => boolean): StrategyConfig | undefined {
+  restore(saved: StrategyConfig, geometry: StrategyConfig | undefined, enabled: (c: Coordination) => boolean, coordination?: Coordination): StrategyConfig | undefined {
     const branch = saved.branch
     if (!geometry || !branch || branch.geometryId !== geometry.id || !Array.isArray(branch.ancestors) ||
         branch.ancestors.length >= this.evaluationStages.length || Boolean(branch.windows) !== this.exec) return
-    const plan = this.windowPlan(geometry)
+    const plan = this.windowPlan(geometry), start = branch.relateStart
+    if (start && !this.exec) return
+    let entered = false
     let parent = geometry
     for (let index = 0; index <= branch.ancestors.length; index++) {
       const stage = this.evaluationStages[index]
@@ -251,8 +272,7 @@ export class ParentBranches {
               !execShortOutcomesForCount(windows,policy.short).includes(policy.shortPolarity) ||
               (blockRequired(policy)>0 && !execLastOutcomesForCount(windows,policy.minimal).includes(policy.minimalPolarity))) return
           const allowedLong = stage === "base" ? this.windows!.base.long.includes(policy.long)
-            : policy.long === 0 ? plan[stage].long.includes("none") || (parent.branch!.windows!.base!.long===0 && plan[stage].long.includes("inherit"))
-            : policy.long === parent.branch!.windows!.base!.long && plan[stage].long.includes("inherit")
+            : (windows as ExecWindows["main"]).long.some(choice => childLong(choice, parent.branch!.windows!.base!.long) === policy.long)
           if (!allowedLong) return
         }
         parent = this.make(parent, previous?.coordination, stage, undefined, this.policy(policy.long,policy.short,policy.minimal,policy.shortPolarity,policy.minimalPolarity,policy.shortMinWins,policy.pause,policy.next))
@@ -261,7 +281,14 @@ export class ParentBranches {
         if (options?.length ? n === undefined || !options.includes(n) : n !== undefined) return
         parent = this.make(parent, previous?.coordination, stage, n)
       }
+      const chosen = branch.ancestors[index]?.coordination ?? coordination
+      if (this.exec && stage !== "base" && chosen === "relate" && !entered) {
+        entered = true
+        const losses = start?.losses ?? 0
+        if (start && start.stage !== stage || !this.relateStarts(geometry).includes(losses)) return
+        if (losses) parent = this.withStart(parent, start!)
+      }
     }
-    return parent.id === saved.id ? parent : undefined
+    return parent.id === saved.id && (!start || entered) ? parent : undefined
   }
 }

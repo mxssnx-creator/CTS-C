@@ -24,6 +24,7 @@ export interface ReplayStrategyConfig {
   /** Percentage points, e.g. 0.176 = 0.176%. Already includes both execution legs. */
   roundTripCostPct?: number
   maxHoldMinutes?: number
+  minHoldMinutes?: number
   catalogVersion?: number
   trailDistancePct?:number
   /** Bracket trailing (catalog version 5): peak move that arms the trail, and the dynamic give-back ratio. */
@@ -337,7 +338,7 @@ export function replayStrategy(
     for (const [direction,open] of positions) {
       const {position,entryTime}=open
       const grossFraction = calculatePriceMovePct(position.entry_price, price, position.direction ?? "long") / 100
-      const exit=observedExit({...open,direction,entryPrice:position.entry_price,peak:open.peak,price,takeProfitPct:config.takeprofit*100,stopLossPct:config.stoploss*100,trailDistancePct:config.trailDistancePct,trailStartPct:config.trailStartPct,trailRatio:config.trailRatio,exitMode:mode,openedAt:entryTime,timestamp:time,maxHoldMinutes:config.maxHoldMinutes??0,trailingBasis:config.catalogVersion!==undefined&&config.catalogVersion<3?"entry":"peak"})
+      const exit=observedExit({...open,direction,entryPrice:position.entry_price,peak:open.peak,price,takeProfitPct:config.takeprofit*100,stopLossPct:config.stoploss*100,trailDistancePct:config.trailDistancePct,trailStartPct:config.trailStartPct,trailRatio:config.trailRatio,exitMode:mode,openedAt:entryTime,timestamp:time,minHoldMinutes:config.minHoldMinutes,maxHoldMinutes:config.maxHoldMinutes??0,trailingBasis:config.catalogVersion!==undefined&&config.catalogVersion<3?"entry":"peak"})
       open.peak=exit.peak;position.stop_loss=exit.stop
       open.trailingActive=exit.trailingActive;open.trailingStopPrice=exit.stop;open.trailingAnchor=exit.anchor
       if (exit.reason) {

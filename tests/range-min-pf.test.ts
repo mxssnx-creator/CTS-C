@@ -31,7 +31,7 @@ test('the minimum PF by range is optional, validated and round-trips through the
 test('the engine gates each range with its own minimum PF and leaves the others on the stage minimum', () => {
   const settings = validateEngineSettings({
     ...DEFAULT_ENGINE_SETTINGS, symbols: ['BTC-USDT'], stageMinSamples:3, rangeMinPF: {Micro: 1.5},
-    catalog: {...STEP_ENGINE_CATALOG, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
+    catalog: {...STEP_ENGINE_CATALOG, tpStepMinPfMultiplier: 2, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
       strategyRangeTpSteps: {Micro: [2, 3], Short: [8]}, strategyRangeSlSteps: {Micro: [4], Short: [8]}, strategyStageCoordinations: {}},
     stageLastN: {base: 3, main: 3, real: 3},
   })
@@ -63,7 +63,7 @@ test('range floors compose with neutral Auto PF fallback and progressive TP-step
 })
 
 test('engine lanes of a range with a lower floor qualify at that floor, other ranges at the Auto PF fallback', () => {
-  const catalog = {...STEP_ENGINE_CATALOG, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
+  const catalog = {...STEP_ENGINE_CATALOG, tpStepMinPfMultiplier: 2, strategyIndicationTypes: ['MA_Cross'], strategyEnabledRanges: ['Micro', 'Short'], strategyExitModes: ['fixed'],
     strategyRangeTpSteps: {Micro: [2, 3], Short: [8]}, strategyRangeSlSteps: {Micro: [4], Short: [8]}, strategyStageCoordinations: {}}
   const run = (rangeMinPF?: Record<string, number>) => {
     const engine = new TradingEngine(validateEngineSettings({...DEFAULT_ENGINE_SETTINGS, symbols: ['BTC-USDT'], stageMinSamples:3, rangeMinPF, catalog, stageLastN: {base: 3, main: 3, real: 3}}))

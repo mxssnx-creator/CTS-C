@@ -35,6 +35,7 @@
   "variantDcaEnabled": true,
   "relateEnabled": false,
   "stageWindowScope": "context",
+  "holdByTp": {},
   "strategyMaxSlTpRatio": 2.5,
   "strategyExecWindows": {
     "base": {

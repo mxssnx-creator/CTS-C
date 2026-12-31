@@ -9,6 +9,9 @@
  * Low-Range steps 1-3 (step 1 had only been stop step 2), Minimal 5-7, Short
  * 8-9, Normal 12, Long 20 and Wide 30.
  *
+ * The list was chosen and scored on the same period. On five earlier 60-day periods
+ * its Base PF is .84-.94 (docs/trend-break-research.md).
+ *
  * A pair stays when it has at least 200 trades, profit factor at least 1.05,
  * and no losing streak longer than 5. That is 1,451 pairs. Stops on the steps
  * that have no half stop are wider than half; every other kept stop is inside

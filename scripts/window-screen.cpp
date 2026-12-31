@@ -32,7 +32,10 @@ struct Prefix {
  }
  bool pass(W w,double floor,double &g,double &b,bool running=false,bool *signal=nullptr)const{
   if(!w.width()){if(!n)return false;w.l=min(n,20);}
-  if(n<max(minimumSamples,w.width()))return false;
+  // A range of length 0 is left out. A pattern of losing closes alone takes its PF from the closes before it as well.
+  const bool pullbackOnly=!w.l&&w.s<=0&&w.m<=0;
+  const int need=pullbackOnly&&w.width()>=minimumSamples?w.width()+minimumSamples:max(minimumSamples,w.width());
+  if(n<need||need>retained)return false;
   int i=n%retained;
   auto block=[&](int size){
    if(!size)return true;
@@ -44,10 +47,9 @@ struct Prefix {
   if(signal)*signal=match;
   if((!match&&!running)||!block(w.s)||!block(w.l))return false;
   g=up[n%retained]-up[i];b=down[n%retained]-down[i];
-  const bool pullbackOnly=!w.l&&w.s<=0&&w.m<=0&&w.width()<minimumSamples;
   if(!pullbackOnly && !(g>0&&g>=b*floor))return false;
-  if(w.width()<minimumSamples){
-   i=(n%retained+retained-minimumSamples)%retained;
+  if(w.width()<need){
+   i=(n%retained+retained-need)%retained;
    g=up[n%retained]-up[i];b=down[n%retained]-down[i];
   }
   return g>0&&g>=b*floor;
@@ -75,7 +77,7 @@ void run(const Tape &in,W w,double floor,Pair &total,Tape *out,bool base){
   }
   int f=t.start>=cut;auto&r=total.fold[f];
   if(pass)admitted=true;
-  if(pass&&w.p){
+  if(pass&&w.p&&w.m){
    if(!armed&&(w.m>0?book.run>=w.m:book.run<=w.m)){armed=true;left=w.p;}
    if(left){left--;if(t.start>=warm)r.paused++;k++;continue;}
   }

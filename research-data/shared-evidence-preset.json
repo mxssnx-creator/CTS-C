@@ -1,0 +1,17 @@
+{
+  "stageWindowScope": "shared",
+  "holdByTp": {
+    "Micro": {
+      "max": "auto"
+    },
+    "Minimal": {
+      "max": "auto"
+    },
+    "Short": {
+      "max": "auto"
+    },
+    "Low-Range": {
+      "max": "auto"
+    }
+  }
+}

@@ -17,6 +17,7 @@ import {resolve, join} from 'node:path'
 import {TradingEngine, DEFAULT_ENGINE_SETTINGS, STEP_ENGINE_CATALOG} from '../core/engine'
 import {generateEngineCatalog} from '../core/catalog'
 import {withDefaultExecProfile} from '../core/exec-profile'
+import {maxHoldSteps} from '../core/min-hold'
 import {applyFlatSettings} from '../core/flat-settings'
 import {describeProfitFactor} from '../core/metrics'
 import {DEFAULT_EXEC_END_WINDOW, DEFAULT_EXEC_MIN_PF, EXEC_SHORT_MIN_WINS, execLastOutcomesForCount, execShortOutcomesForCount, type ExecWindows} from '../core/last-n-grid'
@@ -130,6 +131,27 @@ const table = (title: string, rows: [string, ReturnType<Acc['row']>][], sortBy: 
   for (const [k, r] of sorted) console.log('  ' + k.padEnd(46) + [r.closes, r.winPct, r.pf, r.cashPf, r.net, r.avgRetPct, r.avgHoldMin, r.entries, r.adds].map(v => String(v).padStart(9)).join(''))
 }
 
+/** What each stage really processed: every enabled source, range and TP step, coordination and last-N policy, with the later PF of its validated entries. */
+class Coverage {
+  rows = new Map<string, {all: Acc; later: Acc}>()
+  private add1(stage: string, kind: string, name: string, t: ClosedTrade) {
+    const key = `${stage}|${kind}|${name}`
+    let row = this.rows.get(key); if (!row) this.rows.set(key, row = {all: new Acc(), later: new Acc()})
+    row.all.add(t); if (t.progressionProof) row.later.add(t)
+  }
+  add(t: ClosedTrade, c?: StrategyConfig) {
+    if (!c) return
+    this.add1(t.stage, 'source', sourceOf(c), t); this.add1(t.stage, 'step', `${c.range}:${c.tpStep}`, t); this.add1(t.stage, 'coordination', t.coordination, t)
+  }
+  report(configs: Iterable<StrategyConfig>, coordinations: string[]) {
+    const wanted = {source: new Set<string>(), step: new Set<string>(), coordination: new Set(coordinations)}
+    for (const c of configs) { wanted.source.add(sourceOf(c)); wanted.step.add(`${c.range}:${c.tpStep}`) }
+    return (['source', 'step', 'coordination'] as const).flatMap(kind => [...wanted[kind]].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(name => ({kind, name,
+      stages: Object.fromEntries(['base', 'main', 'real', 'exec', 'live'].map(stage => { const row = this.rows.get(`${stage}|${kind}|${name}`); return [stage, {closes: row?.all.n ?? 0, later: row?.later.n ?? 0, laterPf: row?.later.n ? row.later.row().pf : null}] }))})))
+  }
+}
+const sourceOf = (c: StrategyConfig) => `${c.execProfile ?? c.indicationSourceId ?? c.type}/${c.signalTimeframeMinutes ?? 1}m`
+
 async function main() {
   const dir = resolve(arg('--data', '/home/user/sim/mainnet-8d')!)
   const prehistBars = Math.round(num('--prehist-hours', 24) * 60), simBars = Math.round(num('--sim-hours', 24) * 60)
@@ -158,17 +180,20 @@ async function main() {
   const report: Record<string, unknown> = {options: {dir, symbols, prehistBars, simBars, windows, chunk, flat}, windows: [] as unknown[]}
   const windowReports = report.windows as unknown[]
   const all = {stage: new Map<string, Acc>(), stageCoord: new Map<string, Acc>(), stageRangeFam: new Map<string, Acc>(), stageType: new Map<string, Acc>(), stageDir: new Map<string, Acc>(), liveReason: new Map<string, Acc>(), config: new Map<string, Acc>(), symbol: new Map<string, Acc>(), stageTpSl: new Map<string, Acc>(), stageTypeCoord: new Map<string, Acc>()}
-  const entryNotional = new Map<string, number[]>()
+  const entryNotional = new Map<string, number[]>(), coverage = new Coverage()
+  let lastConfigs: StrategyConfig[] = [], enabledCoordinations: string[] = []
   const chunkMs: number[] = []
   let totalSimCandles = 0, simMs = 0, prehistMs = 0, peakHeap = 0, peakRss = 0, catalogCount = 0
 
   for (let w = windows - 1; w >= 0; w--) {
     const simEnd = total - endOffset - w * simBars, simStart = simEnd - simBars, preStart = simStart - prehistBars
-    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', stageWindowScope: 'config', catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
+    const base = withDefaultExecProfile({...DEFAULT_ENGINE_SETTINGS, connectionId: 'bingx-x01', symbols, stageGateMode: 'exec-branches', stageWindowScope: DEFAULT_ENGINE_SETTINGS.stageWindowScope, catalog: structuredClone(STEP_ENGINE_CATALOG)}) as EngineSettings
     const settings = Object.keys(flat).length ? applyFlatSettings(base, flat, {symbolCount: symbols.length, historyCandles: prehistBars}).settings : base
     const engine = new TradingEngine(settings)
     engine.setMemoryGuard(getHeapStatistics().heap_size_limit) // a run that outgrows the heap degrades (and says so) instead of aborting
     const configs = new Map(generateEngineCatalog(engine.settings).map(c => [c.id, c] as const)); catalogCount = configs.size
+    lastConfigs = [...configs.values()]
+    enabledCoordinations = ['normal', ...Object.entries(engine.settings.coordinations).filter(([, value]) => value?.enabled).map(([name]) => name)]
     if (!report.settings) {
       const effective=engine.settings, catalog=effective.catalog as Record<string, unknown>, rows=[...configs.values()]
       const values=(key:keyof StrategyConfig)=>[...new Set(rows.map(config=>config[key]).filter(value=>value!==undefined))]
@@ -176,6 +201,7 @@ async function main() {
         stageGateMode:effective.stageGateMode,stageWindowScope:effective.stageWindowScope,microStageWindowScope:effective.microStageWindowScope,
         stageLastN:effective.stageLastN,stageMinPF:effective.stageMinPF,execMinPF:effective.execMinPF??DEFAULT_EXEC_MIN_PF,
         execEndWindow:effective.execEndWindow??DEFAULT_EXEC_END_WINDOW,execEndMinPF:effective.execEndMinPF??effective.execMinPF??DEFAULT_EXEC_MIN_PF,rangeMinPF:effective.rangeMinPF??{},
+        strategyStageFeed:catalog.strategyStageFeed??'qualified',autoPfByTp:catalog.autoPfByTp??{},
         tpStepMinPfMultiplier:catalog.tpStepMinPfMultiplier??2,stepUnitPct:catalog.stepUnitPct??.1,stageMinPfGrowthFactor:catalog.stageMinPfGrowthFactor??1,
         strategyExecWindows:catalog.strategyExecWindows,strategyStageCoordinations:catalog.strategyStageCoordinations,
         volumeFactor:effective.volumeFactor,volumeRatios:effective.volumeRatios,coordinations:effective.coordinations,
@@ -209,6 +235,7 @@ async function main() {
             ndjson.push([baseId(t.configId), t.symbol, t.direction, t.coordination, t.openedAt, t.closedAt, t.netReturnPct.toFixed(5), t.reason].join('\t'))
             if (ndjson.length >= 20000) flushNdjson()
           }
+          coverage.add(t, cfg)
           if (dumpStages.has(t.stage)) dumped.push({id: t.id, stage: t.stage, coordination: t.coordination, symbol: t.symbol, direction: t.direction, configId: t.configId, openedAt: t.openedAt, closedAt: t.closedAt, entry: t.entryPrice, exit: t.exitPrice, reason: t.reason, netReturnPct: t.netReturnPct, fills: t.fills.length})
           bucket(all.stage, t.stage).add(t); bucket(win.stage, t.stage).add(t)
           bucket(all.stageCoord, `${t.stage}/${t.coordination}`).add(t)
@@ -237,7 +264,11 @@ async function main() {
               if (t.reason === 'take_profit') check('take-profit exits reached the take-profit distance', move >= cfg.takeprofit * 100 - 1e-9, () => `${t.id} move ${move} tp ${cfg.takeprofit * 100}`)
               if (t.reason === 'stop_loss') check('stop-loss exits reached the stop-loss distance', move <= -cfg.stoploss * 100 + 1e-9, () => `${t.id} move ${move} sl ${cfg.stoploss * 100}`)
               if (t.reason === 'trailing_stop') check('trailing exits only in trailing modes', cfg.exitMode !== 'fixed', () => `${t.id} ${cfg.exitMode}`)
-              if (t.reason === 'max_hold') check('max-hold exits waited the hold limit', (t.closedAt - t.openedAt) / 60000 >= (cfg.maxHoldMinutes ?? 240) - 1, () => `${t.id}`)
+              if (t.reason === 'max_hold') {
+                // An automatic maximum is one of its candidates, so the exit must fall on one of them and not merely after the shortest.
+                const held = (t.closedAt - t.openedAt) / 60000, limit = cfg.maxHoldMinutes ?? 240
+                check('max-hold exits waited the hold limit', cfg.autoMaxHold ? maxHoldSteps(limit).some(step => held >= step - 1 && held <= step + 1) : held >= limit - 1, () => `${t.id} held ${held} of ${limit}`)
+              }
               if (cfg.exitMode === 'bracket-trail-fixed' || cfg.exitMode === 'bracket-trail-dynamic') {
                 // The trailing stop is never looser than the initial stop. Exits are judged on candle closes, so a position can lose more than its stop only by the move of the closing candle itself
                 // (the previous close was still inside the stop). A one-minute spike of 2 % is real data, not a defect.
@@ -249,7 +280,9 @@ async function main() {
           }
           if (entry) { const key = `${t.stage}/${t.coordination}`; let list = entryNotional.get(key); if (!list) entryNotional.set(key, list = []); list.push(entry.price * entry.quantity) }
           if (t.stage !== 'base') {
-            check('staged trade carries its admission chain', (t.admission?.length ?? 0) > 0, () => `${t.id} ${t.stage}`)
+            // An observation only fills the window of its own Set: it has no admission, no later credit and no funding.
+            if (t.observation) check('observation carries no admission, later credit or funding', !t.admission && !t.progressionProof && !t.executionProof && !t.executed && !!t.parentPositionId, () => `${t.id} ${t.stage}`)
+            else check('staged trade carries its admission chain', (t.admission?.length ?? 0) > 0, () => `${t.id} ${t.stage}`)
             check('every admission proof was qualified', (t.admission ?? []).every(p => p.qualified), () => `${t.id} ${t.stage}`)
             if(t.stage==='live'&&t.executed&&(engine.settings.execEndWindow??DEFAULT_EXEC_END_WINDOW)>0){
               const proof=t.executionProof?.continuation,liveCounts=cfg?endCounts(engine.settings,cfg,'live'):[]
@@ -330,6 +363,13 @@ async function main() {
   table('By stage / range / exit family', [...all.stageRangeFam].map(([k, a]) => [k, a.row()]))
   table('By stage / direction', [...all.stageDir].map(([k, a]) => [k, a.row()]))
   table('By stage / indication type', [...all.stageType].map(([k, a]) => [k, a.row()]))
+  // Every enabled source, step and coordination is listed, also when a stage has processed nothing for it.
+  const coverageRows = coverage.report(lastConfigs, enabledCoordinations)
+  report.coverage = coverageRows
+  console.log('\nCoverage: closes per stage (closes of validated entries @ later PF); 0 = nothing processed in the scored windows')
+  for (const row of coverageRows) console.log(`  ${row.kind.padEnd(13)}${row.name.padEnd(48)}` + Object.entries(row.stages).map(([stage, value]) => `${stage} ${value.closes}${value.later ? ` (${value.later} @ ${value.laterPf})` : ''}`.padEnd(26)).join(''))
+  const idle = coverageRows.filter(row => !row.stages.base.closes)
+  console.log(`  ${coverageRows.length - idle.length} of ${coverageRows.length} enabled sources, steps and coordinations processed at Base${idle.length ? `; no signal or close for ${idle.map(row => row.name).join(', ')}` : ''}`)
   for(const w of windowReports as any[]){
     console.log(`\nAll-available stage and post-stage PF (window ${w.window}, includes ${prehistBars/60}h prehistory + scored window)`)
     console.log('  stage     closes       PF         net   post closes   post PF   executed   exec PF')

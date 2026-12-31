@@ -30,7 +30,10 @@ async function main() {
   const out = resolve(arg('--out', '/home/user/sim/mainnet-21d')!), days = Number(arg('--days', '21')), pause = Number(arg('--pause-ms', '220'))
   const symbols = (arg('--symbols', 'BTC-USDT,ETH-USDT,SOL-USDT,XRP-USDT,DOGE-USDT,LINK-USDT,ADA-USDT,LTC-USDT,AVAX-USDT,DOT-USDT,UNI-USDT,NEAR-USDT')!).split(',').map(s => s.trim().toUpperCase())
   await mkdir(out, {recursive: true})
-  const clock = await get('/openApi/swap/v2/server/time'), cutoff = Math.floor(Number(clock.serverTime) / 60000) * 60000
+  const clock = await get('/openApi/swap/v2/server/time'), until = arg('--until')
+  // --until <ISO time or epoch ms>: an older window with the same number of days, for a test on data no selection has seen.
+  const cutoff = Math.floor(Math.min(Number(clock.serverTime), until ? Number(until) || Date.parse(until) : Infinity) / 60000) * 60000
+  if (!Number.isFinite(cutoff)) throw new Error('--until needs an ISO time or epoch milliseconds')
   const bars = Math.round(days * 1440), start = cutoff - bars * 60000
   for (const symbol of symbols) {
     const rows = new Map<number, Candle>()

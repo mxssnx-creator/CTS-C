@@ -51,7 +51,6 @@ test("Relate's Real allocation and exact Live mirror survive a checkpoint withou
   assert.ok(relationLanes.length >= 2)
   for (const lane of relationLanes) {
     lane.samples = Array.from({length:60}, () => 1)
-    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = Array.from({length:60}, (_, i) => bars[249 - i].timestamp)
   }
   const resumed = TradingEngine.fromSerialized(JSON.stringify(state))
@@ -159,7 +158,6 @@ test("Relate Auto sizes the real entry from eight returns and the Live mirror ma
   assert.ok(relationLanes.length >= 2)
   for (const lane of relationLanes) {
     lane.samples = Array.from({length:8}, () => 1)
-    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = Array.from({length:8}, (_, i) => bars[249 - i].timestamp)
   }
   const resumed = TradingEngine.fromSerialized(JSON.stringify(state))
@@ -306,7 +304,7 @@ test("Relate Auto cannot calibrate on the older returns of a DCA parent", () => 
     if (events.some(event=>event.type==="opened"&&event.stage==="main")) break
   }
   const book = engine.exportState().lanes
-  const main = Object.values(book).find(lane=>lane.stage==="main"&&lane.coordination==="relate"&&!lane.stageProbe)!
+  const main = Object.values(book).find(lane=>lane.stage==="main"&&lane.coordination==="relate")!
   const base = book[main.parentProof![0].laneId]
   assert.equal(base.coordination,"dca")
   assert.ok(base.sampleTimes!.some(timestamp=>timestamp<main.admittedAt!))
@@ -425,7 +423,6 @@ test("Relate sizes the real entry from a short tape ending in losses and the Liv
   const seeded = new Set<string>()
   for (const lane of relationLanes) {
     lane.samples = [-.05, -.05, ...Array.from({length:10}, () => 1)]
-    lane.relateTape = lane.samples.slice()
     lane.sampleTimes = lane.samples.map((_, i) => bars[249 - i].timestamp)
     seeded.add(`${lane.configId}|${lane.direction}`)
   }
