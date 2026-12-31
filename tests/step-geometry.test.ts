@@ -193,13 +193,13 @@ test('bracket trailing with a fixed gap arms at the start and keeps a constant d
 
 const dynamic = {takeProfitPct: 5, stopLossPct: 1, exitMode: 'bracket-trail-dynamic', trailStartPct: 0.5, trailDistancePct: 0.6, trailRatio: 0.5}
 
-test('dynamic trailing arms from the peak and then moves its stop in steps of ratio x range', () => {
+test('dynamic trailing arms from the peak and then recalculates after price moved half the range further', () => {
   const armed = walk(dynamic, [100.6])
   assert.equal(armed.state.trailingActive, true)
   assert.ok(Math.abs(armed.state.trailingStopPrice - 100) < 1e-9, 'peak 100.6 less the 0.6 base distance')
   assert.equal(armed.state.trailingAnchor, 100.6)
   const small = walk(dynamic, [100.6, 100.7])
-  assert.ok(Math.abs(small.state.trailingStopPrice - 100) < 1e-9, 'an advance below ratio x range (0.3) leaves the stop where it is')
+  assert.ok(Math.abs(small.state.trailingStopPrice - 100) < 1e-9, 'an advance below 50 % of the range (0.3) leaves the stop where it is')
   assert.equal(small.state.trailingAnchor, 100.6)
   const step = walk(dynamic, [100.6, 101])
   assert.ok(Math.abs(step.state.trailingStopPrice - 100.4) < 1e-9, 'an advance past 0.3 moves the stop to the new peak less the range')
@@ -221,6 +221,16 @@ test('the dynamic range grows with the move from the open and the ratio sets how
   assert.ok(Math.abs(tight.state.trailingStopPrice - 101.4) < 1e-9, 'range = max(0.6, 20 % of 2 %) = 0.6')
   assert.equal(walk(dynamic, [100.6, 102, 101]).reasons.at(-1), 'trailing_stop')
   assert.equal(walk(dynamic, [100.6, 102, 101.2]).reasons.at(-1), undefined)
+})
+
+test('the recalculation step is 50 % of the peak-to-stop distance whatever the distance ratio is', () => {
+  const narrow = {...dynamic, trailRatio: 0.2}
+  const held = walk(narrow, [101, 101.25])
+  assert.ok(Math.abs(held.state.trailingStopPrice - 100.4) < 1e-9, '0.25 is less than half of the 0.6 range: no recalculation')
+  assert.equal(held.state.trailingAnchor, 101)
+  const moved = walk(narrow, [101, 101.35])
+  assert.ok(Math.abs(moved.state.trailingStopPrice - 100.75) < 1e-9)
+  assert.equal(moved.state.trailingAnchor, 101.35)
 })
 
 test('dynamic trailing mirrors for shorts and resumes from the saved anchor', () => {

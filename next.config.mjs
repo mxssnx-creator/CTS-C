@@ -1,4 +1,12 @@
+import { fileURLToPath } from 'node:url'
+
 export default {
+  // client components reach core/catalog.ts, whose ids are sha256 digests: the browser gets the same digests
+  webpack(config, { isServer, webpack }) {
+    if (!isServer) config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:crypto$/,
+      fileURLToPath(new URL('./core/browser/crypto.js', import.meta.url))))
+    return config
+  },
   output: 'standalone', poweredByHeader: false, reactStrictMode: true,
   outputFileTracingExcludes: { '/*': ['./.data/**/*', './**/*.sqlite*', './.env*', './integrations/research/output/**/*'] },
   experimental: { cpus: 2 },

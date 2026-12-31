@@ -28,11 +28,13 @@ export function observedExitInto(out:ExitResult,input:Omit<ExitInput,'price'|'ti
  * The stop only ratchets toward the price and never sits beyond the initial stop. Distances are percent of the
  * (weighted) entry price.
  *  - fixed:   the stop follows every new peak at the constant distance `trailDistancePct`.
- *  - dynamic: the stop is updated stepwise from an anchor (the peak at the last update). Its range is
- *             max(base distance, ratio x favourable move from the open), and it moves only after price advanced past
- *             the anchor by `ratio` x the current range (the ratio of the distance between peak and stop). This is the
- *             Signal dynamic trailing of CTS-K-N with one ratio for both roles.
+ *  - dynamic: the stop sits `trailRatio` x the favourable move from the open (peak - open; at least the base distance)
+ *             behind the peak. It is recalculated from an anchor (the peak of the last calculation) only after price
+ *             advanced past it by DYNAMIC_UPDATE_RATIO (50 %) of the distance between that peak and its stop.
  */
+/** Dynamic trailing is recalculated once price moved this share of the peak-to-stop distance past the last peak. */
+export const DYNAMIC_UPDATE_RATIO=0.5
+
 function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timestamp'>&Partial<ExitInput>,price:number,timestamp:number,trailingEnabled:boolean|undefined):ExitResult {
   const sign=input.direction==="long"?1:-1,entry=input.entryPrice
   const peak=trailingEnabled===false?input.peak:sign===1?Math.max(input.peak,price):Math.min(input.peak,price)
@@ -51,7 +53,7 @@ function evaluateBracketExit(out:ExitResult,input:Omit<ExitInput,'price'|'timest
       const ratio=input.trailRatio??.5
       const rangeAt=(at:number)=>Math.max(base,ratio*Math.max(0,sign*(at-entry)/entry*100))
       // A position that has no anchor yet (first arm) updates immediately from its peak.
-      if(!(anchor>0)||sign*(peak-anchor)+entry*1e-14>=entry*rangeAt(anchor)/100*ratio){
+      if(!(anchor>0)||sign*(peak-anchor)+entry*1e-14>=entry*rangeAt(anchor)/100*DYNAMIC_UPDATE_RATIO){
         anchor=peak
         const next=peak-sign*entry*rangeAt(peak)/100
         candidate=sign===1?Math.max(held,next):Math.min(held,next)

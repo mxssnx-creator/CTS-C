@@ -10,10 +10,9 @@
  *
  * Trailing keeps TP and SL in force ("bracket"). It arms once the peak move reaches the start distance:
  *   fixed    the stop follows every new peak at the constant base distance.
- *   dynamic  the stop moves in steps from an anchor (the peak at its last update). Its range is the larger of the base
- *            distance and ratio x the move from the open, and it moves only after price advanced past the anchor by
- *            ratio x that range (the ratio of the distance between peak and stop). One ratio drives both, as in the
- *            Signal dynamic trailing of CTS-K-N (positive market-move ratio and update ratio of stop range).
+ *   dynamic  the stop sits ratio x the move from the open (peak - open; at least the base distance) behind the
+ *            peak, recalculated from an anchor (the peak of the last calculation) only after price advanced past it by
+ *            50 % of the distance between that peak and its stop (exits.ts DYNAMIC_UPDATE_RATIO).
  * Variants that cannot behave differently from the plain bracket are not generated: a start at or above the TP, or a
  * base distance so far beyond the stop that the trailing stop cannot rise above the initial stop before the TP fills.
  */
