@@ -12,8 +12,11 @@ export interface RuntimeLease { owner: string; expiresAt: number; fence: number 
 type LaneRow={id:string;data:string|Uint8Array}
 const TRADE_BAR_RETENTION_MS=3*86_400_000
 const COMPACT_CHECKPOINTS=['lane-rows-v2','lane-rows-v3','lane-rows-v4','lane-rows-v5']
-const encodeLane=(data:string)=>deflateRawSync(data,{level:1,chunkSize:2048})
-const encodeLegacyLane=(data:string)=>'z1:'+encodeLane(data).toString('base64')
+const deflateLane=(data:string)=>deflateRawSync(data,{level:1,chunkSize:2048})
+/** Half of all rows are shorter than 400 characters. Compressing those takes most of a checkpoint's time and saves little, so they stay plain. */
+const PLAIN_LANE_LENGTH=512
+const encodeLane=(data:string)=>data.length<=PLAIN_LANE_LENGTH?data:deflateLane(data)
+const encodeLegacyLane=(data:string)=>'z1:'+deflateLane(data).toString('base64')
 function decodeLane(data:LaneRow["data"]):string{
   if(typeof data!=="string")return inflateRawSync(data).toString()
   return data.startsWith('z1:')?inflateRawSync(Buffer.from(data.slice(3),'base64')).toString():data

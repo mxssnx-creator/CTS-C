@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pollPause } from '../core/poll-pause.mjs'
 import { assertPortAvailable, childCompletion, childIsRunning, createRequester, observeRuntime, stopChild, writeObservation, RunnerRequestError, saveInitialSettings, waitForReady, STARTUP_REQUEST_TIMEOUT, DEFAULT_X02_WARMUP_CANDLES, historyCandlesFromArgs } from '../scripts/run-x02.mjs'
 
 const token = 'a'.repeat(64), replacement = 'b'.repeat(64)
@@ -63,6 +64,14 @@ test('temporary observation failures recover without stopping the server', async
     sleep: async () => {}, warn: () => { warnings++ },
   })
   assert.equal(reads, 2); assert.equal(published, 1); assert.equal(warnings, 1)
+})
+
+test('status requests keep five seconds apart and back off when the answer is slow', () => {
+  assert.equal(pollPause(20), 5000)
+  assert.equal(pollPause(1500), 15_000)
+  assert.equal(pollPause(30_000), 60_000)
+  assert.equal(pollPause(1300, 15_000), 13_000, 'checkpoints')
+  assert.equal(pollPause(9000, 15_000), 15_000)
 })
 
 test('observation stops when the owned server exits instead of retrying forever', async () => {

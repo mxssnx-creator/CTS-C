@@ -16,6 +16,10 @@ export interface OwnedLot {
   entryQuantityScale?:number
   leverage?:number
   executionNamespace?:string
+  /** Refused closes of this lot: attempts already used and the earliest next one. The lot stays under this intent until it is flat. */
+  closeRetry?:{attempts:number;nextAt?:number}
+  /** A refused stop-loss leaves the lot unprotected, so it is placed again under a new generation. */
+  protectionRetry?:{attempts:number;nextAt:number;generation:string}
   externalClosure?:{firstObservedAt:number;confirmedAt?:number;unattributedQuantity?:number}
 }
 export interface ExecutorVenue {
@@ -42,6 +46,8 @@ class IntentCanceledBeforeWrite extends Error {}
 const LOTS_KEY = "executor:owned-lots"
 const TERMINAL = new Set(["FILLED", "CANCELED", "CANCELLED", "REJECTED", "EXPIRED"])
 const EPSILON = 1e-10
+/** 1 s, 2 s, 4 s ... at most five minutes between two attempts that the exchange definitively refused. */
+const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Math.min(attempts, 9))
 function receipt(row: JournalIntent): Receipt | undefined { return row.result as unknown as Receipt | undefined }
 function payload(row: JournalIntent): Payload { return row.payload as unknown as Payload }
 function lotId(intent: ExecutionIntent): string { return JSON.stringify([intent.connectionId, intent.positionId]) }
@@ -53,6 +59,14 @@ function quantityAtPrecision(value: number, precision: number, round: "up" | "do
 }
 // Choose entry lot units that can also express the configured relative add.
 // Rounding each addition independently changes Block/DCA volume ratios.
+/** An addition is sized by value, so its quantity follows the price and rarely falls on an exchange lot step. It may be rounded by this
+ * share; a contract too coarse for that still refuses the addition, because its intended ratio cannot be placed. */
+const ADD_ROUNDING=.025
+/** The nearest lot step, or the next one up when the nearest is below the exchange minimum. */
+function addedQuantity(requested:number,price:number,contract:Pick<Contract,'quantityPrecision'|'minQuantity'|'minNotional'>):number{
+  const up=quantityAtPrecision(requested,contract.quantityPrecision,'up'),down=quantityAtPrecision(requested,contract.quantityPrecision,'down')
+  return requested-down<=up-requested&&down+EPSILON>=contract.minQuantity&&down*price+EPSILON>=contract.minNotional?down:up
+}
 function relativeLotQuantum(...ratios:number[]):number {
   const gcd=(a:number,b:number):number=>b?gcd(b,a%b):a
   let quantum=1
@@ -157,6 +171,34 @@ export class DemoExecutor {
   private related(intent: ExecutionIntent) { return this.cycleRows
     ? [...(this.cycleIndex.get(lotId(intent))?.values() ?? [])].filter((row) => row.status !== "rejected")
     : this.rows().filter((row) => lotId(payload(row).intent) === lotId(intent)) }
+  /** A close is only final once its own lot is flat. */
+  private ownsOpenLot(intent: ExecutionIntent): boolean {
+    const lot = intent.kind === "close" ? this.lot(intent) : undefined
+    return Boolean(lot && lot.quantity > EPSILON && lot.laneId === intent.laneId && lot.symbol === normalizeSymbol(intent.symbol) && lot.direction === intent.direction)
+  }
+  /**
+   * Client ID for the next attempt of a close whose last attempt definitively ended without flattening the lot (rate limit, cooldown,
+   * clock sync, refusal). Nothing is returned while an outcome is open or unknown, or before the pause has passed.
+   */
+  private nextCloseAttempt(intent: ExecutionIntent, root: JournalIntent): string | undefined {
+    if (!this.ownsOpenLot(intent)) return
+    const all = this.allLots(), lot = all[lotId(intent)], attempts = lot.closeRetry?.attempts ?? 0
+    const attemptId = (n: number) => n ? stableClientOrderId(root.id, `close-retry:${n}`) : root.id
+    let last = attempts ? this.findRow(attemptId(attempts)) : root
+    if (!last) return attemptId(attempts) // Reserved before a restart or a deferred preflight; never written.
+    if (!attempts && last.status !== "rejected") {
+      // The first partial fill belongs to resumeResidualCloses; only its refused residual order continues here.
+      last = this.findRow(stableClientOrderId(root.id, `residual:${lot.closedQuantity}`))
+      if (last?.status !== "rejected") return
+    }
+    if (this.active(last) || this.related(intent).some(row => payload(row).role !== "protection" && this.active(row))) return
+    const nextAt = lot.closeRetry?.nextAt
+    this.guard()
+    if (nextAt === undefined) { lot.closeRetry = { attempts, nextAt: this.now() + retryDelay(attempts) }; this.saveLots(all); return }
+    if (this.now() < nextAt) return
+    lot.closeRetry = { attempts: attempts + 1 }; this.saveLots(all)
+    return attemptId(attempts + 1)
+  }
   private update(row: JournalIntent): ExecutionUpdate {
     const intent = payload(row).intent, out = receipt(row)?.outcome
     if (out?.status === "accepted") {
@@ -166,6 +208,9 @@ export class DemoExecutor {
       if (out.order.filledQuantity === 0) return { id: intent.id, status: "rejected", exchangeOrderId: out.order.orderId, error: `Order ended ${out.order.status} without a fill` }
       return { id: intent.id, status: "acknowledged", exchangeOrderId: out.order.orderId }
     }
+    if (out?.status === "rejected" && this.ownsOpenLot(intent)) return { id: intent.id, status: "unknown", error: `Close was refused and the owned lot is still open; it is retried: ${out.reason}` }
+    // The root was refused, a later attempt or the native protection closed the lot.
+    if (out?.status === "rejected" && intent.kind === "close" && this.lot(intent)?.laneId === intent.laneId) return { id: intent.id, status: "acknowledged" }
     if (out?.status === "rejected") return { id: intent.id, status: "rejected", error: out.reason }
     return { id: intent.id, status: "unknown", error: out?.reason || "Durable order intent awaits exchange reconciliation" }
   }
@@ -239,10 +284,11 @@ export class DemoExecutor {
     const byId = new Map((reconcileFirst ? await this.reconcile() : []).map((result) => [result.id, result]))
     for (const intent of intents) {
       const clientId = this.clientOrderId(intent.connectionId, intent.id), previous = this.findRow(clientId)
-      if (previous) { byId.set(intent.id, this.update(previous)); continue }
+      const attemptId = previous ? this.nextCloseAttempt(intent, previous) : clientId
+      if (previous && !attemptId) { byId.set(intent.id, this.update(previous)); continue }
       try {
-        const order = await this.prepare(intent, clientId)
-        await this.send({ intent, order })
+        const order = await this.prepare(intent, attemptId!)
+        await this.send(previous ? { intent, order, role: "residual", parentId: clientId } : { intent, order })
         await this.ensureProtection(intent)
         const saved = this.findRow(clientId)
         if (saved) byId.set(intent.id, this.update(saved))
@@ -254,7 +300,7 @@ export class DemoExecutor {
           this.store.claimIntent(clientId,{intent,order} as unknown as Record<string,unknown>);this.store.resolveIntent(clientId,'rejected',{outcome:{status:'rejected',clientOrderId:clientId,reason},appliedQuantity:0,appliedNotional:0});this.refreshRow(clientId)
           byId.set(intent.id,{id:intent.id,status:'rejected',error:reason})
         }
-        else byId.set(intent.id, { id: intent.id, status: error instanceof ExecutionDeferred ? "unknown" : this.store.intent(clientId) ? "unknown" : "rejected", error: error instanceof Error ? error.message : "Execution unavailable" })
+        else byId.set(intent.id, { id: intent.id, status: error instanceof ExecutionDeferred || this.ownsOpenLot(intent) ? "unknown" : this.store.intent(clientId) ? "unknown" : "rejected", error: error instanceof Error ? error.message : "Execution unavailable" })
       }
     }
     if (reconcileFirst && intents.length) await this.reconcileFees()
@@ -392,9 +438,9 @@ export class DemoExecutor {
     const requested=intent.requestedQuantity*(intent.kind==='add'?(owned?.entryQuantityScale??1):1)
     const quantum=intent.kind==='entry'?relativeLotQuantum(allocation,allocation*(intent.minimumAddRatio??1)):1
     const baseMinimum=Math.max(requested/allocation,contract.minQuantity/minimumRatio,contract.minNotional/intent.price/minimumRatio)
-    const openingQuantity=intent.kind==='close'?0:intent.kind==='add'?quantityAtPrecision(requested,contract.quantityPrecision,'up'):
+    const openingQuantity=intent.kind==='close'?0:intent.kind==='add'?addedQuantity(requested,intent.price,contract):
       quantityAtPrecision(Math.ceil(baseMinimum*10**contract.quantityPrecision/quantum-1e-9)*quantum/10**contract.quantityPrecision*allocation,contract.quantityPrecision,'up')
-    if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,Math.abs(requested)*1e-9))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
+    if(intent.kind==='add'&&Math.abs(openingQuantity-requested)>Math.max(EPSILON,requested*ADD_ROUNDING))throw new Error('Scaled addition ratio cannot be represented at exchange quantity precision')
     if(intent.kind==='add'&&(openingQuantity+EPSILON<contract.minQuantity||openingQuantity*intent.price+EPSILON<contract.minNotional))throw new Error('Scaled addition is below the exchange minimum; its intended ratio cannot be placed')
     if(intent.kind!=='close'){
       const tick=10**-contract.pricePrecision
@@ -433,6 +479,14 @@ export class DemoExecutor {
     const all = this.allLots()
     if (all[id] && (all[id].protection !== state || all[id].protectionError !== error)) { this.guard(); all[id].protection = state; all[id].protectionError = error; this.saveLots(all) }
   }
+  private trackStopRefusal(id: string, generation: string, refused: boolean) {
+    const all = this.allLots(), lot = all[id], retry = lot?.protectionRetry
+    if (!lot || (refused ? retry?.generation === generation : !retry)) return
+    this.guard()
+    if (refused) { const attempts = retry ? retry.attempts + 1 : 0; lot.protectionRetry = { attempts, nextAt: this.now() + retryDelay(attempts), generation } }
+    else delete lot.protectionRetry
+    this.saveLots(all)
+  }
   private async cancelProtection(intent: ExecutionIntent): Promise<void> {
     for (const row of this.related(intent).filter((row) => payload(row).role === "protection" && this.active(row))) {
       const out = receipt(row)?.outcome
@@ -458,6 +512,11 @@ export class DemoExecutor {
     const generation = stableClientOrderId(lot.executionNamespace?lot.id+':'+lot.executionNamespace:lot.id, `${lot.openedQuantity}:${lot.closedQuantity}:${lot.averageEntry}:${lot.protectionGeneration ?? 0}`)
     const existing = this.related(intent).filter((row) => payload(row).role === "protection" && this.active(row))
     if (existing.some((row) => payload(row).generation !== generation)) { await this.cancelProtection(intent); return this.ensureProtection(intent) }
+    if (lot.protectionRetry?.generation === generation && this.now() >= lot.protectionRetry.nextAt) {
+      const all = this.allLots(), current = all[lot.id]
+      this.guard(); current.protectionGeneration = (current.protectionGeneration ?? 0) + 1; this.saveLots(all)
+      return this.ensureProtection(intent)
+    }
     const contract = await this.contract(lot.symbol), sign = lot.direction === "long" ? 1 : -1
     const configuration = lot.executionIntent
     const inputs = protectionOrders({ symbol: lot.symbol, direction: lot.direction === "long" ? "LONG" : "SHORT", quantity: lot.quantity.toFixed(contract.quantityPrecision), clientOrderId: generation,
@@ -471,6 +530,7 @@ export class DemoExecutor {
       const synthetic: ExecutionIntent = { ...configuration, kind: "close", id: order.clientOrderId }
       await this.send({ intent: synthetic, order, role: "protection", generation })
       const out = receipt(this.findRow(order.clientOrderId)!)?.outcome
+      if (order.type === "STOP_MARKET") this.trackStopRefusal(lot.id, generation, out?.status === "rejected")
       if (out?.status !== "accepted") { this.protectionState(lot.id, out?.status === "rejected" ? "error" : "unknown", out?.reason || "Protection native ID is unknown"); return }
       if (terminal(out.order)) {
         if (out.order.filledQuantity > 0) { await this.cancelProtection(intent); this.protectionState(lot.id, this.lot(intent)!.quantity <= EPSILON ? "closed" : "pending"); return }

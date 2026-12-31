@@ -34,15 +34,21 @@ export function* blockPolicies():Generator<Readonly<BlockPolicy>> {
       yield Object.freeze({long,short,minimal,shortPolarity,minimalPolarity});
 }
 export interface BlockPrefix { n:number; gp:Float64Array; gl:Float64Array; unknown:Uint32Array; values:Float64Array; wins:Uint32Array; losses:Uint32Array }
-export function blockPrefix(values:ArrayLike<number|null>,limit=95):BlockPrefix {
+/** Reusable storage for prefixes that are read before the next one is built. Index zero stays zero in every array. */
+export function blockPrefixBuffers(capacity:number):BlockPrefix {
+  return {n:0,gp:new Float64Array(capacity+1),gl:new Float64Array(capacity+1),unknown:new Uint32Array(capacity+1),values:new Float64Array(capacity),wins:new Uint32Array(capacity+1),losses:new Uint32Array(capacity+1)};
+}
+/** `into` is overwritten and returned when it is large enough; without it the result owns its arrays. */
+export function blockPrefix(values:ArrayLike<number|null>,limit=95,into?:BlockPrefix):BlockPrefix {
   if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Invalid block retention');
-  const n=Math.min(values.length,limit),gp=new Float64Array(n+1),gl=new Float64Array(n+1),unknown=new Uint32Array(n+1),raw=new Float64Array(n),wins=new Uint32Array(n+1),losses=new Uint32Array(n+1);
+  const n=Math.min(values.length,limit),target=into&&into.values.length>=n?into:blockPrefixBuffers(n),{gp,gl,unknown,values:raw,wins,losses}=target;
+  target.n=n;
   for(let i=0;i<n;i++){
     const v=values[i],known=typeof v==='number'&&Number.isFinite(v);
     gp[i+1]=gp[i]+(known?Math.max(0,v):0);gl[i+1]=gl[i]+(known?Math.max(0,-v):0);unknown[i+1]=unknown[i]+Number(!known);
     raw[i]=known?v:NaN;wins[i+1]=wins[i]+Number(known&&v>0);losses[i+1]=losses[i]+Number(known&&v<0);
   }
-  return {n,gp,gl,unknown,values:raw,wins,losses};
+  return target;
 }
 /** Recover a small sub-window when subtracting large prefix totals would erase it. */
 function directSum(values:Float64Array,start:number,end:number,kind:'gain'|'loss'|'net'):number {

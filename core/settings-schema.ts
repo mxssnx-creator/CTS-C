@@ -5,6 +5,7 @@ import {checkExecEndCounts,DEFAULT_EXEC_END_COUNTS,EXEC_END_COUNT_OPTIONS,checkT
 import { TREND_BREAKOUT_SOURCES } from "../shared/cts-trend-breakout/signals.mjs"
 import { REVERSAL_SOURCES } from "../shared/cts-reversal/reversal.ts"
 import { checkStageCoordinations } from "./stage-branches"
+import { legacyGrowthFactor } from "./stage-pf"
 import {checkBlockPolicy,type BlockPolicy} from "../shared/cts-lastn/blocks.ts";
 import {relationalVolumeSettings,DEFAULT_RELATIONAL_VOLUME} from "../shared/cts-volume/ratios.ts";
 import { PORTED_CATALOG, DEFAULT_TACTIC_SOURCES, DEFAULT_INVERSE_SOURCES } from "../shared/cts-indications/catalog.ts"
@@ -24,7 +25,6 @@ import { DEFAULT_WARMUP_CANDLES, MIN_WARMUP_CANDLES, MAX_WARMUP_CANDLES } from "
 import { DEFAULT_EXEC_SINGLE_ENTRY, EXEC_PROFILES } from "./exec-profile"
 import { INVERSE_CONTINUATION_SOURCES } from "../shared/cts-indications/inverse-sources"
 import { FAMILY_TACTIC_SOURCES, RELATE_SOURCES } from "../shared/cts-indications/family-catalog"
-import { generateStrategyCatalog } from "./catalog"
 import { resolveTradingCostPct } from "./metrics"
 import {
   MAX_SL_TP_RATIO, STEP_DOMAIN, STEP_EXIT_MODES, STEP_RANGES, STEP_DEFAULT_TP_SETTING, STEP_DEFAULT_SL_SETTING, STEP_UNIT_DEFAULT_PCT, STEP_UNIT_MAX_PCT, STEP_UNIT_MIN_PCT,
@@ -230,11 +230,45 @@ function checkWinningPairs(value: unknown): string[] {
   if (new Set(out).size !== out.length) throw new Error("Winning pairs must be unique.")
   return out
 }
+/**
+ * Size of the catalog restricted to exact pairs. The catalog itself needs `node:crypto` for its IDs, and this module is also part of the
+ * browser editor, so the count follows the same filters here. `tests/winning-pair-count.test.ts` compares both.
+ */
+function winningPairCount(values: Record<string, unknown>, winningPairs: readonly string[]): number {
+  const steps = checkStepSettings(values), modes = checkStepExitModes(values.strategyExitModes), book = new Set(winningPairs)
+  const cost = resolveTradingCostPct({ makerFeePct: Number(values.makerFeePct), takerFeePct: Number(values.takerFeePct), slippagePctOfFees: Number(values.slippagePctOfFees) })
+  const exact = ensembleSelectionIndex(values.strategyEnsembleSelections), frames = values.strategySignalTimeframes as number[]
+  const picked = values.strategyIndicationSources as string[], lowRangeIds = new Set<string>(LOW_RANGE_IDS)
+  const lowRangePairRanges = new Set(winningPairs.map(pair => pair.split("|")).filter(([source]) => lowRangeIds.has(source)).map(([, range]) => range))
+  const families = (values.strategyIndicationTypes as string[]).flatMap(type => {
+    const sources = type === "Signals" ? (values.strategySignalsSources ?? DEFAULT_SIGNALS_SOURCES) as string[]
+      : type === "Low-Range" ? (values.strategyLowRangeSources ?? DEFAULT_LOW_RANGE_SOURCES) as string[]
+      : ["Tactic", "Inverse", "Trend-Reversal", "Relate"].includes(type) ? picked.filter(id => sourceKinds.get(id) === type.toLowerCase()) : undefined
+    if (sources && !sources.length) throw new Error(`Choose at least one ${type} source`)
+    // A type without named sources cannot match a pair.
+    return sources ? [{ type, sources, periods: indicationPeriods(type, values.strategySignalPeriods as number[], (values.strategyCoreSignalPeriods ?? [0]) as number[]).length }] : []
+  })
+  const allowed = (type: string, source: string, frame: number) => (type !== "Inverse" || [1, 5, 15].includes(frame)) && (type !== "Relate" || frame === 1) &&
+    (type !== "Tactic" || supportsTacticTimeframe(source, frame)) && (!source.includes("trend-reversal-") || [1, 5, 15, 30].includes(frame)) &&
+    (type !== "Low-Range" || LOW_RANGE_TIMEFRAMES.some(minutes => minutes === frame))
+  let count = 0
+  for (const range of values.strategyEnabledRanges as StrategyRange[]) {
+    const exits = modes.filter(mode => mode === "fixed" || strategyProcessing(values, { range }).trailing)
+    for (const { tpStep, slStep, exitMode } of stepGeometries(range, steps, exits, cost)) for (const { type, sources, periods } of families) {
+      if (type === "Low-Range" && !lowRangePairRanges.has(range) && !(range === "Low-Range" && LOW_RANGE_STEPS.some(step => step === tpStep))) continue
+      for (const source of sources) {
+        count += periods * frames.filter(frame => book.has(`${source}|${range}|${tpStep}|${slStep}`) && allowed(type, source, frame) &&
+          (!exact.restricted(source) || exact.allows(source, range, tpStep, slStep, frame, exitMode))).length
+      }
+    }
+  }
+  return count
+}
 export function configurationCount(values: Record<string, unknown>) {
   const winningPairs = values.strategyWinningPairs
   if (strategyGeometry(values) === "steps" && Array.isArray(winningPairs) && winningPairs.length) {
     try {
-      const count = generateStrategyCatalog("count", values).length
+      const count = winningPairCount(values, winningPairs.map(String))
       return values.stageGateMode === "exec-branches" ? count : count * lastNVariantCount((values.strategyLastNGrid ?? {}) as LastNGrid)
     } catch { return 0 }
   }
@@ -323,9 +357,9 @@ export function validateConfiguration(input: unknown, { partial = false, formNum
   // current slider stores a 1–10 factor where each unit means ten percent.
   if (Object.hasOwn(values, "stageMinPfGrowthPct")) {
     if (!Object.hasOwn(values, "stageMinPfGrowthFactor")) {
-      const legacy = Number(values.stageMinPfGrowthPct)
-      if (!Number.isFinite(legacy)) throw new Error("Invalid legacy stage PF growth percentage.")
-      values.stageMinPfGrowthFactor = Math.max(1, Math.min(10, legacy / 10))
+      const factor = legacyGrowthFactor(values.stageMinPfGrowthPct)
+      if (factor === undefined) throw new Error("Invalid legacy stage PF growth percentage.")
+      values.stageMinPfGrowthFactor = factor
     }
     delete values.stageMinPfGrowthPct
   }
@@ -470,8 +504,8 @@ export function hydrate(settings: Record<string, string>): Record<string, unknow
     else { const number = Number(settings[key]); if (Number.isFinite(number)) result[key] = number }
   }
   if (settings.stageMinPfGrowthFactor === undefined && settings.stageMinPfGrowthPct !== undefined) {
-    const legacy = Number(settings.stageMinPfGrowthPct)
-    if (Number.isFinite(legacy)) result.stageMinPfGrowthFactor = Math.max(1, Math.min(10, legacy / 10))
+    const factor = legacyGrowthFactor(settings.stageMinPfGrowthPct)
+    if (factor !== undefined) result.stageMinPfGrowthFactor = factor
   }
   if (settings.autoPfMode === undefined && (settings.autoPfEnabled === "true" || settings.autoPfEnabled === "1")) result.autoPfMode = "tp-distance"
   // Settings saved before the step geometry existed keep the cost-ratio model they were validated with.

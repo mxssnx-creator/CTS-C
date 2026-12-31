@@ -20,6 +20,16 @@ export function checkTpStepPfMultipliers(raw: unknown):Record<string,number>{
   return result
 }
 
+/**
+ * Presets saved before the 1-10 slider stored the stage growth as a percentage (for example 20). Every reader maps it the same way:
+ * ten percent is factor 1, held to the slider's range and its 0.5 steps, so an old value can never stop a saved engine from loading.
+ */
+export function legacyGrowthFactor(percent: unknown): number | undefined {
+  if (percent === undefined || percent === null || percent === "") return undefined
+  const value = Number(percent)
+  return Number.isFinite(value) ? Math.max(1, Math.min(10, Math.round(value / 5) / 2)) : undefined
+}
+
 /** Resolve the progressive floor for one exact configuration and stage. */
 export function progressiveStagePfFloors(
   config: StrategyConfig | undefined,
@@ -32,9 +42,7 @@ export function progressiveStagePfFloors(
   // `stageMinPfGrowthFactor` is the user-facing 1–10 slider: each whole
   // factor is ten percent of the prior PF excess above neutral. Keep older
   // saved presets (which stored a percentage such as 20) readable.
-  const legacyGrowthPct = Number(catalog.stageMinPfGrowthPct)
-  const growthFactor = Number(catalog.stageMinPfGrowthFactor ??
-    (Number.isFinite(legacyGrowthPct) ? legacyGrowthPct / 10 : DEFAULT_STAGE_GROWTH_FACTOR))
+  const growthFactor = Number(catalog.stageMinPfGrowthFactor ?? legacyGrowthFactor(catalog.stageMinPfGrowthPct) ?? DEFAULT_STAGE_GROWTH_FACTOR)
   const growthRate = growthFactor / 10
   const staticStepGeometry = (config?.catalogVersion ?? 0) >= 5 || config?.stepUnitPct !== undefined
   const stepUnitPct = Number(config?.stepUnitPct ?? catalog.stepUnitPct ?? DEFAULT_STEP_UNIT_PCT)

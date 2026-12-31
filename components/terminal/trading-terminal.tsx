@@ -1,5 +1,6 @@
 "use client"
 
+import { pollPause } from "@/core/poll-pause.mjs"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import dynamic from "next/dynamic"
@@ -120,11 +121,17 @@ export function TradingTerminal() {
   useEffect(() => {
     setSnapshot(null);setNotice("");setError("");inFlight.current=false
     mounted.current = true
-    void refresh()
-    const timer = setInterval(() => { if (!document.hidden) void refresh() }, 5000)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async () => {
+      const began = performance.now()
+      if (!document.hidden) await refresh()
+      if (mounted.current && !stopped) timer = setTimeout(poll, pollPause(performance.now() - began))
+    }
+    let stopped = false
+    void poll()
     const visible = () => { if (!document.hidden) void refresh() }
     document.addEventListener("visibilitychange", visible)
-    return () => { mounted.current = false; clearInterval(timer); document.removeEventListener("visibilitychange", visible); controller.current?.abort() }
+    return () => { mounted.current = false; stopped = true; clearTimeout(timer); document.removeEventListener("visibilitychange", visible); controller.current?.abort() }
   }, [refresh])
   const execute = async (action: string, settings?: Record<string, unknown>) => {
     setBusy(true); setNotice("")

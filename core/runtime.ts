@@ -1,3 +1,4 @@
+import { pollPause } from './poll-pause.mjs'
 import {BingxTradeStream,TradeBarBuilder,type ObservedTrade,type TradeBar} from './trade-stream'
 import { randomUUID } from 'node:crypto'
 import { getHeapStatistics } from 'node:v8'
@@ -22,34 +23,37 @@ interface TradeBatch {trades:{trade:ObservedTrade;bar?:TradeBar}[];bars:{symbol:
 const DEFAULT_CONTROL: Control = { running:false,exchangeExecution:false,warmed:[],symbolCount:100,historyCandles:DEFAULT_WARMUP_CANDLES,symbolSelection:UNIVERSE_DEFAULTS.selection,symbolMinQuoteVolume:UNIVERSE_DEFAULTS.minQuoteVolume,lastTick:null,lastError:null,feeReadFailures:[],feeCheckedAt:null }
 const EXECUTION_INTERVAL_MS = 250
 const RECONCILIATION_INTERVAL_MS = 1000
-const KLINE_INTERVAL_FLOOR_MS = 250
-const KLINE_INTERVAL_DEFAULT_MS = 1050
-/** Leave slack inside the minute so every symbol still gets its closed candle when one read is slow. */
-const KLINE_CYCLE_BUDGET_MS = 55_000
+/** BingX answers kline reads with `x-ratelimit-requests-remain: 499` and `x-ratelimit-requests-expire: 10000` (VST and mainnet, 24 Dec
+ * 2026): 500 reads in ten seconds. The fastest pace here is a fifth of that. */
+const KLINE_INTERVAL_FLOOR_MS = 100
+/** An entry signal expires 30 s after its candle closed, so every symbol must be read well inside that time, not just inside the minute. */
+const KLINE_CYCLE_BUDGET_MS = 15_000
+const KLINE_INTERVAL_MAX_MS = 1050
 const explicitKlineInterval = Number(process.env.CTS_KLINE_INTERVAL_MS)
-/**
- * Public klines default to one request per second. That pace cannot refresh more than about 52 symbols inside the
- * budget, so a larger book (including the 80-symbol x01 run) tightens only the kline queue. An explicit
- * CTS_KLINE_INTERVAL_MS of at least 250 ms still wins. The ticker stays on the documented one-per-second schedule.
- */
+/** Spacing of the public kline reads. An explicit CTS_KLINE_INTERVAL_MS of at least 100 ms wins. The ticker keeps one read per second. */
 export function klineIntervalForSymbolCount(symbolCount: number, explicit = explicitKlineInterval): number {
   if (Number.isFinite(explicit) && explicit >= KLINE_INTERVAL_FLOOR_MS) return explicit
   const count = Number.isInteger(symbolCount) && symbolCount > 0 ? symbolCount : 1
-  if (count * KLINE_INTERVAL_DEFAULT_MS <= KLINE_CYCLE_BUDGET_MS) return KLINE_INTERVAL_DEFAULT_MS
-  return Math.max(KLINE_INTERVAL_FLOOR_MS, Math.floor(KLINE_CYCLE_BUDGET_MS / count))
+  return Math.min(KLINE_INTERVAL_MAX_MS, Math.max(KLINE_INTERVAL_FLOOR_MS, Math.floor(KLINE_CYCLE_BUDGET_MS / count)))
 }
 export function marketClientOptions(symbolCount: number): ClientOptions {
   return {minRequestIntervalMs:45,pacePublicMarket:true,klineIntervalMs:klineIntervalForSymbolCount(symbolCount)}
 }
 const TRADE_SLICE_MS = 15
+const TERMINAL_VIEW = {laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true} as const
 const HISTORY_QUOTE_WAIT_MS = 2_000
+/** An entry needs a price from after its candle's close, and the exchange's ticker prices are up to 11 s old. A symbol is therefore read when
+ * that price has arrived; without one it is read after this time, so its Sets still advance, without a new entry. */
+const POST_CLOSE_QUOTE_WAIT_MS = 20_000
 const HISTORY_REQUESTS = 4
 const HISTORY_QUEUE_LIMIT = 8
 /** History pacing. Defaults keep the trade loop responsive (100 ms slices, 8 candles per engine call). A run that only warms history can raise them with the environment. */
 const envInt=(name:string,fallback:number,min:number,max:number)=>{const raw=process.env[name];if(raw===undefined||raw==='')return fallback;const value=Number(raw);return Number.isInteger(value)&&value>=min&&value<=max?value:fallback}
 const HISTORY_SLICE_MS=envInt('CTS_HISTORY_SLICE_MS',100,20,1000)
-const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',8,1,256)
-const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',10,1,200)
+// Every batch recomputes the indicator history once (about 25 ms), whatever its size. A target below that cost shrank the batches to a
+// few candles and made a warm-up over ten times slower, so the target is one whole slice.
+const HISTORY_BATCH_MAX=envInt('CTS_HISTORY_BATCH_MAX',64,1,256)
+const HISTORY_BATCH_TARGET_MS=envInt('CTS_HISTORY_BATCH_TARGET_MS',100,1,200)
 /** Opt-in: finish one cold symbol before starting the next, and serve live catch-up first. Off keeps the round-robin default. */
 const HISTORY_SEQUENTIAL=process.env.CTS_HISTORY_SEQUENTIAL==='1'
 /** Use the verified wallet balance as the live base so the volume factor scales with account size. */
@@ -59,7 +63,8 @@ export function sizingNotionalFromBalance(balance:Balance):number{
 }
 const sameSizingNotional=(current:number,next:number)=>Math.abs(current-next)<Math.max(.01,Math.abs(current)*.001)
 export function historyBatchSize(processed:number,ms:number,max=HISTORY_BATCH_MAX,targetMs=HISTORY_BATCH_TARGET_MS) {
-  return Math.max(1,Math.min(max,processed*2,Math.floor(targetMs*processed/Math.max(1,ms))))
+  // Within the target the batch doubles: scaling by time would stop at one candle once the fixed cost passes half the target.
+  return Math.max(1,Math.min(max,ms<=targetMs?processed*2:Math.floor(targetMs*processed/ms)))
 }
 function retainEvents(target:EngineEvent[],source:readonly EngineEvent[],limit=5000){
   if(source.length>=limit)target.length=0
@@ -192,19 +197,22 @@ export class TerminalRuntime {
   }
   shutdown(){this.stopTradeStream();clearInterval(this.heartbeat);if(this.leased&&!this.leaseLost&&this.store.ownsLease(this.owner)){this.persist();this.store.releaseLease(this.owner)}clearTimeout(this.timer);clearTimeout(this.executionTimer);this.leased=false;this.leaseLost=true;this.control.running=false}
   serial<T>(operation:()=>Promise<T>): Promise<T> { const next=this.sequence.catch(()=>{}).then(operation); this.sequence=next; return next }
+  private checkpointMs=0
   private persist(events: EngineEvent[] = [],force=true) {
     this.ensureLease();retainEvents(this.bufferedEvents,events)
     if(!force&&this.engine.intentRevision===this.checkpointIntentRevision){
       const elapsed=Date.now()-this.checkpointAt
-      if(elapsed<5000)return
+      // A checkpoint blocks trading while it is written: space it by its own cost.
+      if(elapsed<pollPause(this.checkpointMs,15_000))return
       const cold=this.control.warmed.length<this.engine.managedSymbols().length
       if(elapsed<30000&&cold&&!this.executor.lots?.().some(lot=>lot.quantity>1e-10))return
     }
+    const began=performance.now()
     const metadata=this.engine.checkpointPayload(),settings=this.engine.settings
     if(this.store.hasLaneCheckpoint())this.store.saveLaneCheckpoint(metadata,this.engine.checkpointLanes(),this.bufferedEvents,settings,()=>this.ensureLease())
     else this.store.migrateLaneCheckpoint(metadata,this.engine.checkpointLanes(true),this.bufferedEvents,settings,()=>this.ensureLease())
     this.engine.checkpointSaved();this.store.set('control',this.control)
-    this.bufferedEvents=[];this.checkpointAt=Date.now();this.checkpointIntentRevision=this.engine.intentRevision
+    this.bufferedEvents=[];this.checkpointAt=Date.now();this.checkpointMs=performance.now()-began;this.checkpointIntentRevision=this.engine.intentRevision
   }
   async start(options:{symbols?:string[]}={}) {
     this.ensureLease()
@@ -237,15 +245,16 @@ export class TerminalRuntime {
     if(!symbols.length)throw new Error('No tradable contracts returned for this connection')
     this.ensureLease()
     const settings=this.engine.settings
-    // Removed symbols remain managed until their owned paper positions close.
-    this.engine.updateSettings({...settings,symbols,baseNotional:liveBaseNotional})
     const symbolFees:NonNullable<EngineSettings['symbolFees']>={},feeReadFailures:string[]=[]
     for(const symbol of symbols)if(settings.symbolFees?.[symbol])symbolFees[symbol]=settings.symbolFees[symbol]
     try{
       const fee=await this.client.commission()
       for(const symbol of symbols)symbolFees[symbol]={makerFeePct:Math.max(0,fee.maker*100),takerFeePct:fee.taker*100}
     }catch{for(const symbol of symbols)feeReadFailures.push(symbol)}
-    this.engine.updateSettings({symbolFees})
+    this.ensureLease()
+    // Removed symbols remain managed until their owned paper positions close. Symbols and fees change in one step: each change rebuilds
+    // every Set, which takes many seconds for a large book and stops trading meanwhile.
+    this.engine.updateSettings({...settings,symbols,baseNotional:liveBaseNotional,symbolFees})
     this.control={...this.control,running:true,exchangeExecution:true,lastError:null,feeReadFailures,feeCheckedAt:Date.now()}
     this.persist()
     this.startTradeStream()
@@ -387,7 +396,8 @@ export class TerminalRuntime {
     const capacity = Math.max(0,Math.min(HISTORY_REQUESTS-reading,HISTORY_QUEUE_LIMIT-this.warmJobs.size))
     if (!capacity) return
     const cold = needed.filter(symbol=>!warmed.has(symbol))
-    const current = needed.filter(symbol=>warmed.has(symbol))
+    const overdue = Date.now()-latest>=POST_CLOSE_QUOTE_WAIT_MS
+    const current = needed.filter(symbol=>warmed.has(symbol)&&(overdue||(this.engine.lastProcessedAt(symbol)??0)<latest-60_000||(this.marks.get(symbol)?.timestamp??0)>=latest))
     // Reserve room for recent candles without letting catch-up starve the next
     // cold symbol. Sequential warm-up keeps only one cold page in flight.
     const coldJobs = [...this.warmJobs.keys()].filter(symbol=>!warmed.has(symbol)).length
@@ -544,8 +554,14 @@ export class TerminalRuntime {
     if(this.control.running&&input.microTradeStream!==undefined)this.startTradeStream()
   }
   marketDataStatus(){return {...this.tradeStream?.status,barsRecorded:this.tradeBarsRecorded,duplicates:this.tradeBars.duplicates,lateTrades:this.tradeBars.late,gaps:this.tradeBars.gaps,barSeconds:10}}
-  snapshot() {
-    const s=this.engine.snapshot({laneLimit:500,positionLimit:1000,positionStage:'live',fundedPositionsOnly:true,includeCoordinationStats:true}), account=this.store.get<{equity:number;updatedAt:number}>('account')
+  snapshot() { return this.describe(this.engine.snapshot(TERMINAL_VIEW)) }
+  private terminalView?:Promise<ReturnType<TerminalRuntime['snapshot']>>
+  /** For requests: trading continues while the report is built, and simultaneous requests share one. */
+  snapshotInSlices() {
+    return this.terminalView??=this.engine.snapshotInSlices(TERMINAL_VIEW).then(view=>this.describe(view)).finally(()=>{this.terminalView=undefined})
+  }
+  private describe(s:Awaited<ReturnType<TradingEngine['snapshotInSlices']>>) {
+    const account=this.store.get<{equity:number;updatedAt:number}>('account')
     const exec = s.settings.stageGateMode === "exec-branches"
     const stages=Object.fromEntries(s.stages.filter(stage=>stage.stage!=="exec"||exec||stage.lanes).map(stage=>{
       const sampleSizes = exec ? {} : { required: stage.stage === "exec" ? undefined : s.settings.stageLastN[stage.stage === "live" ? "real" : stage.stage] }

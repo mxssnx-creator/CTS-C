@@ -80,7 +80,7 @@ export function warmPacingFromArgs(argv = process.argv, env = process.env) {
   if (!argv.includes('--warm-fast')) return {}
   return {
     CTS_HISTORY_SLICE_MS: env.CTS_HISTORY_SLICE_MS ?? '300', CTS_HISTORY_BATCH_MAX: env.CTS_HISTORY_BATCH_MAX ?? '64',
-    CTS_HISTORY_BATCH_TARGET_MS: env.CTS_HISTORY_BATCH_TARGET_MS ?? '40', CTS_HISTORY_SEQUENTIAL: env.CTS_HISTORY_SEQUENTIAL ?? '1',
+    CTS_HISTORY_BATCH_TARGET_MS: env.CTS_HISTORY_BATCH_TARGET_MS ?? '100', CTS_HISTORY_SEQUENTIAL: env.CTS_HISTORY_SEQUENTIAL ?? '1',
   }
 }
 
