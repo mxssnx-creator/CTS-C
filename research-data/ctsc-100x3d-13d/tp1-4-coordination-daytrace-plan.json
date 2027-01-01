@@ -1,0 +1,285 @@
+{
+  "tapeMinutes": 18720,
+  "warmupMinutes": 14400,
+  "fitMinutes": 0,
+  "groupSources": true,
+  "detailed": true,
+  "reviewBase": true,
+  "workerMemoryMb": 2048,
+  "replayNotes": [
+    "Same exact synchronized 100-symbol, 13-day tape as the broad step screen; the final 3 days remain holdout.",
+    "Targeted TP1-4 follow-up for normal, Axis, Block, DCA, and Relate coordination lanes; every lane is scored independently.",
+    "One tested stop ratio (0.5) and three current / cross-branch Tactic sources keep this coordination comparison causal and tractable.",
+    "Block Auto is enabled with 4 rounds, 0.15 per level, 1.6x ceiling, 18-close evidence, minimum 5 samples and PF 1.01.",
+    "Pause/Next branch coverage is verified in the full unit suite; this profitability cohort keeps the prior exact long windows for comparability.",
+    "Day-trace rerun with exact per-day funded closes grouped by source, TP, SL ratio, coordination, and side.",
+    "Exec-branches already carries each qualified Exec parent directly into Live, so the final Exec End remains the funding gate."
+  ],
+  "settings": {
+    "stageGateMode": "exec-branches",
+    "stageWindowScope": "context",
+    "stageMinSamples": 5,
+    "maxSamples": 250,
+    "stageMinPF": {
+      "base": 1,
+      "main": 1,
+      "real": 1
+    },
+    "execMinPF": 1,
+    "execEndWindow": 5,
+    "execEndCounts": [
+      5,
+      10,
+      15,
+      20,
+      25
+    ],
+    "execEndMinPF": 1,
+    "tpEndWindows": {
+      "1": {
+        "exec": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "live": 0,
+        "endMinPF": 1
+      },
+      "2": {
+        "exec": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "live": 0,
+        "endMinPF": 1
+      },
+      "3": {
+        "exec": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "live": 0,
+        "endMinPF": 1
+      },
+      "4": {
+        "exec": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "live": 0,
+        "endMinPF": 1
+      }
+    },
+    "coordinations": {
+      "axis": {
+        "enabled": true,
+        "previous": 8,
+        "last": 3,
+        "outcome": "positive",
+        "reference": "same-stage"
+      },
+      "block": {
+        "enabled": true,
+        "behavior": "rounds",
+        "steps": 4,
+        "size": 3,
+        "ratio": 0.15,
+        "maxMultiplier": 1.6,
+        "pauseRounds": 1,
+        "mode": "shared",
+        "auto": {
+          "enabled": true,
+          "lastN": 18,
+          "minSamples": 5,
+          "minPF": 1.01
+        }
+      },
+      "dca": {
+        "enabled": true,
+        "steps": 2,
+        "distancePct": 0.25,
+        "multiplier": 0.25,
+        "budgetMode": "shared",
+        "auto": {
+          "enabled": true,
+          "lastN": 18,
+          "minSamples": 5,
+          "minPF": 1.01
+        }
+      },
+      "relate": {
+        "enabled": true,
+        "steps": 2,
+        "ratio": 0.2,
+        "stepMode": "wins",
+        "lastN": 60,
+        "minTrades": 60,
+        "minPF": 1.01,
+        "maxMultiplier": 1.4,
+        "maxSlRatio": 0.5,
+        "evidenceMode": "level",
+        "auto": {
+          "enabled": true,
+          "lastN": 60,
+          "minSamples": 5,
+          "minPF": 1.01,
+          "confidence": 0.85,
+          "inherit": false
+        }
+      }
+    },
+    "catalog": {
+      "strategyGeometry": "cost-ratio",
+      "strategyEnabledRanges": [
+        "Micro",
+        "Minimal",
+        "Short",
+        "Normal",
+        "Long",
+        "Wide",
+        "Low-Range"
+      ],
+      "strategyTpSteps": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "strategySlRatios": [
+        0.5
+      ],
+      "strategyMaxSlTpRatio": 2.5,
+      "strategyIndicationTypes": [
+        "Tactic"
+      ],
+      "strategyIndicationSources": [
+        "rsi-reclaim-21-15",
+        "g03-narrow",
+        "overlap-volume-break"
+      ],
+      "strategySignalPeriods": [
+        10,
+        20
+      ],
+      "strategySignalTimeframes": [
+        1
+      ],
+      "strategyExitModes": [
+        "fixed"
+      ],
+      "strategyStageCoordinations": {
+        "base": [
+          "normal",
+          "axis",
+          "block",
+          "dca",
+          "relate"
+        ],
+        "main": [
+          "normal",
+          "axis",
+          "block",
+          "dca",
+          "relate"
+        ],
+        "real": [
+          "normal",
+          "axis",
+          "block",
+          "dca",
+          "relate"
+        ],
+        "exec": [
+          "normal",
+          "axis",
+          "block",
+          "dca",
+          "relate"
+        ]
+      },
+      "strategyExecWindows": {
+        "base": {
+          "selected": [
+            {
+              "long": 20,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            },
+            {
+              "long": 30,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "main": {
+          "selected": [
+            {
+              "long": 12,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            },
+            {
+              "long": 16,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "real": {
+          "selected": [
+            {
+              "long": 12,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            },
+            {
+              "long": 16,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        },
+        "exec": {
+          "selected": [
+            {
+              "long": 0,
+              "short": 0,
+              "last": 0,
+              "shortPolarity": "positive",
+              "minimalPolarity": "positive"
+            }
+          ]
+        }
+      },
+      "autoPfEnabled": true,
+      "cashPfGates": true,
+      "makerFeePct": 0.02,
+      "takerFeePct": 0.05,
+      "slippagePctOfFees": 0
+    }
+  }
+}

@@ -156,6 +156,7 @@ function run({files,family,profile,scenario}: Job) {
   ])])) : undefined
   const blockRounds: Record<string,Cohort> = {}
   const detail: Record<string, Cohort> = {}, hourly: Record<string, Cohort> = {}
+  const executedByDay: Record<string,Cohort> = {}
   const distinct = {fit:new Map<string,{n:number;returns:number}>(),holdout:new Map<string,{n:number;returns:number}>()}
   const shortPaths = Object.fromEntries(execShorts.map(count=>[count,{fit:new Set<string>(),holdout:new Set<string>()}]))
   const awaitingMirror = new Map<string,Readonly<ClosedTrade>>()
@@ -321,6 +322,12 @@ function run({files,family,profile,scenario}: Job) {
         if (detailKeys) {
           const hour = Math.floor((trade.closedAt-1)/3_600_000)*3_600_000
           record((hourly[`executed/${hour}`]??=cohort())[period])
+          const config=sources!.get(geometry)
+          if(!config)throw new Error(`Missing detailed geometry for ${trade.configId}`)
+          const anchor=period==="fit"?from:split
+          const day=Math.max(0,Math.floor((trade.closedAt-1-anchor)/(24*3_600_000)))
+          const dayKey=JSON.stringify([config.indicationSourceId??config.type,config.range,config.tpStep,config.slRatio,config.exitMode,trade.coordination,trade.direction,day])
+          record((executedByDay[dayKey]??=cohort())[period])
         }
       }
       if(trade.stage==="live"){
@@ -384,7 +391,7 @@ function run({files,family,profile,scenario}: Job) {
     baseCandidates:snapshot.stages[0].baseCandidates,
     open:snapshot.positions.filter(position=>position.stage==="live"&&position.executed&&position.openedAt>=from).length,
     unique,distinctReturns,crossingCloses,stages,postStages,continuation,continuationFunded,shortBooks,shortAccepted,shortCoverage,variants,groups,postSigns,executedSigns,
-    ...(detailKeys&&{detail,detailCatalog:[...new Set(detailKeys.values())],hourly}),
+    ...(detailKeys&&{detail,detailCatalog:[...new Set(detailKeys.values())],hourly,executedByDay}),
     shortUnique:Object.fromEntries(execShorts.map(n=>[n,{fit:shortPaths[n].fit.size,holdout:shortPaths[n].holdout.size}])) }
 }
 
@@ -441,7 +448,7 @@ async function main() {
   const postStages:Record<string,Cohort> = {}, shortBooks:Record<string,Cohort> = {}, shortAccepted:Record<string,Cohort> = {}
   const postSigns:Record<string,Cohort> = {}, executedSigns:Record<string,Cohort> = {}
   const blockRounds:Record<string,Cohort> = {}
-  const detail:Record<string,Cohort> = {}, hourly:Record<string,Cohort> = {}, detailCatalog = new Set<string>()
+  const detail:Record<string,Cohort> = {}, hourly:Record<string,Cohort> = {}, executedByDay:Record<string,Cohort> = {}, detailCatalog = new Set<string>()
   const decisions4h:Record<string,Record<string,number>>={}
   const baseSets=new Map<string,(typeof results)[number]["baseSets"][number]>()
   const validatedSets=new Map<string,(typeof results)[number]["validatedSets"][number]>()
@@ -480,6 +487,7 @@ async function main() {
     if (result.detail && result.hourly) {
       merge(detail,result.detail)
       merge(hourly,result.hourly)
+      merge(executedByDay,result.executedByDay??{})
       for (const key of result.detailCatalog!) detailCatalog.add(key)
     }
     for (const [count,observed] of Object.entries(result.shortCoverage)) {
@@ -515,7 +523,7 @@ async function main() {
     baseReview:[...baseReview.values()].sort((a,b)=>a.id.localeCompare(b.id)),
     setOutcomes,
     laneRows,
-    ...(scenario.detailed&&{detailCatalog:[...detailCatalog].sort(),details:scoredCohorts(detail),hourly:scoredCohorts(hourly)}),
+    ...(scenario.detailed&&{detailCatalog:[...detailCatalog].sort(),details:scoredCohorts(detail),hourly:scoredCohorts(hourly),executedByDay:scoredCohorts(executedByDay)}),
     execShort:{coverage:shortCoverage,book:scoredCohorts(shortBooks),accepted:scoredCohorts(shortAccepted),unique:shortUnique},
     unique:Object.fromEntries(periods.map(period=>[period,distinctReturns[period].closed])),
     distinctReturns,rank,results,

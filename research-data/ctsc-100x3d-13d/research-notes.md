@@ -14,11 +14,19 @@ The TP1–4 follow-up uses the same markets and scored window, `g03-narrow`, `ov
 
 The broad screen funded 2,347 closes, so the earlier zero-Live-order symptom does not reproduce after replay scenario settings are normalized and passed through to the engine. Its funded cash PF is 0.769 with net P&L -0.506 and fees 0.469. Aggregate stage cash PFs are Base 0.725, Main 0.773, Real 0.758, Exec 0.751, and Executed 0.769. The validated-only post-stage PFs are Base 0.773, Main 0.758, Real 0.751, and Exec 0.769. All are below 1; the broad cohort does not support promoting its pool or raising its funded size.
 
+The scored period was not positive every day. The exact-close day trace gives broad-cohort PF/P&L of 1.024/+0.033, 0.347/-0.359, and 0.234/-0.180 over 1,350, 812, and 185 closes. The hourly report's midpoint bucketing had assigned 22 closes near a day boundary to the wrong day. `daily-summary.csv` now uses exact close timestamps for these runs. These are replay observations; strategy logic cannot guarantee that every future day closes positive.
+
 With at least 50 funded closes, the exploratory broad-screen setups were TP1 `h-band` Micro/Low-Range with SL ratio 0.2 (102 closes, PF 1.217, net P&L +0.012), TP8 `g03-narrow` Minimal with SL ratio 2 (136, PF 1.535, +0.048), and TP11 `g03-narrow` Short with SL ratio 2 (70, PF 1.315, +0.035). The TP1 candidate is near flat in cash and has a small sample. These candidates still need a separate later holdout; they are not defaults.
 
-The coordination follow-up funded 31,182 closes with aggregate PF 0.620 and net P&L -12.112. Base/Main/Real/Exec PFs were 0.510/0.577/0.556/0.723; validated-only post-stage PFs were 0.578/0.561/0.725/0.620. Axis did not produce funded setup rows. One narrow candidate, `g03-narrow` TP4, SL 0.5, Block, short, recorded 498 funded outcomes at PF 1.321 and net P&L +0.153. But its Base/Main/Real continuation aggregates were below 1, and the complete coordination cohort lost money. Treat that TP4 Block result as a candidate for an independent confirmation replay, not as evidence to promote the family.
+The exact-close coordination baseline funded 31,182 closes with aggregate PF 0.620 and net P&L -12.112. Base/Main/Real/Exec PFs were 0.510/0.577/0.556/0.723; validated-only post-stage PFs were 0.578/0.561/0.725/0.620. Exact daily cash PF/P&L was 0.642/-9.454, 1.015/+0.041, and 0.042/-2.699. Axis produced no funded closes with same-stage reference and positive outcome.
+
+Two same-data config checks did not improve the book. First, Axis was changed to read its Normal Base reference with `outcome:any`; Block and DCA step sizing required 12 recent closes and PF 1.05; DCA adds were reduced to 0.15; and Relate required 2.33 standard errors of positive mean. This raised funded closes to 41,578 but lowered PF to 0.544 and net P&L to -18.966. Axis then funded 5,474 closes at PF 0.331. All three days were negative (PF/P&L 0.550/-14.757, 0.947/-0.229, 0.129/-3.981). More frequency made this result worse.
+
+Second, the baseline coordination policies were retained and the TP1–4 progressive Base floor was left below 1 by the existing TP-step calculation, with Main 1.15, Real 1.20, Exec 1.20, and all Exec End windows 1.20. It funded 10,444 closes at PF 0.302 and net P&L -11.036; each exact day was negative (PF/P&L 0.319/-10.150, 0/-0.407, 0.060/-0.479). This configuration was also rejected for promotion. In the baseline and both variants, no exact source/range/TP/SL/coordination/direction setup recorded at least 10 closes with PF above 1 on all three days.
 
 High order count did not fix the edge: the run has many more paper-stage closes than funded closes, and the signed candidate and source aggregates are negative. Lower TP steps had especially weak later results in the broad screen. Do not lower gates or select a winner from the same three-day window to force a target PF.
+
+The earlier 30-symbol / 20-day result is also available for comparison. Its overall executed PF was 0.450 over 15,275 closes, with net P&L -5.392. The reported ~3.037 appeared only in five small per-set proof rows (including 30-close Axis and 21-close Block proofs); it was not the aggregate executed-book PF. The old rows lacked source labels because the `.branch2` metadata lookup bug had not yet been fixed. The corrected and revised Micro-breakout 30-symbol studies had zero executed closes and negative stage PFs. This explains why the isolated 3.037 proof did not reproduce as funded performance.
 
 ## Repairs made
 
@@ -27,6 +35,7 @@ High order count did not fix the edge: the run has many more paper-stage closes 
 - Source metadata lookup strips the `.branch2` proof suffix before looking up the base config. Set/outcome reports keep the correct indication source, range, TP, and SL metadata.
 - The crypto-universe filter now excludes all `NC..` tokenized FX, stock, and commodity contracts, not only a narrower stock/commodity suffix.
 - Four-hour report buckets now start at the actual scored-window boundary. The reports have 18 scored four-hour windows rather than UTC-epoch buckets that could split the first/last interval.
+- Replay rows now retain funded close totals by exact scored day, source, range, TP, SL ratio, coordination, and direction. The day split no longer relies on four-hour bucket midpoints.
 - The HTML report previews large per-set tables and links the full proof/outcome CSV, reducing report size from tens of megabytes to under 1 MB while retaining the exhaustive rows separately.
 
 ## Cross-branch / research context
@@ -40,6 +49,7 @@ Backtest screening context: Bailey, Borwein, López de Prado, and Zhu, “The Pr
 - `report.html` and `four-hour.csv`: broad TP1–30 cohort, stage/gate/per-symbol and four-hour results.
 - `tp1-4-coordination-report.html` and `tp1-4-coordination-four-hour.csv`: TP1–4 coordination follow-up.
 - `stage-summary.csv`, `executed-setup-summary.csv`, and `tp-stage-summary.csv`: concise machine-readable summaries.
+- `daily-summary.csv`, `coordination-summary.csv`, and `executed-setup-day-summary.csv`: exact daily, coordination, and setup/day outcomes for baseline, tuned, and selective replays.
 - `tp-default-review.csv` and `tp1-4-coordination-review.csv`: exact per-symbol Base lane reviews.
 - `report-set-details.csv` and `tp1-4-coordination-report-set-details.csv`: every Base proof, validated set, and downstream outcome row.
-- `plan.json`, `tp1-4-coordination-plan.json`, `tapes/manifest.json`, and `fee-audit.json`: settings, data lineage, and fees.
+- `plan.json`, `tp1-4-coordination-plan.json`, the three `tp1-4-coordination-*-plan.json` files, `daytrace-plan.json`, `tapes/manifest.json`, and `fee-audit.json`: settings, data lineage, and fees.
